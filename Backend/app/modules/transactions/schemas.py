@@ -1,10 +1,15 @@
-from datetime import datetime
+import re
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 
 from pydantic import ConfigDict, field_validator, model_validator
 from sqlmodel import SQLModel
 
 from app.modules.transactions.models import visible_name
+
+_DECIMAL_PATTERN = re.compile(r"^(?:0|[1-9]\d*)(?:\.\d+)?$")
+_MAX_MONEY = Decimal("1000000000000000")
 
 
 class CategoryType(str, Enum):
@@ -74,6 +79,7 @@ class CategoryResponse(SQLModel):
     name: str
     type: CategoryType
     color_token: ColorToken
+    is_protected: bool
     created_at: datetime
     updated_at: datetime
     deleted_at: datetime | None
@@ -83,3 +89,485 @@ class CategoryListResponse(SQLModel):
     items: list[CategoryResponse]
     next_cursor: str | None
     has_more: bool
+
+
+class EventKind(str, Enum):
+    manual_income = "manual_income"
+    manual_expense = "manual_expense"
+    account_transfer = "account_transfer"
+    card_purchase = "card_purchase"
+    card_payment = "card_payment"
+    loan_disbursement = "loan_disbursement"
+    loan_payment = "loan_payment"
+    refund = "refund"
+    reversal = "reversal"
+    adjustment = "adjustment"
+
+
+class ReconciliationStatus(str, Enum):
+    unreconciled = "unreconciled"
+    reconciled = "reconciled"
+
+
+class PrepaymentStrategy(str, Enum):
+    reduce_payment = "reduce_payment"
+    reduce_term = "reduce_term"
+
+
+def parse_money(value: object, field: str) -> Decimal:
+    if not isinstance(value, str) or not _DECIMAL_PATTERN.fullmatch(value):
+        raise ValueError(f"{field} must be an unsigned decimal string")
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        raise ValueError(f"{field} must be a valid decimal string") from None
+    if amount <= 0 or amount >= _MAX_MONEY:
+        raise ValueError(f"{field} must be greater than zero and within precision")
+    return amount
+
+
+def validate_scale(currency: str, amount: Decimal, field: str) -> None:
+    scale = max(0, -amount.as_tuple().exponent)
+    allowed = 0 if currency == "CLP" else 2
+    if scale > allowed:
+        raise ValueError(f"{field} supports at most {allowed} decimals for {currency}")
+
+
+def clean_text(value: str, field: str, maximum: int) -> str:
+    cleaned = visible_name(value)
+    if not cleaned:
+        raise ValueError(f"{field} cannot be empty")
+    if len(cleaned) > maximum:
+        raise ValueError(f"{field} must be at most {maximum} characters")
+    return cleaned
+
+
+class ManualEventCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: EventKind
+    account_id: int | None = None
+    source_account_id: int | None = None
+    target_account_id: int | None = None
+    category_id: int | None = None
+    amount: Decimal
+    currency: str
+    occurred_on: date
+    occurred_at: datetime | None = None
+    description: str
+    note: str | None = None
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal:
+        return parse_money(value, "amount")
+
+    @field_validator("currency")
+    @classmethod
+    def validate_currency(cls, value: str) -> str:
+        if value not in {"CLP", "USD", "EUR"}:
+            raise ValueError("currency must be CLP, USD, or EUR")
+        return value
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str) -> str:
+        return clean_text(value, "description", 200)
+
+    @field_validator("note")
+    @classmethod
+    def validate_note(cls, value: str | None) -> str | None:
+        return clean_text(value, "note", 500) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_manual_shape(self) -> "ManualEventCreate":
+        if self.kind not in {
+            EventKind.manual_income,
+            EventKind.manual_expense,
+            EventKind.account_transfer,
+        }:
+            raise ValueError("only manual income, expense, or transfer is accepted")
+        validate_scale(self.currency, self.amount, "amount")
+        if self.kind == EventKind.account_transfer:
+            if (
+                self.source_account_id is None
+                or self.target_account_id is None
+                or self.source_account_id == self.target_account_id
+            ):
+                raise ValueError("transfer requires different source and target accounts")
+            if self.account_id is not None or self.category_id is not None:
+                raise ValueError("transfer does not accept account_id or category_id")
+        elif self.account_id is None or self.category_id is None:
+            raise ValueError("manual income and expense require account_id and category_id")
+        elif self.source_account_id is not None or self.target_account_id is not None:
+            raise ValueError("manual income and expense do not accept transfer accounts")
+        return self
+
+
+class ManualEventUpdate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int | None = None
+    source_account_id: int | None = None
+    target_account_id: int | None = None
+    category_id: int | None = None
+    amount: Decimal | None = None
+    currency: str | None = None
+    occurred_on: date | None = None
+    occurred_at: datetime | None = None
+    description: str | None = None
+    note: str | None = None
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal | None:
+        return parse_money(value, "amount") if value is not None else None
+
+    @field_validator("currency")
+    @classmethod
+    def validate_currency(cls, value: str | None) -> str | None:
+        if value is not None and value not in {"CLP", "USD", "EUR"}:
+            raise ValueError("currency must be CLP, USD, or EUR")
+        return value
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str | None) -> str | None:
+        return clean_text(value, "description", 200) if value is not None else None
+
+    @field_validator("note")
+    @classmethod
+    def validate_note(cls, value: str | None) -> str | None:
+        return clean_text(value, "note", 500) if value is not None else None
+
+    @model_validator(mode="after")
+    def at_least_one(self) -> "ManualEventUpdate":
+        if not self.model_fields_set:
+            raise ValueError("at least one field must be provided")
+        return self
+
+
+class ReconcileRequest(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    reference: str | None = None
+
+    @field_validator("reference")
+    @classmethod
+    def validate_reference(cls, value: str | None) -> str | None:
+        return clean_text(value, "reference", 120) if value is not None else None
+
+
+class AccountPostingResponse(SQLModel):
+    id: int
+    account_id: int
+    direction: str
+    amount: str
+    currency: str
+
+
+class ResultPostingResponse(SQLModel):
+    id: int
+    category_id: int
+    type: str
+    direction: str
+    component: str
+    amount: str
+    currency: str
+
+
+class CardPostingResponse(SQLModel):
+    id: int
+    card_currency_book_id: int
+    billing_cycle_id: int | None
+    direction: str
+    amount: str
+    currency: str
+
+
+class LoanPostingResponse(SQLModel):
+    id: int
+    loan_id: int
+    installment_id: int | None
+    direction: str
+    principal_amount: str
+    currency: str
+
+
+class EventResponse(SQLModel):
+    id: int
+    kind: EventKind
+    occurred_on: date
+    occurred_at: datetime | None
+    posted_on: date | None
+    description: str
+    note: str | None
+    original_event_id: int | None
+    reconciliation_status: ReconciliationStatus
+    reconciled_at: datetime | None
+    reconciliation_reference: str | None
+    original_amount: str | None
+    original_currency: str | None
+    exchange_rate: str | None
+    rate_source: str | None
+    rate_observed_at: datetime | None
+    converted_at: datetime | None
+    duplicate_warning: bool = False
+    account_postings: list[AccountPostingResponse]
+    result_postings: list[ResultPostingResponse]
+    card_postings: list[CardPostingResponse]
+    loan_postings: list[LoanPostingResponse]
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: datetime | None
+
+
+class EventListResponse(SQLModel):
+    items: list[EventResponse]
+    next_cursor: str | None
+    has_more: bool
+
+
+class ReverseRequest(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    occurred_on: date
+    description: str
+    idempotency_key: str
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str) -> str:
+        return clean_text(value, "description", 200)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def validate_key(cls, value: str) -> str:
+        return clean_text(value, "idempotency_key", 120)
+
+
+class CardPurchaseCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    card_currency_book_id: int
+    billing_cycle_id: int
+    category_id: int
+    financial_cost_category_id: int | None = None
+    billed_amount: Decimal
+    interest_amount: Decimal | None = None
+    fee_amount: Decimal | None = None
+    installments: int = 1
+    occurred_on: date
+    posted_on: date | None = None
+    description: str
+    idempotency_key: str
+    original_amount: Decimal | None = None
+    original_currency: str | None = None
+    exchange_rate: Decimal | None = None
+    rate_source: str | None = None
+    rate_observed_at: datetime | None = None
+    converted_at: datetime | None = None
+
+    @field_validator(
+        "billed_amount", "interest_amount", "fee_amount", "original_amount", mode="before"
+    )
+    @classmethod
+    def validate_amounts(cls, value: object, info) -> Decimal | None:
+        return parse_money(value, info.field_name) if value is not None else None
+
+    @field_validator("exchange_rate", mode="before")
+    @classmethod
+    def validate_rate(cls, value: object) -> Decimal | None:
+        if value is None:
+            return None
+        rate = parse_money(value, "exchange_rate")
+        if max(0, -rate.as_tuple().exponent) > 8:
+            raise ValueError("exchange_rate supports at most 8 decimals")
+        return rate
+
+    @field_validator("original_currency")
+    @classmethod
+    def validate_original_currency(cls, value: str | None) -> str | None:
+        if value is not None and value not in {"CLP", "USD", "EUR"}:
+            raise ValueError("original_currency must be CLP, USD, or EUR")
+        return value
+
+    @field_validator("rate_source")
+    @classmethod
+    def validate_rate_source(cls, value: str | None) -> str | None:
+        return clean_text(value, "rate_source", 120) if value is not None else None
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        maximum = 200 if info.field_name == "description" else 120
+        return clean_text(value, info.field_name, maximum)
+
+    @model_validator(mode="after")
+    def validate_purchase(self) -> "CardPurchaseCreate":
+        if not 1 <= self.installments <= 60:
+            raise ValueError("installments must be between 1 and 60")
+        has_cost = self.interest_amount is not None or self.fee_amount is not None
+        if has_cost and self.financial_cost_category_id is None:
+            raise ValueError("financial costs require financial_cost_category_id")
+        conversion = (
+            self.original_amount,
+            self.original_currency,
+            self.exchange_rate,
+            self.rate_source,
+            self.rate_observed_at,
+            self.converted_at,
+        )
+        if any(value is not None for value in conversion) and not all(
+            value is not None for value in conversion
+        ):
+            raise ValueError("conversion fields must be provided together")
+        return self
+
+
+class CardPaymentCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: int
+    amount: Decimal
+    occurred_on: date
+    description: str
+    idempotency_key: str
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal:
+        return parse_money(value, "amount")
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        return clean_text(value, info.field_name, 200 if info.field_name == "description" else 120)
+
+
+class LoanDisbursementCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: int
+    occurred_on: date
+    description: str
+    idempotency_key: str
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        return clean_text(value, info.field_name, 200 if info.field_name == "description" else 120)
+
+
+class LoanPaymentCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: int
+    installment_id: int | None = None
+    principal_amount: Decimal
+    interest_amount: Decimal | None = None
+    insurance_amount: Decimal | None = None
+    fee_amount: Decimal | None = None
+    other_cost_amount: Decimal | None = None
+    result_category_id: int | None = None
+    occurred_on: date
+    description: str
+    idempotency_key: str
+
+    @field_validator(
+        "principal_amount",
+        "interest_amount",
+        "insurance_amount",
+        "fee_amount",
+        "other_cost_amount",
+        mode="before",
+    )
+    @classmethod
+    def validate_amounts(cls, value: object, info) -> Decimal | None:
+        return parse_money(value, info.field_name) if value is not None else None
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        return clean_text(value, info.field_name, 200 if info.field_name == "description" else 120)
+
+    @model_validator(mode="after")
+    def validate_components(self) -> "LoanPaymentCreate":
+        costs = (
+            self.interest_amount,
+            self.insurance_amount,
+            self.fee_amount,
+            self.other_cost_amount,
+        )
+        if any(value is not None for value in costs) and self.result_category_id is None:
+            raise ValueError("interest and costs require result_category_id")
+        return self
+
+
+class LoanPrepaymentCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: int
+    after_installment_sequence: int
+    effective_on: date
+    prepayment_amount: Decimal
+    accrued_interest_amount: Decimal | None = None
+    prepayment_fee_amount: Decimal | None = None
+    strategy: PrepaymentStrategy
+    result_category_id: int | None = None
+    description: str
+    idempotency_key: str
+
+    @field_validator(
+        "prepayment_amount",
+        "accrued_interest_amount",
+        "prepayment_fee_amount",
+        mode="before",
+    )
+    @classmethod
+    def validate_amounts(cls, value: object, info) -> Decimal | None:
+        return parse_money(value, info.field_name) if value is not None else None
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        maximum = 200 if info.field_name == "description" else 120
+        return clean_text(value, info.field_name, maximum)
+
+    @model_validator(mode="after")
+    def validate_prepayment(self) -> "LoanPrepaymentCreate":
+        if self.after_installment_sequence < 0:
+            raise ValueError("after_installment_sequence cannot be negative")
+        if (
+            self.accrued_interest_amount is not None
+            or self.prepayment_fee_amount is not None
+        ) and self.result_category_id is None:
+            raise ValueError("prepayment costs require result_category_id")
+        return self
+
+
+class SummaryGroup(SQLModel):
+    currency: str
+    income: str
+    expense: str
+    cash_inflow: str
+    cash_outflow: str
+    result_net: str
+    cash_variation: str
+    opening_position: str
+    current_position: str
+    event_count: int
+
+
+class MonthlySummary(SQLModel):
+    month: str
+    currency: str
+    income: str
+    expense: str
+    cash_inflow: str
+    cash_outflow: str
+
+
+class CategorySummary(SQLModel):
+    category_id: int
+    currency: str
+    amount: str
+
+
+class TransactionSummaryResponse(SQLModel):
+    groups: list[SummaryGroup]
+    monthly: list[MonthlySummary]
+    expenses_by_category: list[CategorySummary]

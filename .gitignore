@@ -191,7 +191,8 @@ dist/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
-/docs/HU-*.md
+/docs/hu-numbering.md
+/docs/planificacion/
 .env.dev
 /.agents
 ai.ps1

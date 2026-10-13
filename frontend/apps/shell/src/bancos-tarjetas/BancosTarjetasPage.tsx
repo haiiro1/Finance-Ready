@@ -1,811 +1,1952 @@
-// Ubicacion temporal: frontend/apps/shell/src/bancos-tarjetas/
-// Deuda arquitectonica: mover a frontend/apps/bancos-tarjetas/ cuando exista scaffold real de microfrontend.
-
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, SVGProps } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Card } from '@finance-ready/ui-kit';
-import {
-  DEMO_ALERTS,
-  DEMO_BANKS,
-  DEMO_CARDS,
-  DEMO_CYCLES,
-  DEMO_METRICS,
-  DEMO_PRODUCTS,
-} from './bankingDemoData';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  AlertVariant,
-  DemoAlert,
-  DemoAmount,
-  DemoBank,
-  DemoCard,
-  DemoCycle,
-  DemoMetric,
-  DemoProduct,
-  TrendVariant,
-  UsageVariant,
-} from './bankingDemoData';
+  CurrencyCode,
+  FinancialAccount,
+  FinancialAccountKind,
+  FinancialInstitution,
+} from '@finance-ready/shared-types';
+import { Card } from '@finance-ready/ui-kit';
+import { useAuth } from '../auth/useAuth';
+import type { BanksApiError } from '../banks/banksApi';
+import {
+  archiveAccount,
+  archiveInstitution,
+  createAccount,
+  createInstitution,
+  listAllAccounts,
+  listAllInstitutions,
+  restoreAccount,
+  restoreInstitution,
+  updateAccount,
+  updateInstitution,
+} from '../banks/banksApi';
+import { CardsPanel } from '../cards/CardsPanel';
 
-// ── Tab definitions ──
+type TabId = 'overview' | 'accounts' | 'institutions' | 'cards';
+type FormMode = 'closed' | 'create' | 'edit';
+type LoadPhase = 'loading' | 'loaded' | 'load_error';
 
-type TabId = 'overview' | 'banks' | 'cards' | 'empty';
-type ModalType = 'bank' | 'card';
+type InstitutionFormState = {
+  mode: FormMode;
+  id: number | null;
+  name: string;
+  alias: string;
+  submitting: boolean;
+  fieldError: string | null;
+};
+
+type AccountFormState = {
+  mode: FormMode;
+  id: number | null;
+  name: string;
+  kind: FinancialAccountKind;
+  currency: CurrencyCode;
+  institutionId: string;
+  openingAmount: string;
+  openingOn: string;
+  submitting: boolean;
+  fieldError: string | null;
+};
+
+type ArchiveTarget = {
+  resource: 'account' | 'institution';
+  id: number;
+  name: string;
+} | null;
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'overview', label: 'Resumen' },
-  { id: 'banks', label: 'Bancos' },
+  { id: 'accounts', label: 'Cuentas' },
+  { id: 'institutions', label: 'Bancos' },
   { id: 'cards', label: 'Tarjetas' },
-  { id: 'empty', label: 'Estado inicial' },
 ];
 
-// ── Main page ──
+const KIND_LABELS: Record<FinancialAccountKind, string> = {
+  cash: 'Efectivo',
+  checking: 'Cuenta corriente',
+  savings: 'Cuenta de ahorro',
+  digital_wallet: 'Billetera digital',
+};
+
+const KIND_DESCRIPTIONS: Record<FinancialAccountKind, string> = {
+  cash: 'Dinero físico que mantienes fuera de un banco.',
+  checking: 'Para pagos cotidianos, transferencias y débitos.',
+  savings: 'Para mantener dinero separado y cumplir metas de ahorro.',
+  digital_wallet: 'Saldo guardado en una aplicación o servicio digital.',
+};
+
+const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
+
+type BankBrand =
+  | 'banco_chile'
+  | 'banco_estado'
+  | 'santander'
+  | 'bci'
+  | 'itau'
+  | 'scotiabank'
+  | 'falabella'
+  | 'ripley'
+  | 'security'
+  | 'bice'
+  | 'mercado_pago'
+  | 'mach'
+  | 'tenpo'
+  | 'generic';
+
+const BANK_LOGOS: Partial<Record<BankBrand, { src: string; alt: string }>> = {
+  banco_chile: {
+    src: '/bank-logos/banco-de-chile.svg',
+    alt: 'Logo Banco de Chile',
+  },
+  banco_estado: {
+    src: '/bank-logos/bancoestado.webp',
+    alt: 'Logo BancoEstado',
+  },
+  santander: {
+    src: '/bank-logos/santander.svg',
+    alt: 'Logo Santander',
+  },
+  bci: {
+    src: '/bank-logos/bci.svg',
+    alt: 'Logo BCI',
+  },
+  itau: {
+    src: '/bank-logos/itau.webp',
+    alt: 'Logo Itaú',
+  },
+  scotiabank: {
+    src: '/bank-logos/scotiabank.svg',
+    alt: 'Logo Scotiabank',
+  },
+  falabella: {
+    src: '/bank-logos/banco-falabella.svg',
+    alt: 'Logo Banco Falabella',
+  },
+  mercado_pago: {
+    src: '/bank-logos/mercado-pago.jpeg',
+    alt: 'Logo Mercado Pago',
+  },
+  mach: {
+    src: '/bank-logos/mach.png',
+    alt: 'Logo MACH',
+  },
+  tenpo: {
+    src: '/bank-logos/tenpo.jpg',
+    alt: 'Logo Tenpo',
+  },
+};
+
+function normalizeBankName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function detectBankBrand(name: string, alias = ''): BankBrand {
+  const value = normalizeBankName(`${name} ${alias}`);
+  if (value.includes('banco estado') || value.includes('bancoestado')) return 'banco_estado';
+  if (value.includes('banco de chile') || value.includes('edwards')) return 'banco_chile';
+  if (value.includes('santander')) return 'santander';
+  if (/\bbci\b/.test(value) || value.includes('credito e inversiones')) return 'bci';
+  if (value.includes('itau')) return 'itau';
+  if (value.includes('scotiabank') || value.includes('scotia')) return 'scotiabank';
+  if (value.includes('falabella')) return 'falabella';
+  if (value.includes('ripley')) return 'ripley';
+  if (value.includes('security')) return 'security';
+  if (/\bbice\b/.test(value)) return 'bice';
+  if (value.includes('mercado pago')) return 'mercado_pago';
+  if (value.includes('mach')) return 'mach';
+  if (/\btenpo\b/.test(value)) return 'tenpo';
+  return 'generic';
+}
+
+function institutionInitials(name: string): string {
+  const words = normalizeBankName(name)
+    .split(' ')
+    .filter((word) => word && !['banco', 'de', 'del', 'the'].includes(word));
+  return (
+    words.length > 1 ? `${words[0][0]}${words[1][0]}` : words[0]?.slice(0, 2) || 'FR'
+  ).toUpperCase();
+}
+
+function localToday(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+const EMPTY_INSTITUTION_FORM: InstitutionFormState = {
+  mode: 'closed',
+  id: null,
+  name: '',
+  alias: '',
+  submitting: false,
+  fieldError: null,
+};
+
+const EMPTY_ACCOUNT_FORM: AccountFormState = {
+  mode: 'closed',
+  id: null,
+  name: '',
+  kind: 'checking',
+  currency: 'CLP',
+  institutionId: '',
+  openingAmount: '0',
+  openingOn: localToday(),
+  submitting: false,
+  fieldError: null,
+};
+
+function formatAmount(amount: string): string {
+  const [whole, fraction] = amount.split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return fraction ? `${grouped},${fraction}` : grouped;
+}
+
+function formatFinancialDate(value: string): string {
+  const [year, month, day] = value.split('-');
+  return year && month && day ? `${day}-${month}-${year}` : value;
+}
+
+function validateAmount(amount: string, currency: CurrencyCode): string | null {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount)) {
+    return 'Ingresa un decimal sin separadores de miles, por ejemplo 150000 o 1250.50.';
+  }
+  const fraction = amount.split('.')[1] ?? '';
+  if (currency === 'CLP' && fraction.length > 0) return 'CLP no acepta decimales.';
+  if (currency !== 'CLP' && fraction.length > 2) {
+    return `${currency} acepta como máximo dos decimales.`;
+  }
+  return null;
+}
+
+function mutationMessage(error: BanksApiError): string {
+  if (error.code === 'institution_name_conflict') {
+    return 'Ya existe una institución con ese nombre.';
+  }
+  if (error.code === 'account_name_conflict') return 'Ya existe una cuenta con ese nombre.';
+  if (error.code === 'institution_has_active_accounts') {
+    return 'Archiva primero las cuentas activas de esta institución.';
+  }
+  if (error.code === 'institution_archived') {
+    return 'La institución está archivada. Restáurala antes de continuar.';
+  }
+  return error.message;
+}
 
 export function BancosTarjetasPage() {
+  const { token, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>('overview');
-  const [modalType, setModalType] = useState<ModalType>('bank');
-  const [modalOpen, setModalOpen] = useState(false);
-  const navigate = useNavigate();
-  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [phase, setPhase] = useState<LoadPhase>('loading');
+  const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
+  const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [institutionForm, setInstitutionForm] =
+    useState<InstitutionFormState>(EMPTY_INSTITUTION_FORM);
+  const [accountForm, setAccountForm] = useState<AccountFormState>(EMPTY_ACCOUNT_FORM);
+  const [cardCreateRequestId, setCardCreateRequestId] = useState(0);
+  const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget>(null);
+  const [archiving, setArchiving] = useState(false);
+  const [restoringKey, setRestoringKey] = useState<string | null>(null);
+  const institutionNameRef = useRef<HTMLInputElement>(null);
+  const accountNameRef = useRef<HTMLInputElement>(null);
 
-  function openModal(type: ModalType, trigger: HTMLButtonElement) {
-    setModalType(type);
-    lastTriggerRef.current = trigger;
-    setModalOpen(true);
+  const activeInstitutions = useMemo(
+    () => institutions.filter((item) => item.archived_at === null),
+    [institutions],
+  );
+  const archivedInstitutions = useMemo(
+    () => institutions.filter((item) => item.archived_at !== null),
+    [institutions],
+  );
+  const activeAccounts = useMemo(
+    () => accounts.filter((item) => item.archived_at === null),
+    [accounts],
+  );
+  const archivedAccounts = useMemo(
+    () => accounts.filter((item) => item.archived_at !== null),
+    [accounts],
+  );
+  const institutionById = useMemo(
+    () => new Map(institutions.map((item) => [item.id, item])),
+    [institutions],
+  );
+
+  const reload = useCallback(
+    async (showLoading = true) => {
+      if (!token) return;
+      if (showLoading) setPhase('loading');
+      try {
+        const [nextInstitutions, nextAccounts] = await Promise.all([
+          listAllInstitutions(token),
+          listAllAccounts(token),
+        ]);
+        setInstitutions(nextInstitutions);
+        setAccounts(nextAccounts);
+        setLoadError(null);
+        setPhase('loaded');
+      } catch (error) {
+        const apiError = error as BanksApiError;
+        if (apiError.status === 401) {
+          logout();
+          return;
+        }
+        setLoadError(apiError.message);
+        setPhase('load_error');
+      }
+    },
+    [token, logout],
+  );
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    Promise.all([listAllInstitutions(token), listAllAccounts(token)])
+      .then(([nextInstitutions, nextAccounts]) => {
+        if (cancelled) return;
+        setInstitutions(nextInstitutions);
+        setAccounts(nextAccounts);
+        setLoadError(null);
+        setPhase('loaded');
+      })
+      .catch((error: BanksApiError) => {
+        if (cancelled) return;
+        if (error.status === 401) {
+          logout();
+          return;
+        }
+        setLoadError(error.message);
+        setPhase('load_error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, logout]);
+  useEffect(() => {
+    if (institutionForm.mode !== 'closed') institutionNameRef.current?.focus();
+  }, [institutionForm.mode]);
+  useEffect(() => {
+    if (accountForm.mode !== 'closed') accountNameRef.current?.focus();
+  }, [accountForm.mode]);
+
+  function resetTransientState() {
+    setSuccessMessage(null);
+    setMutationError(null);
+    setArchiveTarget(null);
   }
 
-  const closeModal = useCallback(() => {
-    setModalOpen(false);
-    requestAnimationFrame(() => lastTriggerRef.current?.focus());
-  }, []);
+  function openCreateInstitution() {
+    resetTransientState();
+    setAccountForm(EMPTY_ACCOUNT_FORM);
+    setInstitutionForm({ ...EMPTY_INSTITUTION_FORM, mode: 'create' });
+    setActiveTab('institutions');
+  }
+
+  function openEditInstitution(institution: FinancialInstitution) {
+    resetTransientState();
+    setAccountForm(EMPTY_ACCOUNT_FORM);
+    setInstitutionForm({
+      mode: 'edit',
+      id: institution.id,
+      name: institution.name,
+      alias: institution.alias ?? '',
+      submitting: false,
+      fieldError: null,
+    });
+  }
+
+  function openCreateAccount() {
+    resetTransientState();
+    setInstitutionForm(EMPTY_INSTITUTION_FORM);
+    setAccountForm({ ...EMPTY_ACCOUNT_FORM, mode: 'create', openingOn: localToday() });
+    setActiveTab('accounts');
+  }
+
+  function openCreateCard() {
+    resetTransientState();
+    setInstitutionForm(EMPTY_INSTITUTION_FORM);
+    setAccountForm(EMPTY_ACCOUNT_FORM);
+    setActiveTab('cards');
+    setCardCreateRequestId((current) => current + 1);
+  }
+
+  function openEditAccount(account: FinancialAccount) {
+    resetTransientState();
+    setInstitutionForm(EMPTY_INSTITUTION_FORM);
+    setAccountForm({
+      mode: 'edit',
+      id: account.id,
+      name: account.name,
+      kind: account.kind,
+      currency: account.currency,
+      institutionId: account.institution_id === null ? '' : String(account.institution_id),
+      openingAmount: account.opening_amount,
+      openingOn: account.opening_on,
+      submitting: false,
+      fieldError: null,
+    });
+  }
+
+  async function submitInstitution(event: React.FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    const name = institutionForm.name.trim();
+    if (!name) {
+      setInstitutionForm((current) => ({ ...current, fieldError: 'El nombre es obligatorio.' }));
+      return;
+    }
+    setInstitutionForm((current) => ({ ...current, submitting: true, fieldError: null }));
+    setMutationError(null);
+    try {
+      const payload = { name, alias: institutionForm.alias.trim() || null };
+      if (institutionForm.mode === 'create') {
+        await createInstitution(token, payload);
+        setSuccessMessage('Institución creada correctamente.');
+      } else if (institutionForm.id !== null) {
+        await updateInstitution(token, institutionForm.id, payload);
+        setSuccessMessage('Institución actualizada correctamente.');
+      }
+      setInstitutionForm(EMPTY_INSTITUTION_FORM);
+      await reload(false);
+    } catch (error) {
+      const apiError = error as BanksApiError;
+      if (apiError.status === 401) return logout();
+      const message = mutationMessage(apiError);
+      if (apiError.field === 'name' || apiError.code === 'institution_name_conflict') {
+        setInstitutionForm((current) => ({ ...current, submitting: false, fieldError: message }));
+      } else {
+        setInstitutionForm((current) => ({ ...current, submitting: false }));
+        setMutationError(message);
+      }
+    }
+  }
+
+  async function submitAccount(event: React.FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    const name = accountForm.name.trim();
+    let fieldError = !name ? 'El nombre es obligatorio.' : null;
+    if (!fieldError) fieldError = validateAmount(accountForm.openingAmount, accountForm.currency);
+    const requiresInstitution = accountForm.kind === 'checking' || accountForm.kind === 'savings';
+    if (!fieldError && requiresInstitution && !accountForm.institutionId) {
+      fieldError = 'Selecciona una institución activa para este tipo de cuenta.';
+    }
+    if (!fieldError && !accountForm.openingOn) fieldError = 'La fecha de apertura es obligatoria.';
+    if (fieldError) {
+      setAccountForm((current) => ({ ...current, fieldError }));
+      return;
+    }
+
+    const institutionId =
+      accountForm.kind === 'cash' || !accountForm.institutionId
+        ? null
+        : Number.parseInt(accountForm.institutionId, 10);
+    const payload = {
+      name,
+      kind: accountForm.kind,
+      currency: accountForm.currency,
+      institution_id: institutionId,
+      opening_amount: accountForm.openingAmount,
+      opening_on: accountForm.openingOn,
+    };
+    setAccountForm((current) => ({ ...current, submitting: true, fieldError: null }));
+    setMutationError(null);
+    try {
+      if (accountForm.mode === 'create') {
+        await createAccount(token, payload);
+        setSuccessMessage('Cuenta creada correctamente.');
+      } else if (accountForm.id !== null) {
+        await updateAccount(token, accountForm.id, payload);
+        setSuccessMessage('Cuenta actualizada correctamente.');
+      }
+      setAccountForm(EMPTY_ACCOUNT_FORM);
+      await reload(false);
+    } catch (error) {
+      const apiError = error as BanksApiError;
+      if (apiError.status === 401) return logout();
+      const message = mutationMessage(apiError);
+      if (apiError.field || apiError.code === 'account_name_conflict') {
+        setAccountForm((current) => ({ ...current, submitting: false, fieldError: message }));
+      } else {
+        setAccountForm((current) => ({ ...current, submitting: false }));
+        setMutationError(message);
+      }
+    }
+  }
+
+  async function confirmArchive() {
+    if (!token || !archiveTarget) return;
+    setArchiving(true);
+    setMutationError(null);
+    try {
+      if (archiveTarget.resource === 'account') {
+        await archiveAccount(token, archiveTarget.id);
+        setSuccessMessage('Cuenta archivada. Su identidad y saldo inicial se conservaron.');
+      } else {
+        await archiveInstitution(token, archiveTarget.id);
+        setSuccessMessage('Institución archivada.');
+      }
+      setArchiveTarget(null);
+      await reload(false);
+    } catch (error) {
+      const apiError = error as BanksApiError;
+      if (apiError.status === 401) return logout();
+      if (apiError.status === 404) {
+        setArchiveTarget(null);
+        setSuccessMessage('El recurso ya no estaba activo. La lista fue actualizada.');
+        await reload(false);
+        return;
+      }
+      setMutationError(mutationMessage(apiError));
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  async function handleRestore(resource: 'account' | 'institution', id: number) {
+    if (!token) return;
+    const key = `${resource}-${id}`;
+    setRestoringKey(key);
+    setMutationError(null);
+    setSuccessMessage(null);
+    try {
+      if (resource === 'account') {
+        await restoreAccount(token, id);
+        setSuccessMessage('Cuenta restaurada.');
+      } else {
+        await restoreInstitution(token, id);
+        setSuccessMessage('Institución restaurada.');
+      }
+      await reload(false);
+    } catch (error) {
+      const apiError = error as BanksApiError;
+      if (apiError.status === 401) return logout();
+      if (apiError.status === 404) {
+        setSuccessMessage('El recurso ya no está disponible. La lista fue actualizada.');
+        await reload(false);
+      } else {
+        setMutationError(mutationMessage(apiError));
+      }
+    } finally {
+      setRestoringKey(null);
+    }
+  }
+
+  if (phase === 'loading') return <LoadingState />;
+  if (phase === 'load_error') {
+    return <LoadError message={loadError} onRetry={() => void reload()} />;
+  }
+
+  const isSubmitting =
+    institutionForm.submitting || accountForm.submitting || archiving || restoringKey !== null;
+  const currencies = [...new Set(activeAccounts.map((account) => account.currency))];
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* DEMO banner */}
-      <div
-        role="status"
-        className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-300"
-      >
-        Vista demo — los datos mostrados son de ejemplo y no representan informacion real del usuario.
-      </div>
-
-      {/* Hero */}
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-        <div className="max-w-xl">
-          <span className="inline-flex items-center gap-2 rounded-md border bg-secondary px-2.5 py-1 text-xs font-bold text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-            Proximo modulo
-          </span>
-          <h2 className="mt-3 text-2xl font-bold text-foreground">Bancos y tarjetas</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Gestion de cuentas, cupos, ciclos y fechas de pago.
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground/70">
-            Vista terminada con resumen de productos, ciclos, alertas y detalle de tarjetas.
-          </p>
+    <div className="flex flex-col gap-5">
+      <header className="relative overflow-hidden rounded-xl border border-border/80 bg-card px-5 py-5 shadow-sm lg:px-6 lg:py-6">
+        <span className="absolute inset-y-0 left-0 w-1 bg-primary" aria-hidden="true" />
+        <span
+          className="absolute -right-12 -top-16 h-40 w-40 rounded-full bg-primary/5"
+          aria-hidden="true"
+        />
+        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex max-w-2xl items-start gap-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40">
+              <WalletIcon className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-primary">
+                Productos financieros
+              </p>
+              <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">
+                Tus bancos, cuentas y tarjetas
+              </h1>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                Organiza dónde guardas tu dinero y los medios que usas para pagar, sin compartir
+                credenciales bancarias.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 lg:max-w-sm lg:justify-end">
+            <ActionButton onClick={openCreateInstitution} disabled={isSubmitting}>
+              <BuildingIcon className="h-4 w-4" />
+              Agregar banco
+            </ActionButton>
+            <ActionButton onClick={openCreateAccount} disabled={isSubmitting}>
+              <PlusIcon className="h-4 w-4" />
+              Nueva cuenta
+            </ActionButton>
+            <ActionButton
+              primary
+              onClick={openCreateCard}
+              disabled={isSubmitting || activeInstitutions.length === 0}
+              title={
+                activeInstitutions.length === 0
+                  ? 'Agrega un banco antes de crear una tarjeta.'
+                  : undefined
+              }
+            >
+              <CreditCardIcon className="h-4 w-4" />
+              Nueva tarjeta
+            </ActionButton>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2 lg:shrink-0">
-          <button
-            type="button"
-            onClick={(e) => openModal('bank', e.currentTarget)}
-            className="h-9 rounded-lg border px-4 text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
-          >
-            Agregar banco
-          </button>
-          <button
-            type="button"
-            onClick={(e) => openModal('card', e.currentTarget)}
-            className="h-9 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            Agregar tarjeta
-          </button>
-        </div>
-      </div>
+      </header>
 
-      {/* Tab list */}
+      <StatusMessages success={successMessage} error={mutationError} />
+      {archiveTarget && (
+        <ArchiveConfirmation
+          target={archiveTarget}
+          submitting={archiving}
+          onCancel={() => setArchiveTarget(null)}
+          onConfirm={() => void confirmArchive()}
+        />
+      )}
       <TabList active={activeTab} onChange={setActiveTab} />
 
-      {/* Tab panels — always rendered for correct ARIA, visibility via hidden attribute */}
-      <div
+      <section
         id="panel-overview"
         role="tabpanel"
         aria-labelledby="tab-overview"
         hidden={activeTab !== 'overview'}
       >
         <OverviewPanel
-          onAddBank={(btn) => openModal('bank', btn)}
-          onAddCard={(btn) => openModal('card', btn)}
+          accounts={activeAccounts}
+          institutions={activeInstitutions}
+          institutionById={institutionById}
+          currencies={currencies}
+          onCreateAccount={openCreateAccount}
+          onCreateInstitution={openCreateInstitution}
+          onViewAccounts={() => setActiveTab('accounts')}
+          onViewInstitutions={() => setActiveTab('institutions')}
         />
-      </div>
-      <div
-        id="panel-banks"
+      </section>
+
+      <section
+        id="panel-accounts"
         role="tabpanel"
-        aria-labelledby="tab-banks"
-        hidden={activeTab !== 'banks'}
+        aria-labelledby="tab-accounts"
+        hidden={activeTab !== 'accounts'}
+        className="flex flex-col gap-4"
       >
-        <BanksPanel onAddBank={(btn) => openModal('bank', btn)} />
-      </div>
-      <div
+        {accountForm.mode !== 'closed' && (
+          <AccountForm
+            form={accountForm}
+            institutions={activeInstitutions}
+            nameRef={accountNameRef}
+            onChange={setAccountForm}
+            onCancel={() => setAccountForm(EMPTY_ACCOUNT_FORM)}
+            onSubmit={submitAccount}
+          />
+        )}
+        <AccountsPanel
+          accounts={activeAccounts}
+          institutions={institutionById}
+          onCreate={openCreateAccount}
+          onEdit={openEditAccount}
+          onArchive={(account) => {
+            resetTransientState();
+            setArchiveTarget({ resource: 'account', id: account.id, name: account.name });
+          }}
+        />
+        {archivedAccounts.length > 0 && (
+          <ArchivedAccounts
+            accounts={archivedAccounts}
+            institutions={institutionById}
+            restoringKey={restoringKey}
+            onRestore={(id) => void handleRestore('account', id)}
+          />
+        )}
+      </section>
+
+      <section
+        id="panel-institutions"
+        role="tabpanel"
+        aria-labelledby="tab-institutions"
+        hidden={activeTab !== 'institutions'}
+        className="flex flex-col gap-4"
+      >
+        {institutionForm.mode !== 'closed' && (
+          <InstitutionForm
+            form={institutionForm}
+            nameRef={institutionNameRef}
+            onChange={setInstitutionForm}
+            onCancel={() => setInstitutionForm(EMPTY_INSTITUTION_FORM)}
+            onSubmit={submitInstitution}
+          />
+        )}
+        <InstitutionsPanel
+          institutions={activeInstitutions}
+          accounts={activeAccounts}
+          onCreate={openCreateInstitution}
+          onEdit={openEditInstitution}
+          onArchive={(institution) => {
+            resetTransientState();
+            setArchiveTarget({
+              resource: 'institution',
+              id: institution.id,
+              name: institution.name,
+            });
+          }}
+        />
+        {archivedInstitutions.length > 0 && (
+          <ArchivedInstitutions
+            institutions={archivedInstitutions}
+            restoringKey={restoringKey}
+            onRestore={(id) => void handleRestore('institution', id)}
+          />
+        )}
+      </section>
+
+      <section
         id="panel-cards"
         role="tabpanel"
         aria-labelledby="tab-cards"
         hidden={activeTab !== 'cards'}
       >
-        <CardsPanel onAddCard={(btn) => openModal('card', btn)} />
-      </div>
-      <div
-        id="panel-empty"
-        role="tabpanel"
-        aria-labelledby="tab-empty"
-        hidden={activeTab !== 'empty'}
-      >
-        <EmptyStatePanel
-          onGoToDashboard={() => navigate('/dashboard')}
-          onAddBank={(btn) => openModal('bank', btn)}
-          onAddCard={(btn) => openModal('card', btn)}
-        />
-      </div>
-
-      {/* Modal */}
-      {modalOpen && <ProductoModal type={modalType} onClose={closeModal} />}
+        {token && (
+          <CardsPanel
+            token={token}
+            logout={logout}
+            institutions={institutions}
+            accounts={accounts}
+            createRequestId={cardCreateRequestId}
+          />
+        )}
+      </section>
     </div>
   );
 }
 
-// ── TabList ──
+function LoadingState() {
+  return (
+    <Card className="flex min-h-56 items-center justify-center p-6">
+      <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+        Cargando instituciones, cuentas y tarjetas…
+      </p>
+    </Card>
+  );
+}
 
-function TabList({ active, onChange }: { active: TabId; onChange: (id: TabId) => void }) {
-  const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
+function LoadError({ message, onRetry }: { message: string | null; onRetry: () => void }) {
+  return (
+    <Card className="p-5">
+      <h2 className="text-lg font-bold text-foreground">No pudimos cargar tus productos</h2>
+      <p className="mt-1 text-sm text-muted-foreground" role="alert">
+        {message}
+      </p>
+      <ActionButton primary onClick={onRetry} className="mt-4">
+        Reintentar
+      </ActionButton>
+    </Card>
+  );
+}
 
-  function handleKeyDown(e: ReactKeyboardEvent<HTMLButtonElement>, currentId: TabId) {
-    const ids = TABS.map((t) => t.id);
-    const idx = ids.indexOf(currentId);
-    let nextId: TabId | undefined;
+function OverviewPanel({
+  accounts,
+  institutions,
+  institutionById,
+  currencies,
+  onCreateAccount,
+  onCreateInstitution,
+  onViewAccounts,
+  onViewInstitutions,
+}: {
+  accounts: FinancialAccount[];
+  institutions: FinancialInstitution[];
+  institutionById: Map<number, FinancialInstitution>;
+  currencies: CurrencyCode[];
+  onCreateAccount: () => void;
+  onCreateInstitution: () => void;
+  onViewAccounts: () => void;
+  onViewInstitutions: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-5">
+      <div>
+        <h2 className="text-lg font-bold tracking-tight text-foreground">
+          Resumen de tus productos
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Una vista rápida de dónde organizas tu dinero, sin mezclar monedas diferentes.
+        </p>
+      </div>
 
-    if (e.key === 'ArrowRight') nextId = ids[(idx + 1) % ids.length];
-    else if (e.key === 'ArrowLeft') nextId = ids[(idx - 1 + ids.length) % ids.length];
-    else if (e.key === 'Home') nextId = ids[0];
-    else if (e.key === 'End') nextId = ids[ids.length - 1];
+      <SummaryCards
+        accountCount={accounts.length}
+        institutionCount={institutions.length}
+        currencies={currencies}
+      />
 
-    if (nextId) {
-      e.preventDefault();
-      tabRefs.current[nextId]?.focus();
-      onChange(nextId);
-    }
+      <div className="grid gap-4 lg:grid-cols-5">
+        <Card className="overflow-hidden border-border/80 shadow-sm lg:col-span-3">
+          <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-foreground">Cuentas</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Dónde guardas tu dinero y su punto de partida
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onViewAccounts}
+              className="text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Ver todas
+            </button>
+          </div>
+          {accounts.length === 0 ? (
+            <CompactEmpty
+              icon={<WalletIcon className="h-5 w-5" />}
+              text="Crea tu primera cuenta para comenzar."
+              action="Nueva cuenta"
+              onAction={onCreateAccount}
+            />
+          ) : (
+            <div className="divide-y px-4">
+              {accounts.slice(0, 4).map((account) => {
+                const institution =
+                  account.institution_id === null
+                    ? null
+                    : institutionById.get(account.institution_id);
+                return (
+                  <div key={account.id} className="flex items-center gap-3 py-3">
+                    {institution ? (
+                      <BankLogo name={institution.name} alias={institution.alias} size="sm" />
+                    ) : (
+                      <ProductIcon kind={account.kind} />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-foreground">{account.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {KIND_LABELS[account.kind]} ·{' '}
+                        {institution?.alias || institution?.name || 'Sin banco asociado'}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-bold tabular-nums text-foreground">
+                        {formatAmount(account.opening_amount)}
+                      </p>
+                      <p className="text-[11px] font-semibold text-muted-foreground">
+                        {account.currency} · Punto de partida
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+
+        <Card className="overflow-hidden border-border/80 shadow-sm lg:col-span-2">
+          <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-foreground">Bancos y emisores</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Instituciones que agrupan tus productos
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onViewInstitutions}
+              className="text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Administrar
+            </button>
+          </div>
+          {institutions.length === 0 ? (
+            <CompactEmpty
+              icon={<BuildingIcon className="h-5 w-5" />}
+              text="Agrega un banco o institución."
+              action="Agregar banco"
+              onAction={onCreateInstitution}
+            />
+          ) : (
+            <div className="divide-y px-4">
+              {institutions.slice(0, 5).map((institution) => {
+                const count = accounts.filter(
+                  (account) => account.institution_id === institution.id,
+                ).length;
+                return (
+                  <div key={institution.id} className="flex items-center gap-3 py-3">
+                    <BankLogo name={institution.name} alias={institution.alias} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-foreground">
+                        {institution.alias || institution.name}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">{institution.name}</p>
+                    </div>
+                    <span className="rounded-md bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
+                      {count} {count === 1 ? 'cuenta' : 'cuentas'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function CompactEmpty({
+  icon,
+  text,
+  action,
+  onAction,
+}: {
+  icon: React.ReactNode;
+  text: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="flex min-h-48 flex-col items-center justify-center px-5 py-8 text-center">
+      <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40">
+        {icon}
+      </span>
+      <p className="mt-3 text-sm text-muted-foreground">{text}</p>
+      <button
+        type="button"
+        onClick={onAction}
+        className="mt-3 text-xs font-bold text-primary hover:underline"
+      >
+        {action}
+      </button>
+    </div>
+  );
+}
+
+function SummaryCards({
+  accountCount,
+  institutionCount,
+  currencies,
+}: {
+  accountCount: number;
+  institutionCount: number;
+  currencies: CurrencyCode[];
+}) {
+  return (
+    <Card className="grid overflow-hidden border-border/80 shadow-sm sm:grid-cols-3 sm:divide-x">
+      <SummaryMetric
+        icon={<WalletIcon className="h-5 w-5" />}
+        label="Cuentas activas"
+        value={String(accountCount)}
+        note="Lugares donde organizas tu dinero"
+      />
+      <SummaryMetric
+        icon={<BuildingIcon className="h-5 w-5" />}
+        label="Bancos y emisores"
+        value={String(institutionCount)}
+        note="Instituciones vinculadas"
+      />
+      <SummaryMetric
+        icon={<CurrencyIcon className="h-5 w-5" />}
+        label="Monedas"
+        value={currencies.length > 0 ? currencies.join(' · ') : 'Ninguna'}
+        note="Cada moneda se mantiene por separado"
+      />
+    </Card>
+  );
+}
+
+function SummaryMetric({
+  icon,
+  label,
+  value,
+  note,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  note?: string;
+}) {
+  return (
+    <div className="flex items-center gap-3 border-b border-border/70 p-4 last:border-b-0 sm:border-b-0">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40">
+        {icon}
+      </span>
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-muted-foreground">{label}</p>
+        <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-foreground">{value}</p>
+        {note && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{note}</p>}
+      </div>
+    </div>
+  );
+}
+
+function StatusMessages({ success, error }: { success: string | null; error: string | null }) {
+  return (
+    <>
+      {success && (
+        <p
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/25 dark:text-emerald-400"
+        >
+          {success}
+        </p>
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm font-semibold text-destructive"
+        >
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) => void }) {
+  const refs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
+  function handleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, current: TabId) {
+    const ids = TABS.map((tab) => tab.id);
+    const index = ids.indexOf(current);
+    let next: TabId | undefined;
+    if (event.key === 'ArrowRight') next = ids[(index + 1) % ids.length];
+    if (event.key === 'ArrowLeft') next = ids[(index - 1 + ids.length) % ids.length];
+    if (event.key === 'Home') next = ids[0];
+    if (event.key === 'End') next = ids.at(-1);
+    if (!next) return;
+    event.preventDefault();
+    onChange(next);
+    refs.current[next]?.focus();
   }
-
   return (
     <div
       role="tablist"
-      aria-label="Secciones de bancos y tarjetas"
-      className="flex overflow-x-auto border-b border-border"
+      aria-label="Productos financieros"
+      className="flex w-full overflow-x-auto border-b"
     >
-      {TABS.map(({ id, label }) => (
+      {TABS.map((tab) => (
         <button
-          key={id}
-          role="tab"
-          id={`tab-${id}`}
-          aria-selected={active === id}
-          aria-controls={`panel-${id}`}
-          tabIndex={active === id ? 0 : -1}
-          ref={(el) => {
-            tabRefs.current[id] = el ?? undefined;
+          key={tab.id}
+          ref={(element) => {
+            refs.current[tab.id] = element ?? undefined;
           }}
-          onClick={() => onChange(id)}
-          onKeyDown={(e) => handleKeyDown(e, id)}
-          className={`h-10 shrink-0 border-b-2 px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
-            active === id
-              ? '-mb-px border-primary text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
+          id={`tab-${tab.id}`}
+          role="tab"
+          aria-selected={active === tab.id}
+          aria-controls={`panel-${tab.id}`}
+          tabIndex={active === tab.id ? 0 : -1}
+          type="button"
+          onClick={() => onChange(tab.id)}
+          onKeyDown={(event) => handleKeyDown(event, tab.id)}
+          className={`h-10 shrink-0 border-b-2 px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            active === tab.id
+              ? 'border-primary text-primary'
+              : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
           }`}
         >
-          {label}
+          {tab.label}
         </button>
       ))}
     </div>
   );
 }
 
-// ── Overview panel ──
-
-function OverviewPanel({
-  onAddBank,
-  onAddCard,
+function InstitutionForm({
+  form,
+  nameRef,
+  onChange,
+  onCancel,
+  onSubmit,
 }: {
-  onAddBank: (btn: HTMLButtonElement) => void;
-  onAddCard: (btn: HTMLButtonElement) => void;
+  form: InstitutionFormState;
+  nameRef: React.RefObject<HTMLInputElement | null>;
+  onChange: React.Dispatch<React.SetStateAction<InstitutionFormState>>;
+  onCancel: () => void;
+  onSubmit: (event: React.FormEvent) => void;
 }) {
   return (
-    <div className="flex flex-col gap-4">
-      {/* Metrics */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        {DEMO_METRICS.map((m) => (
-          <MetricCard key={m.label} metric={m} />
-        ))}
-      </div>
-
-      {/* Alerts */}
-      <div className="flex flex-col gap-2">
-        {DEMO_ALERTS.map((a) => (
-          <AlertBanner key={a.id} alert={a} />
-        ))}
-      </div>
-
-      {/* Products + Cycles — 2-column on large screens */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Products */}
-        <Card className="p-4">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <SectionLabel>Mis productos</SectionLabel>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={(e) => onAddBank(e.currentTarget)}
-                className="h-7 rounded-lg border px-2 text-xs font-semibold text-foreground transition-colors hover:bg-secondary"
-              >
-                + Banco
-              </button>
-              <button
-                type="button"
-                onClick={(e) => onAddCard(e.currentTarget)}
-                className="h-7 rounded-lg border px-2 text-xs font-semibold text-foreground transition-colors hover:bg-secondary"
-              >
-                + Tarjeta
-              </button>
-            </div>
-          </div>
-          <div className="flex flex-col gap-3">
-            {DEMO_PRODUCTS.map((p) => (
-              <ProductItem key={p.id} product={p} />
-            ))}
-          </div>
-        </Card>
-
-        {/* Cycles */}
-        <Card className="p-4">
-          <SectionLabel className="mb-4">Proximos cierres y vencimientos</SectionLabel>
-          <div className="flex flex-col gap-3">
-            {DEMO_CYCLES.map((c) => (
-              <CycleItem key={c.id} cycle={c} />
-            ))}
-          </div>
-        </Card>
-      </div>
-    </div>
-  );
-}
-
-// ── Banks panel ──
-
-function BanksPanel({ onAddBank }: { onAddBank: (btn: HTMLButtonElement) => void }) {
-  return (
-    <Card className="p-4 lg:p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <SectionLabel>Mis cuentas bancarias</SectionLabel>
-        <button
-          type="button"
-          onClick={(e) => onAddBank(e.currentTarget)}
-          className="h-8 rounded-lg bg-primary px-3 text-xs font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-        >
-          Agregar banco
-        </button>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {DEMO_BANKS.map((b) => (
-          <BankItem key={b.id} bank={b} />
-        ))}
-      </div>
-    </Card>
-  );
-}
-
-// ── Cards panel ──
-
-function CardsPanel({ onAddCard }: { onAddCard: (btn: HTMLButtonElement) => void }) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <SectionLabel>Mis tarjetas</SectionLabel>
-        <button
-          type="button"
-          onClick={(e) => onAddCard(e.currentTarget)}
-          className="h-8 rounded-lg bg-primary px-3 text-xs font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-        >
-          Agregar tarjeta
-        </button>
-      </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {DEMO_CARDS.map((c) => (
-          <CardItem key={c.id} card={c} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ── Empty state panel ──
-
-function EmptyStatePanel({
-  onGoToDashboard,
-  onAddBank,
-  onAddCard,
-}: {
-  onGoToDashboard: () => void;
-  onAddBank: (btn: HTMLButtonElement) => void;
-  onAddCard: (btn: HTMLButtonElement) => void;
-}) {
-  return (
-    <div className="flex min-h-64 items-center justify-center py-8">
-      <div className="w-full max-w-lg rounded-xl border border-dashed p-8 text-center">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400">
-          <BuildingIcon className="h-6 w-6" />
-        </div>
-        <h3 className="text-lg font-bold text-foreground">Empieza agregando tu primer banco</h3>
-        <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
-          Cuando agregues una cuenta o tarjeta, podras ver cupos, ciclos y fechas de pago en un
-          solo lugar.
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <button
-            type="button"
-            onClick={onGoToDashboard}
-            className="h-9 rounded-lg border px-4 text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
-          >
-            Ir al Dashboard
-          </button>
-          <button
-            type="button"
-            onClick={(e) => onAddBank(e.currentTarget)}
-            className="h-9 rounded-lg border px-4 text-sm font-semibold text-foreground transition-colors hover:bg-secondary"
-          >
-            Agregar banco
-          </button>
-          <button
-            type="button"
-            onClick={(e) => onAddCard(e.currentTarget)}
-            className="h-9 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            Agregar tarjeta
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Modal ──
-
-function ProductoModal({ type, onClose }: { type: ModalType; onClose: () => void }) {
-  const firstInputRef = useRef<HTMLSelectElement>(null);
-  const title = type === 'bank' ? 'Agregar banco' : 'Agregar tarjeta';
-
-  useEffect(() => {
-    firstInputRef.current?.focus();
-    document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-    };
-  }, [onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-      aria-modal="true"
-      role="dialog"
-      aria-labelledby="modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Card
+      className="border-primary/20 p-4 shadow-sm lg:p-5"
+      onKeyDown={(event) => event.key === 'Escape' && onCancel()}
     >
-      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-lg">
-        {/* Header */}
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <h2 id="modal-title" className="text-lg font-bold text-foreground">
-              {title}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Vista previa del formulario — no guarda informacion real.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted"
-            aria-label="Cerrar"
-          >
-            <XIcon className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Preview notice */}
-        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-          Formulario de vista previa — los datos no se guardan en esta version.
-        </div>
-
-        {/* Form */}
-        <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="tipo-institucion" className="text-xs font-bold text-foreground">
-              {type === 'bank' ? 'Tipo de cuenta' : 'Tipo de tarjeta'}
-            </label>
-            <select
-              ref={firstInputRef}
-              id="tipo-institucion"
-              className="h-10 w-full rounded-lg border bg-secondary px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              {type === 'bank' ? (
-                <>
-                  <option>Cuenta corriente</option>
-                  <option>Cuenta vista</option>
-                  <option>Cuenta de ahorro</option>
-                </>
-              ) : (
-                <>
-                  <option>Tarjeta de credito</option>
-                  <option>Tarjeta debito internacional</option>
-                </>
-              )}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="nombre-institucion" className="text-xs font-bold text-foreground">
-              Nombre de la institucion
-            </label>
-            <input
-              id="nombre-institucion"
-              type="text"
-              placeholder={type === 'bank' ? 'Ej: Banco A, Banco B...' : 'Ej: Tarjeta C, Tarjeta D...'}
-              className="h-10 w-full rounded-lg border bg-secondary px-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="moneda-cuenta" className="text-xs font-bold text-foreground">
-              Moneda
-            </label>
-            <select
-              id="moneda-cuenta"
-              className="h-10 w-full rounded-lg border bg-secondary px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              <option value="CLP">CLP — Peso chileno</option>
-              <option value="USD">USD — Dolar estadounidense</option>
-              <option value="EUR">EUR — Euro</option>
-            </select>
-          </div>
-
-          {type === 'card' && (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="cupo-total" className="text-xs font-bold text-foreground">
-                Cupo total
-              </label>
-              <input
-                id="cupo-total"
-                type="text"
-                inputMode="decimal"
-                placeholder="Ej: 1.200.000"
-                className="h-10 w-full rounded-lg border bg-secondary px-3 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-          )}
-
-          <div className="mt-2 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-9 rounded-lg border px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled
-              title="Sin integracion disponible aun"
-              className="h-9 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Guardar
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// ── Sub-components ──
-
-function SectionLabel({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return (
-    <p className={`text-xs font-bold uppercase tracking-widest text-muted-foreground ${className}`}>
-      {children}
-    </p>
-  );
-}
-
-function AmountDisplay({ amount }: { amount: DemoAmount }) {
-  return (
-    <span>
-      {amount.display}{' '}
-      <span className="text-xs font-normal text-muted-foreground">{amount.currency}</span>
-    </span>
-  );
-}
-
-function InstitutionBadge({ code }: { code: string }) {
-  return (
-    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-700 dark:bg-teal-900/30 dark:text-teal-400">
-      {code}
-    </span>
-  );
-}
-
-function UsageBar({
-  percent,
-  variant,
-  label,
-}: {
-  percent: number;
-  variant: UsageVariant;
-  label: string;
-}) {
-  const barColor =
-    variant === 'danger'
-      ? 'bg-rose-500'
-      : variant === 'warning'
-        ? 'bg-amber-500'
-        : 'bg-teal-500';
-
-  return (
-    <div
-      role="meter"
-      aria-valuenow={percent}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-label={label}
-      className="h-1.5 overflow-hidden rounded-full bg-muted"
-    >
-      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />
-    </div>
-  );
-}
-
-function MetricCard({ metric }: { metric: DemoMetric }) {
-  const trendClass: Record<TrendVariant, string> = {
-    success: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400',
-    warning: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400',
-    danger: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400',
-    default: 'bg-muted text-muted-foreground',
-  };
-
-  return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-xs font-semibold text-muted-foreground">{metric.label}</p>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${trendClass[metric.trendVariant]}`}>
-          {metric.trend}
-        </span>
-      </div>
-      <p className="mt-2 text-xl font-bold text-foreground">{metric.value}</p>
-      <p className="mt-1 text-xs text-muted-foreground/70">{metric.sublabel}</p>
-    </Card>
-  );
-}
-
-function AlertBanner({ alert }: { alert: DemoAlert }) {
-  const classes: Record<AlertVariant, string> = {
-    warning:
-      'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-300',
-    info: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/25 dark:text-sky-300',
-  };
-  return (
-    <div
-      role="alert"
-      className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${classes[alert.variant]}`}
-    >
-      <span aria-hidden="true">{alert.variant === 'warning' ? '⚠' : 'ℹ'}</span>
-      {alert.message}
-    </div>
-  );
-}
-
-function ProductItem({ product: p }: { product: DemoProduct }) {
-  return (
-    <div className="flex items-start gap-3">
-      <InstitutionBadge code={p.institutionCode} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-bold text-foreground">{p.institutionName}</p>
-          <p className="text-sm font-bold text-foreground">
-            <AmountDisplay amount={p.balance} />
-          </p>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {p.typeLabel}
-          {p.closingDayLabel ? ` · Cierre ${p.closingDayLabel}` : ''}
-        </p>
-        {p.usagePercent > 0 && (
-          <div className="mt-2">
-            <UsageBar
-              percent={p.usagePercent}
-              variant={p.usageVariant}
-              label={`Uso de cupo: ${p.usagePercent}%`}
-            />
-            <p className="mt-1 text-xs text-muted-foreground">{p.usagePercent}% del cupo usado</p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function CycleItem({ cycle: c }: { cycle: DemoCycle }) {
-  const variantClass =
-    c.variant === 'danger'
-      ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
-      : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400';
-
-  return (
-    <div className="flex items-start gap-3 rounded-lg border p-3">
-      <span className={`rounded-md px-2 py-1 text-xs font-bold ${variantClass}`}>
-        {c.variant === 'danger' ? 'Urgente' : 'Pronto'}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-bold text-foreground">{c.institutionName}</p>
-        <p className="text-xs text-muted-foreground">
-          Cierre: {c.closingDateLabel} · Vence: {c.dueDateLabel}
-        </p>
-        <p className="mt-1 text-xs font-semibold text-foreground">
-          <AmountDisplay amount={c.billedAmount} />
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function BankItem({ bank: b }: { bank: DemoBank }) {
-  return (
-    <Card className="p-4">
       <div className="flex items-center gap-3">
-        <InstitutionBadge code={b.institutionCode} />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-foreground">{b.institutionName}</p>
+        <BankLogo name={form.name || 'Banco'} alias={form.alias} size="sm" />
+        <div>
+          <h3 className="text-base font-bold text-foreground">
+            {form.mode === 'create' ? 'Agregar banco o emisor' : 'Editar banco o emisor'}
+          </h3>
           <p className="text-xs text-muted-foreground">
-            {b.typeLabel} · {b.accountNumberLabel}
+            Identifica el banco o emisor de tus productos.
           </p>
         </div>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-3">
-        <div>
-          <p className="text-xs text-muted-foreground">Saldo disponible</p>
-          <p className="mt-0.5 text-sm font-bold text-foreground">
-            <AmountDisplay amount={b.availableBalance} />
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-muted-foreground">Saldo total</p>
-          <p className="mt-0.5 text-sm font-bold text-foreground">
-            <AmountDisplay amount={b.totalBalance} />
-          </p>
-        </div>
-      </div>
+      <form onSubmit={onSubmit} noValidate className="mt-4 grid gap-4 md:grid-cols-2">
+        <Field label="Nombre" htmlFor="institution-name" required error={form.fieldError}>
+          <input
+            ref={nameRef}
+            id="institution-name"
+            value={form.name}
+            maxLength={120}
+            disabled={form.submitting}
+            aria-invalid={form.fieldError !== null}
+            aria-describedby={form.fieldError ? 'institution-name-error' : undefined}
+            onChange={(event) =>
+              onChange((current) => ({ ...current, name: event.target.value, fieldError: null }))
+            }
+            className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+            placeholder="Ej: Banco Estado"
+          />
+        </Field>
+        <Field label="Alias opcional" htmlFor="institution-alias">
+          <input
+            id="institution-alias"
+            value={form.alias}
+            maxLength={80}
+            disabled={form.submitting}
+            onChange={(event) => onChange((current) => ({ ...current, alias: event.target.value }))}
+            className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+            placeholder="Ej: Banco principal"
+          />
+        </Field>
+        <FormActions
+          submitting={form.submitting}
+          submitLabel={form.mode === 'create' ? 'Agregar' : 'Guardar cambios'}
+          onCancel={onCancel}
+        />
+      </form>
     </Card>
   );
 }
 
-function AmountField({ label, amount }: { label: string; amount: DemoAmount }) {
-  return (
-    <div>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 text-sm font-bold text-foreground">
-        <AmountDisplay amount={amount} />
-      </p>
-    </div>
-  );
-}
+function AccountForm({
+  form,
+  institutions,
+  nameRef,
+  onChange,
+  onCancel,
+  onSubmit,
+}: {
+  form: AccountFormState;
+  institutions: FinancialInstitution[];
+  nameRef: React.RefObject<HTMLInputElement | null>;
+  onChange: React.Dispatch<React.SetStateAction<AccountFormState>>;
+  onCancel: () => void;
+  onSubmit: (event: React.FormEvent) => void;
+}) {
+  const institutionRequired = form.kind === 'checking' || form.kind === 'savings';
+  const institutionDisabled = form.kind === 'cash';
 
-function DateField({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 text-sm font-semibold text-foreground">{value}</p>
-    </div>
-  );
-}
-
-function CardItem({ card: c }: { card: DemoCard }) {
-  const usageVariant: UsageVariant =
-    c.usagePercent >= 80 ? 'danger' : c.usagePercent >= 60 ? 'warning' : 'default';
+  function selectKind(kind: FinancialAccountKind) {
+    onChange((current) => ({
+      ...current,
+      kind,
+      institutionId: kind === 'cash' ? '' : current.institutionId,
+      fieldError: null,
+    }));
+  }
 
   return (
-    <Card className="p-4">
+    <Card
+      className="border-primary/20 p-4 shadow-sm lg:p-5"
+      onKeyDown={(event) => event.key === 'Escape' && onCancel()}
+    >
       <div className="flex items-center gap-3">
-        <InstitutionBadge code={c.institutionCode} />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-foreground">{c.institutionName}</p>
-          <p className="text-xs text-muted-foreground">{c.typeLabel}</p>
+        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40">
+          <WalletIcon className="h-4 w-4" />
+        </span>
+        <div>
+          <h3 className="text-base font-bold text-foreground">
+            {form.mode === 'create' ? 'Nueva cuenta' : 'Editar cuenta'}
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Indica dónde guardas tu dinero para ordenar tus movimientos.
+          </p>
         </div>
-        <span
-          className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-            usageVariant === 'danger'
-              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
-              : usageVariant === 'warning'
-                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
-                : 'bg-muted text-muted-foreground'
-          }`}
+      </div>
+      <form onSubmit={onSubmit} noValidate className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="md:col-span-2">
+          <Field label="Nombre" htmlFor="account-name" required>
+            <input
+              ref={nameRef}
+              id="account-name"
+              value={form.name}
+              maxLength={120}
+              disabled={form.submitting}
+              onChange={(event) =>
+                onChange((current) => ({ ...current, name: event.target.value, fieldError: null }))
+              }
+              className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+              placeholder="Ej: Cuenta principal"
+            />
+          </Field>
+        </div>
+        <fieldset className="md:col-span-2">
+          <legend className="text-xs font-bold text-foreground">
+            ¿Qué tipo de cuenta es? <span aria-hidden="true">*</span>
+          </legend>
+          <div className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {(Object.keys(KIND_LABELS) as FinancialAccountKind[]).map((kind) => {
+              const selected = form.kind === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={form.submitting}
+                  onClick={() => selectKind(kind)}
+                  className={`flex min-h-24 items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                    selected
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary/20'
+                      : 'border-border bg-background hover:border-primary/40 hover:bg-muted/30'
+                  }`}
+                >
+                  <ProductIcon kind={kind} compact />
+                  <span>
+                    <span className="block text-sm font-bold text-foreground">
+                      {KIND_LABELS[kind]}
+                    </span>
+                    <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                      {KIND_DESCRIPTIONS[kind]}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+        <Field
+          label={`Institución${institutionRequired ? '' : ' opcional'}`}
+          htmlFor="account-institution"
+          required={institutionRequired}
         >
-          {c.usagePercent}%
+          <select
+            id="account-institution"
+            value={form.institutionId}
+            disabled={form.submitting || institutionDisabled}
+            onChange={(event) =>
+              onChange((current) => ({
+                ...current,
+                institutionId: event.target.value,
+                fieldError: null,
+              }))
+            }
+            className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <option value="">
+              {institutionDisabled ? 'Efectivo no usa institución' : 'Sin institución'}
+            </option>
+            {institutions.map((institution) => (
+              <option key={institution.id} value={institution.id}>
+                {institution.alias || institution.name}
+              </option>
+            ))}
+          </select>
+          {!institutionDisabled && institutions.length === 0 && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Crea una institución para cuentas corrientes o de ahorro.
+            </p>
+          )}
+        </Field>
+        <Field label="Moneda" htmlFor="account-currency" required>
+          <select
+            id="account-currency"
+            value={form.currency}
+            disabled={form.submitting}
+            onChange={(event) =>
+              onChange((current) => ({
+                ...current,
+                currency: event.target.value as CurrencyCode,
+                fieldError: null,
+              }))
+            }
+            className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+          >
+            {CURRENCIES.map((currency) => (
+              <option key={currency}>{currency}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Dinero al comenzar" htmlFor="account-opening-amount" required>
+          <input
+            id="account-opening-amount"
+            type="text"
+            inputMode="decimal"
+            value={form.openingAmount}
+            disabled={form.submitting}
+            onChange={(event) =>
+              onChange((current) => ({
+                ...current,
+                openingAmount: event.target.value,
+                fieldError: null,
+              }))
+            }
+            className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+            placeholder={form.currency === 'CLP' ? '150000' : '1250.50'}
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Una foto del dinero disponible antes de registrar movimientos. No cuenta como ingreso.
+          </p>
+        </Field>
+        <Field label="Fecha de ese monto" htmlFor="account-opening-on" required>
+          <input
+            id="account-opening-on"
+            type="date"
+            value={form.openingOn}
+            disabled={form.submitting}
+            onChange={(event) =>
+              onChange((current) => ({
+                ...current,
+                openingOn: event.target.value,
+                fieldError: null,
+              }))
+            }
+            className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Desde esta fecha Finance Ready usará ese monto como punto de partida.
+          </p>
+        </Field>
+        {form.fieldError && (
+          <p role="alert" className="text-xs font-semibold text-destructive md:col-span-2">
+            {form.fieldError}
+          </p>
+        )}
+        <FormActions
+          submitting={form.submitting}
+          submitLabel={form.mode === 'create' ? 'Crear cuenta' : 'Guardar cambios'}
+          onCancel={onCancel}
+        />
+      </form>
+    </Card>
+  );
+}
+
+function Field({
+  label,
+  htmlFor,
+  required = false,
+  error,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  required?: boolean;
+  error?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={htmlFor} className="text-xs font-bold text-foreground">
+        {label} {required && <span aria-hidden="true">*</span>}
+      </label>
+      {children}
+      {error && (
+        <p id={`${htmlFor}-error`} role="alert" className="text-xs font-semibold text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function FormActions({
+  submitting,
+  submitLabel,
+  onCancel,
+}: {
+  submitting: boolean;
+  submitLabel: string;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex gap-2 border-t pt-4 md:col-span-2">
+      <ActionButton primary type="submit" disabled={submitting}>
+        {submitting ? 'Guardando…' : submitLabel}
+      </ActionButton>
+      <ActionButton type="button" disabled={submitting} onClick={onCancel}>
+        Cancelar
+      </ActionButton>
+    </div>
+  );
+}
+
+function AccountsPanel({
+  accounts,
+  institutions,
+  onCreate,
+  onEdit,
+  onArchive,
+}: {
+  accounts: FinancialAccount[];
+  institutions: Map<number, FinancialInstitution>;
+  onCreate: () => void;
+  onEdit: (account: FinancialAccount) => void;
+  onArchive: (account: FinancialAccount) => void;
+}) {
+  return (
+    <Card className="border-border/80 p-4 shadow-sm lg:p-5">
+      <SectionHeader
+        title="Tus cuentas"
+        description="Aquí defines dónde está tu dinero para asociar ingresos, gastos y pagos correctamente."
+        action="Nueva cuenta"
+        onAction={onCreate}
+      />
+      {accounts.length === 0 ? (
+        <EmptyState
+          title="Aún no tienes cuentas activas"
+          description="Crea efectivo, una cuenta bancaria o una billetera digital."
+          action="Crear cuenta"
+          onAction={onCreate}
+        />
+      ) : (
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {accounts.map((account) => (
+            <AccountCard
+              key={account.id}
+              account={account}
+              institution={
+                account.institution_id === null
+                  ? null
+                  : (institutions.get(account.institution_id) ?? null)
+              }
+              onEdit={() => onEdit(account)}
+              onArchive={() => onArchive(account)}
+            />
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function AccountCard({
+  account,
+  institution,
+  onEdit,
+  onArchive,
+}: {
+  account: FinancialAccount;
+  institution: FinancialInstitution | null;
+  onEdit: () => void;
+  onArchive: () => void;
+}) {
+  return (
+    <article className="group rounded-lg border border-border/80 bg-card p-4 shadow-sm transition-colors hover:border-primary/30">
+      <div className="flex items-start gap-3">
+        {institution ? (
+          <BankLogo name={institution.name} alias={institution.alias} size="sm" />
+        ) : (
+          <ProductIcon kind={account.kind} />
+        )}
+        <div className="min-w-0 flex-1">
+          <h4 className="truncate text-sm font-bold text-foreground">{account.name}</h4>
+          <p className="text-xs font-medium text-muted-foreground">{KIND_LABELS[account.kind]}</p>
+        </div>
+        <span className="rounded-md border border-primary/20 bg-primary/5 px-2 py-1 text-[10px] font-bold text-primary">
+          {account.currency}
         </span>
       </div>
+      <p className="mt-3 min-h-10 text-xs leading-relaxed text-muted-foreground">
+        {KIND_DESCRIPTIONS[account.kind]}
+      </p>
+      <dl className="mt-3 border-t border-border/70 pt-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <dt className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+              Punto de partida <OpeningPositionHelp accountId={account.id} />
+            </dt>
+            <dd className="mt-1 text-lg font-bold tracking-tight text-foreground">
+              {formatAmount(account.opening_amount)} {account.currency}
+            </dd>
+          </div>
+          <div className="text-right">
+            <dt className="text-[11px] font-semibold text-muted-foreground">Registrado desde</dt>
+            <dd className="mt-1 text-sm font-semibold text-foreground">
+              {formatFinancialDate(account.opening_on)}
+            </dd>
+          </div>
+        </div>
+      </dl>
+      <p className="mt-3 truncate text-xs text-muted-foreground">
+        {institution?.alias || institution?.name || 'Sin banco asociado'}
+      </p>
+      <RowActions onEdit={onEdit} onArchive={onArchive} />
+    </article>
+  );
+}
 
-      <div className="mt-3">
-        <UsageBar
-          percent={c.usagePercent}
-          variant={usageVariant}
-          label={`Uso de cupo de ${c.institutionName}: ${c.usagePercent}%`}
+function InstitutionsPanel({
+  institutions,
+  accounts,
+  onCreate,
+  onEdit,
+  onArchive,
+}: {
+  institutions: FinancialInstitution[];
+  accounts: FinancialAccount[];
+  onCreate: () => void;
+  onEdit: (institution: FinancialInstitution) => void;
+  onArchive: (institution: FinancialInstitution) => void;
+}) {
+  return (
+    <section>
+      <SectionHeader
+        title="Bancos y emisores"
+        description="Seleccionamos una identidad visual automáticamente a partir del nombre."
+        action="Agregar banco"
+        onAction={onCreate}
+      />
+      {institutions.length === 0 ? (
+        <EmptyState
+          title="Aún no tienes instituciones"
+          description="Agrégalas antes de crear cuentas corrientes o de ahorro."
+          action="Agregar banco"
+          onAction={onCreate}
         />
-      </div>
+      ) : (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {institutions.map((institution) => {
+            const count = accounts.filter((item) => item.institution_id === institution.id).length;
+            return (
+              <article
+                key={institution.id}
+                className="group relative rounded-2xl border border-border/70 bg-card shadow-sm transition-all hover:z-50 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md focus-within:z-50"
+              >
+                <div className="flex items-start gap-3 p-4">
+                  <BankLogo name={institution.name} alias={institution.alias} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <h4 className="truncate text-base font-bold text-foreground">
+                        {institution.alias || institution.name}
+                      </h4>
+                      <InstitutionHelp institutionId={institution.id} />
+                    </div>
+                    {institution.alias && (
+                      <p className="truncate text-xs text-muted-foreground">{institution.name}</p>
+                    )}
+                    <p className="mt-2 text-xs font-semibold text-muted-foreground">
+                      {count} {count === 1 ? 'cuenta vinculada' : 'cuentas vinculadas'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex gap-2 rounded-b-2xl border-t border-border/60 bg-muted/15 px-4 py-3">
+                  <ActionButton
+                    onClick={() => onEdit(institution)}
+                    className="h-8 flex-1 px-3 text-xs"
+                  >
+                    Editar
+                  </ActionButton>
+                  <button
+                    type="button"
+                    onClick={() => onArchive(institution)}
+                    className="h-8 flex-1 rounded-lg border border-rose-300 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
+                  >
+                    Archivar
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
 
-      {/* 8 labeled financial fields */}
-      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border pt-3 sm:grid-cols-3">
-        <AmountField label="Cupo total" amount={c.totalLimit} />
-        <AmountField label="Cupo usado" amount={c.usedAmount} />
-        <AmountField label="Cupo disponible" amount={c.availableAmount} />
-        <AmountField label="Monto facturado" amount={c.billedAmount} />
-        <AmountField label="Pago minimo" amount={c.minPayment} />
-        <AmountField label="Pago recomendado" amount={c.recommendedPayment} />
-        <DateField label="Fecha de cierre" value={c.closingDayLabel} />
-        <DateField label="Fecha de vencimiento" value={c.dueDateLabel} />
+function SectionHeader({
+  title,
+  description,
+  action,
+  onAction,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <h3 className="text-base font-bold text-foreground">{title}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
       </div>
+      <ActionButton onClick={onAction} className="h-8 shrink-0 px-3 text-xs">
+        {action}
+      </ActionButton>
+    </div>
+  );
+}
+
+function RowActions({ onEdit, onArchive }: { onEdit: () => void; onArchive: () => void }) {
+  return (
+    <div className="mt-3 flex justify-end gap-2 border-t border-border/70 pt-3">
+      <ActionButton onClick={onEdit} className="h-8 px-3 text-xs">
+        Editar
+      </ActionButton>
+      <button
+        type="button"
+        onClick={onArchive}
+        className="h-8 rounded-lg border border-rose-300 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:border-rose-600 dark:hover:bg-rose-950/60"
+      >
+        Archivar
+      </button>
+    </div>
+  );
+}
+
+function OpeningPositionHelp({ accountId }: { accountId: number }) {
+  return (
+    <ContextHelp
+      id={`opening-position-help-${accountId}`}
+      label="¿Qué es el punto de partida?"
+      description="Es el dinero que había en la cuenta en esa fecha, antes de comenzar a registrar movimientos. Sirve como base y no cuenta como ingreso."
+    />
+  );
+}
+
+function InstitutionHelp({ institutionId }: { institutionId: number }) {
+  return (
+    <ContextHelp
+      id={`institution-help-${institutionId}`}
+      label="¿Qué es una institución?"
+      description="Es el banco o emisor que agrupa tus cuentas. Solo guardamos su nombre y alias; nunca credenciales bancarias."
+    />
+  );
+}
+
+function ContextHelp({
+  id,
+  label,
+  description,
+}: {
+  id: string;
+  label: string;
+  description: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span
+      className="relative z-40 inline-flex"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-label={label}
+        aria-controls={id}
+        aria-expanded={open}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onClick={() => setOpen(true)}
+        className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-muted-foreground/40 text-[10px] font-bold normal-case leading-none text-muted-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        ?
+      </button>
+      <span
+        id={id}
+        role="tooltip"
+        className={`pointer-events-none absolute bottom-full left-1/2 z-[100] mb-2 w-64 -translate-x-1/2 rounded-lg border bg-popover px-3 py-2 text-left text-xs font-normal normal-case leading-relaxed tracking-normal text-popover-foreground shadow-xl transition-all ${
+          open ? 'visible translate-y-0 opacity-100' : 'invisible translate-y-1 opacity-0'
+        }`}
+      >
+        {description}
+      </span>
+    </span>
+  );
+}
+
+function ArchivedAccounts({
+  accounts,
+  institutions,
+  restoringKey,
+  onRestore,
+}: {
+  accounts: FinancialAccount[];
+  institutions: Map<number, FinancialInstitution>;
+  restoringKey: string | null;
+  onRestore: (id: number) => void;
+}) {
+  return (
+    <ArchivedSection title="Cuentas archivadas">
+      {accounts.map((account) => {
+        const institution =
+          account.institution_id === null ? null : institutions.get(account.institution_id);
+        return (
+          <ArchivedRow
+            key={account.id}
+            name={account.name}
+            detail={`${KIND_LABELS[account.kind]} · ${institution?.name || 'Sin institución'}`}
+            restoring={restoringKey === `account-${account.id}`}
+            onRestore={() => onRestore(account.id)}
+          />
+        );
+      })}
+    </ArchivedSection>
+  );
+}
+
+function ArchivedInstitutions({
+  institutions,
+  restoringKey,
+  onRestore,
+}: {
+  institutions: FinancialInstitution[];
+  restoringKey: string | null;
+  onRestore: (id: number) => void;
+}) {
+  return (
+    <ArchivedSection title="Bancos y emisores archivados">
+      {institutions.map((institution) => (
+        <ArchivedRow
+          key={institution.id}
+          name={institution.name}
+          detail={institution.alias || 'Sin alias'}
+          restoring={restoringKey === `institution-${institution.id}`}
+          onRestore={() => onRestore(institution.id)}
+        />
+      ))}
+    </ArchivedSection>
+  );
+}
+
+function ArchivedSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Card className="p-4 opacity-80 lg:p-5">
+      <h3 className="text-sm font-bold text-muted-foreground">{title}</h3>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Inactivos, pero conservan identidad y referencias históricas.
+      </p>
+      <div className="mt-3 flex flex-col gap-2">{children}</div>
     </Card>
   );
 }
 
-// ── Icons ──
-
-function BuildingIcon(props: SVGProps<SVGSVGElement>) {
+function ArchivedRow({
+  name,
+  detail,
+  restoring,
+  onRestore,
+}: {
+  name: string;
+  detail: string;
+  restoring: boolean;
+  onRestore: () => void;
+}) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
+    <div className="flex items-center gap-3 rounded-lg border border-dashed p-3">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-bold text-muted-foreground line-through">{name}</p>
+        <p className="text-xs text-muted-foreground">{detail}</p>
+      </div>
+      <ActionButton disabled={restoring} onClick={onRestore} className="h-8 px-3 text-xs">
+        {restoring ? 'Restaurando…' : 'Restaurar'}
+      </ActionButton>
+    </div>
+  );
+}
+
+function ArchiveConfirmation({
+  target,
+  submitting,
+  onCancel,
+  onConfirm,
+}: {
+  target: NonNullable<ArchiveTarget>;
+  submitting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => confirmRef.current?.focus(), []);
+  return (
+    <div
+      role="alertdialog"
+      aria-labelledby="archive-title"
+      aria-describedby="archive-description"
+      className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/25"
+      onKeyDown={(event) => event.key === 'Escape' && onCancel()}
     >
-      <rect width="16" height="20" x="4" y="2" rx="2" ry="2" />
-      <path d="M9 22v-4h6v4" />
-      <path d="M8 6h.01" />
-      <path d="M16 6h.01" />
-      <path d="M12 6h.01" />
-      <path d="M12 10h.01" />
-      <path d="M12 14h.01" />
-      <path d="M16 10h.01" />
-      <path d="M16 14h.01" />
-      <path d="M8 10h.01" />
-      <path d="M8 14h.01" />
+      <h3 id="archive-title" className="text-sm font-bold text-foreground">
+        ¿Archivar {target.name}?
+      </h3>
+      <p id="archive-description" className="mt-1 text-xs text-muted-foreground">
+        Dejará de estar disponible para nuevas operaciones, pero conservará su identidad e
+        historial. Podrás restaurarlo posteriormente.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <button
+          ref={confirmRef}
+          type="button"
+          disabled={submitting}
+          onClick={onConfirm}
+          className="h-8 rounded-lg bg-destructive px-3 text-xs font-bold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {submitting ? 'Archivando…' : 'Confirmar archivo'}
+        </button>
+        <ActionButton disabled={submitting} onClick={onCancel} className="h-8 px-3 text-xs">
+          Cancelar
+        </ActionButton>
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({
+  title,
+  description,
+  action,
+  onAction,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="mt-4 rounded-lg border border-dashed p-8 text-center">
+      <h4 className="text-sm font-bold text-foreground">{title}</h4>
+      <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
+      <ActionButton primary onClick={onAction} className="mt-4">
+        {action}
+      </ActionButton>
+    </div>
+  );
+}
+
+function BankLogo({
+  name,
+  alias,
+  size = 'md',
+}: {
+  name: string;
+  alias?: string | null;
+  size?: 'sm' | 'md';
+}) {
+  const brand = detectBankBrand(name, alias ?? '');
+  const logo = BANK_LOGOS[brand];
+  const [failedLogoSrc, setFailedLogoSrc] = useState<string | null>(null);
+  const sizeClass = size === 'sm' ? 'h-9 w-14 rounded-lg' : 'h-14 w-20 rounded-xl';
+  if (logo && failedLogoSrc !== logo.src) {
+    return (
+      <span
+        className={`${sizeClass} flex shrink-0 items-center justify-center border border-slate-200 bg-white p-1.5 shadow-sm`}
+      >
+        <img
+          src={logo.src}
+          alt={logo.alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedLogoSrc(logo.src)}
+          className="max-h-full max-w-full object-contain"
+        />
+      </span>
+    );
+  }
+  return (
+    <span
+      role="img"
+      aria-label={`Identificador de ${name}`}
+      className={`${sizeClass} flex shrink-0 items-center justify-center bg-gradient-to-br from-slate-700 to-slate-950 font-black text-white shadow-sm`}
+    >
+      {institutionInitials(name)}
+    </span>
+  );
+}
+
+function ProductIcon({ kind, compact = false }: { kind: FinancialAccountKind; compact?: boolean }) {
+  const icon =
+    kind === 'cash' ? (
+      <WalletIcon className="h-5 w-5" />
+    ) : kind === 'digital_wallet' ? (
+      <LayersIcon className="h-5 w-5" />
+    ) : (
+      <BuildingIcon className="h-5 w-5" />
+    );
+  return (
+    <span
+      className={`flex shrink-0 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40 ${
+        compact ? 'h-8 w-8' : 'h-10 w-10'
+      }`}
+    >
+      {icon}
+    </span>
+  );
+}
+
+type IconProps = React.SVGProps<SVGSVGElement>;
+
+function BuildingIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M3 21h18M5 21V9l7-5 7 5v12M9 13h1M14 13h1M9 17h1M14 17h1" />
     </svg>
   );
 }
 
-function XIcon(props: SVGProps<SVGSVGElement>) {
+function WalletIcon(props: IconProps) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H19a1 1 0 0 1 1 1v13H6.5A2.5 2.5 0 0 1 4 16.5v-9Z" />
+      <path d="M4 8h14M16 12h4v4h-4a2 2 0 1 1 0-4Z" />
     </svg>
+  );
+}
+
+function LayersIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
+    </svg>
+  );
+}
+
+function CurrencyIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M15.5 8.5c-.7-.8-1.8-1.2-3.1-1.2-1.8 0-3.2.9-3.2 2.3 0 3.5 6.2 1.5 6.2 4.8 0 1.4-1.4 2.4-3.4 2.4-1.4 0-2.7-.5-3.5-1.4M12 5.5v13" />
+    </svg>
+  );
+}
+
+function CreditCardIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 10h18M7 15h3" />
+    </svg>
+  );
+}
+
+function PlusIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function ActionButton({
+  primary = false,
+  className = '',
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }) {
+  return (
+    <button
+      type="button"
+      className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${
+        primary
+          ? 'bg-primary font-bold text-primary-foreground hover:bg-primary/90'
+          : 'border text-foreground hover:bg-muted'
+      } ${className}`}
+      {...props}
+    />
   );
 }

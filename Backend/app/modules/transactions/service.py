@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, or_, select
 
 from app.core.config import settings
+from app.modules.settings.audit import add_financial_audit_event
 from app.modules.transactions.models import FinancialCategory, normalize_name
 from app.modules.transactions.schemas import (
     CategoryCreate,
@@ -33,6 +34,10 @@ class CategoryNotDeletedError(Exception):
     pass
 
 
+class CategoryProtectedError(Exception):
+    pass
+
+
 class InvalidCursorError(Exception):
     pass
 
@@ -43,10 +48,19 @@ def _to_response(cat: FinancialCategory) -> CategoryResponse:
         name=cat.name,
         type=cat.type,
         color_token=cat.color_token,
+        is_protected=cat.is_protected,
         created_at=cat.created_at,
         updated_at=cat.updated_at,
         deleted_at=cat.deleted_at,
     )
+
+
+def _audit_snapshot(cat: FinancialCategory) -> dict[str, object]:
+    return {
+        "name": cat.name,
+        "color_token": cat.color_token,
+        "deleted_at": cat.deleted_at,
+    }
 
 
 def _sign(payload_json: str) -> str:
@@ -111,6 +125,16 @@ def create_category(session: Session, user_id: int, data: CategoryCreate) -> Fin
     )
     session.add(category)
     try:
+        session.flush()
+        add_financial_audit_event(
+            session,
+            user_id=user_id,
+            entity_type="financial_category",
+            entity_id=category.id,
+            action="create",
+            before_data=None,
+            after_data=_audit_snapshot(category),
+        )
         session.commit()
         session.refresh(category)
     except IntegrityError:
@@ -193,6 +217,9 @@ def update_category(
     session: Session, user_id: int, category_id: int, data: CategoryUpdate
 ) -> FinancialCategory:
     cat = get_category(session, user_id, category_id)
+    before = _audit_snapshot(cat)
+    if cat.is_protected and data.name is not None and data.name != cat.name:
+        raise CategoryProtectedError()
     if data.name is not None:
         cat.name = data.name
         cat.normalized_name = normalize_name(data.name)
@@ -201,6 +228,15 @@ def update_category(
     cat.updated_at = datetime.now(timezone.utc)
     session.add(cat)
     try:
+        add_financial_audit_event(
+            session,
+            user_id=user_id,
+            entity_type="financial_category",
+            entity_id=cat.id,
+            action="update",
+            before_data=before,
+            after_data=_audit_snapshot(cat),
+        )
         session.commit()
         session.refresh(cat)
     except IntegrityError:
@@ -211,10 +247,22 @@ def update_category(
 
 def delete_category(session: Session, user_id: int, category_id: int) -> None:
     cat = get_category(session, user_id, category_id)
+    if cat.is_protected:
+        raise CategoryProtectedError()
+    before = _audit_snapshot(cat)
     now = datetime.now(timezone.utc)
     cat.deleted_at = now
     cat.updated_at = now
     session.add(cat)
+    add_financial_audit_event(
+        session,
+        user_id=user_id,
+        entity_type="financial_category",
+        entity_id=cat.id,
+        action="delete",
+        before_data=before,
+        after_data=_audit_snapshot(cat),
+    )
     session.commit()
 
 
@@ -229,9 +277,19 @@ def restore_category(session: Session, user_id: int, category_id: int) -> Financ
         raise CategoryNotFoundError()
     if cat.deleted_at is None:
         raise CategoryNotDeletedError()
+    before = _audit_snapshot(cat)
     cat.deleted_at = None
     cat.updated_at = datetime.now(timezone.utc)
     session.add(cat)
+    add_financial_audit_event(
+        session,
+        user_id=user_id,
+        entity_type="financial_category",
+        entity_id=cat.id,
+        action="restore",
+        before_data=before,
+        after_data=_audit_snapshot(cat),
+    )
     session.commit()
     session.refresh(cat)
     return cat

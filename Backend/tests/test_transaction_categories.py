@@ -1,12 +1,13 @@
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 from sqlmodel.pool import StaticPool
 
 from app.database.models import User
 from app.database.session import get_session
 from app.main import app
 from app.modules.auth.security import create_access_token
+from app.modules.settings.models import FinancialAuditEvent
 from app.modules.transactions.models import FinancialCategory  # noqa: F401 — populates metadata
 
 _BASE = "/api/v1/transactions/categories"
@@ -91,18 +92,19 @@ def test_unverified_user_gets_403(client, session):
 
 def test_create_expense_returns_201(client, session):
     _, token = _make_user(session, "a@example.com")
-    r = _create(client, token, {"name": "Alimentación", "type": "expense", "color_token": "orange"})
+    r = _create(client, token, {"name": "Restaurantes", "type": "expense", "color_token": "orange"})
     assert r.status_code == 201
     data = r.json()
-    assert data["name"] == "Alimentación"
+    assert data["name"] == "Restaurantes"
     assert data["type"] == "expense"
     assert data["color_token"] == "orange"
+    assert data["is_protected"] is False
     assert data["deleted_at"] is None
 
 
 def test_create_income_returns_201(client, session):
     _, token = _make_user(session, "b@example.com")
-    r = _create(client, token, {"name": "Sueldo", "type": "income", "color_token": "teal"})
+    r = _create(client, token, {"name": "Bonificación", "type": "income", "color_token": "teal"})
     assert r.status_code == 201
     assert r.json()["type"] == "income"
 
@@ -179,7 +181,8 @@ def test_list_isolated_by_user(client, session):
     _, token_b = _make_user(session, "l2@example.com")
     _create(client, token_a, {"name": "Cat A", "type": "expense", "color_token": "sky"})
     r = client.get(_BASE, headers=_auth(token_b))
-    assert r.json()["items"] == []
+    assert "Cat A" not in {item["name"] for item in r.json()["items"]}
+    assert len(r.json()["items"]) == 11
 
 
 def test_list_filter_by_type(client, session):
@@ -188,8 +191,8 @@ def test_list_filter_by_type(client, session):
     _create(client, token, {"name": "Cat2", "type": "income", "color_token": "teal"})
     r = client.get(f"{_BASE}?type=income", headers=_auth(token))
     items = r.json()["items"]
-    assert len(items) == 1
-    assert items[0]["type"] == "income"
+    assert all(item["type"] == "income" for item in items)
+    assert "Cat2" in {item["name"] for item in items}
 
 
 def test_list_excludes_deleted_by_default(client, session):
@@ -197,7 +200,7 @@ def test_list_excludes_deleted_by_default(client, session):
     cid = _create_id(client, token)
     client.delete(f"{_BASE}/{cid}", headers=_auth(token))
     r = client.get(_BASE, headers=_auth(token))
-    assert r.json()["items"] == []
+    assert cid not in {item["id"] for item in r.json()["items"]}
 
 
 def test_list_include_deleted(client, session):
@@ -205,9 +208,8 @@ def test_list_include_deleted(client, session):
     cid = _create_id(client, token)
     client.delete(f"{_BASE}/{cid}", headers=_auth(token))
     r = client.get(f"{_BASE}?include_deleted=true", headers=_auth(token))
-    items = r.json()["items"]
-    assert len(items) == 1
-    assert items[0]["deleted_at"] is not None
+    item = next(item for item in r.json()["items"] if item["id"] == cid)
+    assert item["deleted_at"] is not None
 
 
 def test_list_cursor_pagination(client, session):
@@ -221,8 +223,7 @@ def test_list_cursor_pagination(client, session):
     cursor = data1["next_cursor"]
     r2 = client.get(f"{_BASE}?limit=3&cursor={cursor}", headers=_auth(token))
     data2 = r2.json()
-    assert len(data2["items"]) == 2
-    assert data2["has_more"] is False
+    assert len(data2["items"]) == 3
     ids1 = {i["id"] for i in data1["items"]}
     ids2 = {i["id"] for i in data2["items"]}
     assert ids1.isdisjoint(ids2)
@@ -303,7 +304,8 @@ def test_delete_sets_deleted_at(client, session):
     cid = _create_id(client, token)
     client.delete(f"{_BASE}/{cid}", headers=_auth(token))
     r = client.get(f"{_BASE}?include_deleted=true", headers=_auth(token))
-    assert r.json()["items"][0]["deleted_at"] is not None
+    item = next(item for item in r.json()["items"] if item["id"] == cid)
+    assert item["deleted_at"] is not None
 
 
 def test_double_delete_returns_404(client, session):
@@ -350,6 +352,75 @@ def test_restore_other_users_category_returns_404(client, session):
     client.delete(f"{_BASE}/{cid}", headers=_auth(token_a))
     r = client.post(f"{_BASE}/{cid}/restore", headers=_auth(token_b))
     assert r.status_code == 404
+
+
+# ── Protected seeded categories ───────────────────────────────────────────────
+
+def _protected_category(client, token: str, category_type: str) -> dict:
+    response = client.get(f"{_BASE}?type={category_type}", headers=_auth(token))
+    return next(item for item in response.json()["items"] if item["is_protected"])
+
+
+def test_protected_category_cannot_be_renamed(client, session):
+    _, token = _make_user(session, "protected-rename@example.com")
+    category = _protected_category(client, token, "expense")
+    response = client.patch(
+        f"{_BASE}/{category['id']}",
+        json={"name": "Varios"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "category_protected"
+
+
+def test_protected_category_color_can_be_changed(client, session):
+    _, token = _make_user(session, "protected-color@example.com")
+    category = _protected_category(client, token, "income")
+    response = client.patch(
+        f"{_BASE}/{category['id']}",
+        json={"color_token": "cyan"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == "Sin categoría"
+    assert response.json()["color_token"] == "cyan"
+
+
+def test_protected_category_cannot_be_deleted(client, session):
+    _, token = _make_user(session, "protected-delete@example.com")
+    category = _protected_category(client, token, "expense")
+    response = client.delete(f"{_BASE}/{category['id']}", headers=_auth(token))
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "category_protected"
+
+
+def test_category_mutations_write_sanitized_audit_events(client, session):
+    user, token = _make_user(session, "category-audit@example.com")
+    category_id = _create_id(
+        client,
+        token,
+        {"name": "Mascotas", "type": "expense", "color_token": "amber"},
+    )
+    client.patch(
+        f"{_BASE}/{category_id}",
+        json={"name": "Animales", "color_token": "teal"},
+        headers=_auth(token),
+    )
+    client.delete(f"{_BASE}/{category_id}", headers=_auth(token))
+    client.post(f"{_BASE}/{category_id}/restore", headers=_auth(token))
+
+    events = list(
+        session.exec(
+            select(FinancialAuditEvent)
+            .where(FinancialAuditEvent.user_id == user.id)
+            .order_by(FinancialAuditEvent.id)
+        ).all()
+    )
+    assert [event.action for event in events] == ["create", "update", "delete", "restore"]
+    assert all(event.entity_type == "financial_category" for event in events)
+    allowed_fields = {"name", "color_token", "deleted_at"}
+    for event in events:
+        assert set((event.before_data or {}) | (event.after_data or {})) <= allowed_fields
 
 
 # ── extra=forbid (Fix 1) ─────────────────────────────────────────────────────

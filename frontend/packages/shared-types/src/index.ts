@@ -21,6 +21,7 @@ export type FinancialCategory = {
   name: string;
   type: FinancialCategoryType;
   color_token: FinancialCategoryColorToken;
+  is_protected: boolean;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -54,8 +55,443 @@ export type DomainErrorDetail = {
 export type CurrencyCode = 'CLP' | 'USD' | 'EUR';
 
 export type Money = {
-  amount: number;
+  amount: string;
   currency: CurrencyCode;
+};
+
+// ── Financial institutions and accounts ──────────────────────────────────────
+
+export type FinancialInstitution = {
+  id: number;
+  name: string;
+  alias: string | null;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type FinancialInstitutionCreateRequest = {
+  name: string;
+  alias?: string | null;
+};
+
+export type FinancialInstitutionUpdateRequest = {
+  name?: string;
+  alias?: string | null;
+};
+
+export type FinancialInstitutionListResponse = {
+  items: FinancialInstitution[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type FinancialAccountKind = 'cash' | 'checking' | 'savings' | 'digital_wallet';
+
+export type FinancialAccount = {
+  id: number;
+  institution_id: number | null;
+  name: string;
+  kind: FinancialAccountKind;
+  currency: CurrencyCode;
+  opening_amount: string;
+  opening_on: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type FinancialAccountCreateRequest = {
+  institution_id?: number | null;
+  name: string;
+  kind: FinancialAccountKind;
+  currency: CurrencyCode;
+  opening_amount: string;
+  opening_on: string;
+};
+
+export type FinancialAccountUpdateRequest = Partial<FinancialAccountCreateRequest>;
+
+export type FinancialAccountListResponse = {
+  items: FinancialAccount[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+// ── Cards and billing cycles ──────────────────────────────────────────────────
+
+export type FinancialCardType = 'debit' | 'credit' | 'prepaid';
+
+export type FinancialCard = {
+  id: number;
+  institution_id: number;
+  linked_account_id: number | null;
+  alias: string;
+  type: FinancialCardType;
+  network: string | null;
+  last_four: string | null;
+  expiration_month: number | null;
+  expiration_year: number | null;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type FinancialCardCreateRequest = {
+  institution_id: number;
+  linked_account_id?: number | null;
+  alias: string;
+  type: FinancialCardType;
+  network?: string | null;
+  last_four?: string | null;
+  expiration_month?: number | null;
+  expiration_year?: number | null;
+};
+
+export type FinancialCardUpdateRequest = Partial<FinancialCardCreateRequest>;
+
+export type FinancialCardListResponse = {
+  items: FinancialCard[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type CardBookType = 'credit' | 'prepaid';
+
+export type CardCurrencyBook = {
+  id: number;
+  card_id: number;
+  currency: CurrencyCode;
+  book_type: CardBookType;
+  credit_limit: string | null;
+  closing_day: number | null;
+  due_day: number | null;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type CardCurrencyBookCreateRequest = {
+  currency: CurrencyCode;
+  credit_limit?: string | null;
+  closing_day?: number | null;
+  due_day?: number | null;
+};
+
+export type CardCurrencyBookUpdateRequest = {
+  credit_limit?: string | null;
+  closing_day?: number | null;
+  due_day?: number | null;
+};
+
+export type CardCurrencyBookListResponse = {
+  items: CardCurrencyBook[];
+};
+
+export type BillingCycleStatus = 'open' | 'closed' | 'paid';
+
+export type CardBillingCycle = {
+  id: number;
+  card_currency_book_id: number;
+  period_start: string;
+  period_end: string;
+  closing_on: string;
+  due_on: string;
+  status: BillingCycleStatus;
+  closed_at: string | null;
+  paid_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CardBillingCycleUpdateRequest = {
+  period_start?: string;
+  closing_on?: string;
+  due_on?: string;
+};
+
+export type CardBillingCycleListResponse = {
+  items: CardBillingCycle[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+// Loans and obligations
+
+export type LoanDirection = 'borrowed' | 'lent';
+export type LoanAmortizationMethod = 'none' | 'fixed_payment';
+export type LoanRatePeriod = 'monthly' | 'annual_effective';
+export type LoanStatus = 'draft' | 'active' | 'paid' | 'cancelled';
+export type LoanInstallmentStatus =
+  | 'scheduled'
+  | 'partially_paid'
+  | 'paid'
+  | 'overdue'
+  | 'cancelled';
+export type LoanPrepaymentStrategy = 'reduce_term' | 'reduce_payment';
+
+export type FinancialCounterparty = {
+  id: number;
+  alias: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type FinancialCounterpartyListResponse = {
+  items: FinancialCounterparty[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type LoanObligation = {
+  id: number;
+  direction: LoanDirection;
+  counterparty_id: number | null;
+  institution_id: number | null;
+  name: string;
+  currency: CurrencyCode;
+  principal: string;
+  amortization_method: LoanAmortizationMethod;
+  rate: string;
+  rate_period: LoanRatePeriod | null;
+  cae: string | null;
+  installment_count: number;
+  started_on: string;
+  first_due_on: string;
+  insurance_amount: string;
+  fee_amount: string;
+  other_cost_amount: string;
+  day_count_convention: string;
+  status: LoanStatus;
+  outstanding_principal: string;
+  is_overdue: boolean;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type LoanCreateRequest = {
+  direction: LoanDirection;
+  counterparty_id: number | null;
+  institution_id: number | null;
+  name: string;
+  currency: CurrencyCode;
+  principal: string;
+  amortization_method: LoanAmortizationMethod;
+  rate: string;
+  rate_period: LoanRatePeriod | null;
+  cae: string | null;
+  installment_count: number;
+  started_on: string;
+  first_due_on: string;
+  insurance_amount: string;
+  fee_amount: string;
+  other_cost_amount: string;
+};
+
+export type LoanListResponse = {
+  items: LoanObligation[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type LoanInstallment = {
+  id: number | null;
+  sequence: number;
+  due_on: string;
+  principal_amount: string;
+  interest_amount: string;
+  insurance_amount: string;
+  fee_amount: string;
+  other_cost_amount: string;
+  total_amount: string;
+  status: LoanInstallmentStatus;
+  paid_amount: string;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type LoanSchedule = {
+  loan_id: number;
+  currency: CurrencyCode;
+  installments: LoanInstallment[];
+  principal_total: string;
+  interest_total: string;
+  insurance_total: string;
+  fee_total: string;
+  other_cost_total: string;
+  total: string;
+};
+
+export type LoanInstallmentListResponse = {
+  items: LoanInstallment[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type LoanPrepaymentPreviewRequest = {
+  after_installment_sequence: number;
+  effective_on: string;
+  prepayment_amount: string;
+  prepayment_fee_amount: string;
+  strategy: LoanPrepaymentStrategy;
+};
+
+export type LoanPrepaymentPreview = {
+  loan_id: number;
+  currency: CurrencyCode;
+  strategy: LoanPrepaymentStrategy;
+  remaining_principal_before: string;
+  prepayment_amount: string;
+  accrued_interest_estimate: string;
+  prepayment_fee_amount: string;
+  estimated_cash_required: string;
+  remaining_principal_after: string;
+  installments: LoanInstallment[];
+  assumption: string;
+  disclaimer: string;
+};
+
+export type LoanPaymentRequest = {
+  account_id: number;
+  installment_id: number | null;
+  principal_amount: string;
+  interest_amount?: string;
+  insurance_amount?: string;
+  fee_amount?: string;
+  other_cost_amount?: string;
+  result_category_id: number | null;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
+};
+
+export type LoanDisbursementRequest = {
+  account_id: number;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
+};
+
+export type LoanPrepaymentRequest = {
+  account_id: number;
+  after_installment_sequence: number;
+  effective_on: string;
+  prepayment_amount: string;
+  accrued_interest_amount?: string;
+  prepayment_fee_amount?: string;
+  strategy: LoanPrepaymentStrategy;
+  result_category_id: number | null;
+  description: string;
+  idempotency_key: string;
+};
+
+// Financial events and ledger
+
+export type FinancialEventKind =
+  | 'manual_income'
+  | 'manual_expense'
+  | 'account_transfer'
+  | 'card_purchase'
+  | 'card_payment'
+  | 'loan_disbursement'
+  | 'loan_payment'
+  | 'refund'
+  | 'reversal'
+  | 'adjustment';
+
+export type ReconciliationStatus = 'unreconciled' | 'reconciled';
+
+export type AccountPosting = {
+  id: number;
+  account_id: number;
+  direction: 'inflow' | 'outflow';
+  amount: string;
+  currency: CurrencyCode;
+};
+
+export type ResultPosting = {
+  id: number;
+  category_id: number;
+  type: FinancialCategoryType;
+  direction: 'increase' | 'decrease';
+  component: string;
+  amount: string;
+  currency: CurrencyCode;
+};
+
+export type CardPosting = {
+  id: number;
+  card_currency_book_id: number;
+  billing_cycle_id: number | null;
+  direction: 'increase' | 'decrease';
+  amount: string;
+  currency: CurrencyCode;
+};
+
+export type LoanPosting = {
+  id: number;
+  loan_id: number;
+  installment_id: number | null;
+  direction: 'increase' | 'decrease';
+  principal_amount: string;
+  currency: CurrencyCode;
+};
+
+export type FinancialEvent = {
+  id: number;
+  kind: FinancialEventKind;
+  occurred_on: string;
+  occurred_at: string | null;
+  posted_on: string | null;
+  description: string;
+  note: string | null;
+  original_event_id: number | null;
+  reconciliation_status: ReconciliationStatus;
+  reconciled_at: string | null;
+  reconciliation_reference: string | null;
+  original_amount: string | null;
+  original_currency: CurrencyCode | null;
+  exchange_rate: string | null;
+  rate_source: string | null;
+  rate_observed_at: string | null;
+  converted_at: string | null;
+  duplicate_warning: boolean;
+  account_postings: AccountPosting[];
+  result_postings: ResultPosting[];
+  card_postings: CardPosting[];
+  loan_postings: LoanPosting[];
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+};
+
+export type FinancialEventListResponse = {
+  items: FinancialEvent[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type ManualFinancialEventCreateRequest = {
+  kind: 'manual_income' | 'manual_expense';
+  account_id: number;
+  category_id: number;
+  amount: string;
+  currency: CurrencyCode;
+  occurred_on: string;
+  description: string;
+  note?: string | null;
+};
+
+export type ManualFinancialEventUpdateRequest = Partial<
+  Omit<ManualFinancialEventCreateRequest, 'kind'>
+>;
+
+export type FinancialEventCorrectionRequest = {
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
 };
 
 export type AuthUser = {

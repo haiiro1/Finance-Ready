@@ -43,6 +43,7 @@ type FormState = {
   mode: FormMode;
   editingId: number | null;
   editingType: FinancialCategoryType | null;
+  editingProtected: boolean;
   name: string;
   type: FinancialCategoryType;
   color: FinancialCategoryColorToken;
@@ -57,6 +58,7 @@ const DEFAULT_FORM: FormState = {
   mode: 'none',
   editingId: null,
   editingType: null,
+  editingProtected: false,
   name: '',
   type: 'expense',
   color: 'sky',
@@ -114,12 +116,17 @@ export function FinancialCategoriesPanel() {
       })
       .catch((err: CategoriesApiError) => {
         if (cancelled) return;
-        if (err.status === 401) { logout(); return; }
+        if (err.status === 401) {
+          logout();
+          return;
+        }
         setPhase('load_error');
         setLoadError('No se pudieron cargar las categorías.');
       });
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [token, logout]);
 
   // ── Focus form on open ──
@@ -144,7 +151,10 @@ export function FinancialCategoriesPanel() {
       setLoadError(null);
     } catch (err) {
       const e = err as CategoriesApiError;
-      if (e.status === 401) { logout(); return; }
+      if (e.status === 401) {
+        logout();
+        return;
+      }
       setPhase('load_error');
       setLoadError('No se pudieron cargar las categorías.');
     }
@@ -152,33 +162,39 @@ export function FinancialCategoriesPanel() {
 
   // ── Load more (cursor-based next page) ──
 
-  const loadMore = useCallback(async (cursor: string) => {
-    if (!token) return;
-    setLoadingMore(true);
-    setLoadMoreError(null);
-    try {
-      const data = await fetchPage(token, cursor);
-      setItems((prev) => {
-        const existingIds = new Set(prev.map((c) => c.id));
-        return [...prev, ...data.items.filter((c) => !existingIds.has(c.id))];
-      });
-      setNextCursor(data.next_cursor);
-      setHasMore(data.has_more);
-      setPhase('loaded');
-    } catch (err) {
-      const e = err as CategoriesApiError;
-      if (e.status === 401) { logout(); return; }
-      if (e.code === 'invalid_cursor') {
-        setNextCursor(null);
-        setHasMore(false);
-        void reloadAll();
-        return;
+  const loadMore = useCallback(
+    async (cursor: string) => {
+      if (!token) return;
+      setLoadingMore(true);
+      setLoadMoreError(null);
+      try {
+        const data = await fetchPage(token, cursor);
+        setItems((prev) => {
+          const existingIds = new Set(prev.map((c) => c.id));
+          return [...prev, ...data.items.filter((c) => !existingIds.has(c.id))];
+        });
+        setNextCursor(data.next_cursor);
+        setHasMore(data.has_more);
+        setPhase('loaded');
+      } catch (err) {
+        const e = err as CategoriesApiError;
+        if (e.status === 401) {
+          logout();
+          return;
+        }
+        if (e.code === 'invalid_cursor') {
+          setNextCursor(null);
+          setHasMore(false);
+          void reloadAll();
+          return;
+        }
+        setLoadMoreError(e.message);
+      } finally {
+        setLoadingMore(false);
       }
-      setLoadMoreError(e.message);
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [token, logout, reloadAll]);
+    },
+    [token, logout, reloadAll],
+  );
 
   // ── Form helpers ──
 
@@ -195,6 +211,7 @@ export function FinancialCategoriesPanel() {
       mode: 'edit',
       editingId: cat.id,
       editingType: cat.type,
+      editingProtected: cat.is_protected,
       name: cat.name,
       type: cat.type,
       color: cat.color_token,
@@ -233,7 +250,7 @@ export function FinancialCategoriesPanel() {
         setSuccessMessage('Categoría creada correctamente.');
       } else if (form.mode === 'edit' && form.editingId != null) {
         await updateFinancialCategory(token, form.editingId, {
-          name: form.name,
+          ...(form.editingProtected ? {} : { name: form.name }),
           color_token: form.color,
         });
         setSuccessMessage('Categoría actualizada correctamente.');
@@ -242,7 +259,10 @@ export function FinancialCategoriesPanel() {
       await reloadAll();
     } catch (err) {
       const e = err as CategoriesApiError;
-      if (e.status === 401) { logout(); return; }
+      if (e.status === 401) {
+        logout();
+        return;
+      }
       if (e.code === 'category_name_conflict') {
         setForm((prev) => ({
           ...prev,
@@ -258,6 +278,7 @@ export function FinancialCategoriesPanel() {
   // ── Delete ──
 
   function requestDelete(cat: FinancialCategory) {
+    if (cat.is_protected) return;
     setSuccessMessage(null);
     setForm(DEFAULT_FORM);
     setConfirmDelete({ id: cat.id, name: cat.name });
@@ -273,7 +294,10 @@ export function FinancialCategoriesPanel() {
       await reloadAll();
     } catch (err) {
       const e = err as CategoriesApiError;
-      if (e.status === 401) { logout(); return; }
+      if (e.status === 401) {
+        logout();
+        return;
+      }
       if (e.status === 404) {
         setConfirmDelete(null);
         setSuccessMessage('La categoría ya no estaba disponible y fue eliminada de la lista.');
@@ -298,7 +322,10 @@ export function FinancialCategoriesPanel() {
       await reloadAll();
     } catch (err) {
       const e = err as CategoriesApiError;
-      if (e.status === 401) { logout(); return; }
+      if (e.status === 401) {
+        logout();
+        return;
+      }
       if (e.status === 404) {
         setSuccessMessage('La categoría ya no está disponible.');
         await reloadAll();
@@ -453,8 +480,9 @@ export function FinancialCategoriesPanel() {
 
       {/* Info note */}
       <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/25 dark:text-sky-300">
-        Los colores de categoría son identificadores visuales y no representan estados
-        financieros. Las categorías eliminadas se pueden restaurar conservando su identidad.
+        Los colores de categoría son identificadores visuales y no representan estados financieros.
+        Las categorías “Sin categoría” son técnicas y no se pueden renombrar ni eliminar. Las demás
+        categorías eliminadas se pueden restaurar conservando su identidad.
       </p>
     </div>
   );
@@ -504,7 +532,7 @@ function CategoryForm({
             value={form.name}
             maxLength={80}
             required
-            disabled={form.submitting}
+            disabled={form.submitting || form.editingProtected}
             aria-invalid={form.nameError != null}
             aria-describedby={form.nameError ? 'cat-name-error' : undefined}
             onChange={(e) => onNameChange(e.target.value)}
@@ -516,6 +544,11 @@ function CategoryForm({
           {form.nameError && (
             <p id="cat-name-error" role="alert" className="text-xs font-semibold text-destructive">
               {form.nameError}
+            </p>
+          )}
+          {form.editingProtected && (
+            <p className="text-xs text-muted-foreground">
+              Nombre protegido para mantener una categoría técnica por tipo.
             </p>
           )}
         </div>
@@ -755,7 +788,14 @@ function CategoryRow({
         aria-hidden="true"
       />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-bold text-foreground">{category.name}</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="truncate text-sm font-bold text-foreground">{category.name}</p>
+          {category.is_protected && (
+            <span className="shrink-0 rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+              Protegida
+            </span>
+          )}
+        </div>
         <p className="text-xs text-muted-foreground">{typeLabel}</p>
       </div>
       <div className="flex shrink-0 gap-1.5">
@@ -765,16 +805,18 @@ function CategoryRow({
           onClick={() => onEdit(category)}
           className="h-8 rounded-lg border px-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Editar
+          {category.is_protected ? 'Color' : 'Editar'}
         </button>
-        <button
-          type="button"
-          disabled={isMutating}
-          onClick={() => onDelete(category)}
-          className="h-8 rounded-lg border border-destructive/40 px-2.5 text-xs font-semibold text-destructive hover:bg-destructive/5 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Eliminar
-        </button>
+        {!category.is_protected && (
+          <button
+            type="button"
+            disabled={isMutating}
+            onClick={() => onDelete(category)}
+            className="h-8 rounded-lg border border-destructive/40 px-2.5 text-xs font-semibold text-destructive hover:bg-destructive/5 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Eliminar
+          </button>
+        )}
       </div>
     </div>
   );
