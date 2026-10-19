@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  CardCurrencyBook,
   CurrencyCode,
   FinancialAccount,
   FinancialAccountKind,
+  FinancialCard,
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
@@ -66,6 +68,12 @@ const KIND_LABELS: Record<FinancialAccountKind, string> = {
   checking: 'Cuenta corriente',
   savings: 'Cuenta de ahorro',
   digital_wallet: 'Billetera digital',
+};
+
+const CARD_TYPE_LABELS: Record<FinancialCard['type'], string> = {
+  debit: 'Débito',
+  credit: 'Crédito',
+  prepaid: 'Prepago',
 };
 
 const KIND_DESCRIPTIONS: Record<FinancialAccountKind, string> = {
@@ -245,6 +253,9 @@ export function BancosTarjetasPage() {
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
+  const [cards, setCards] = useState<FinancialCard[]>([]);
+  const [cardBooks, setCardBooks] = useState<Record<number, CardCurrencyBook[]>>({});
+  const [cardInstitutionFilterId, setCardInstitutionFilterId] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -277,6 +288,15 @@ export function BancosTarjetasPage() {
   const institutionById = useMemo(
     () => new Map(institutions.map((item) => [item.id, item])),
     [institutions],
+  );
+  const accountById = useMemo(() => new Map(accounts.map((item) => [item.id, item])), [accounts]);
+  const activeCards = useMemo(() => cards.filter((item) => item.archived_at === null), [cards]);
+  const handleCardData = useCallback(
+    (nextCards: FinancialCard[], nextBooks: Record<number, CardCurrencyBook[]>) => {
+      setCards(nextCards);
+      setCardBooks(nextBooks);
+    },
+    [],
   );
 
   const reload = useCallback(
@@ -373,8 +393,20 @@ export function BancosTarjetasPage() {
     resetTransientState();
     setInstitutionForm(EMPTY_INSTITUTION_FORM);
     setAccountForm(EMPTY_ACCOUNT_FORM);
+    setCardInstitutionFilterId(null);
     setActiveTab('cards');
     setCardCreateRequestId((current) => current + 1);
+  }
+
+  function showAllCards() {
+    setCardInstitutionFilterId(null);
+    setActiveTab('cards');
+  }
+
+  function showInstitutionCards(institutionId: number) {
+    resetTransientState();
+    setCardInstitutionFilterId(institutionId);
+    setActiveTab('cards');
   }
 
   function openEditAccount(account: FinancialAccount) {
@@ -546,58 +578,25 @@ export function BancosTarjetasPage() {
 
   const isSubmitting =
     institutionForm.submitting || accountForm.submitting || archiving || restoringKey !== null;
-  const currencies = [...new Set(activeAccounts.map((account) => account.currency))];
-
   return (
-    <div className="flex flex-col gap-5">
-      <header className="relative overflow-hidden rounded-xl border border-border/80 bg-card px-5 py-5 shadow-sm lg:px-6 lg:py-6">
-        <span className="absolute inset-y-0 left-0 w-1 bg-primary" aria-hidden="true" />
-        <span
-          className="absolute -right-12 -top-16 h-40 w-40 rounded-full bg-primary/5"
-          aria-hidden="true"
-        />
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex max-w-2xl items-start gap-4">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40">
-              <WalletIcon className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-widest text-primary">
-                Productos financieros
-              </p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">
-                Tus bancos, cuentas y tarjetas
-              </h1>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                Organiza dónde guardas tu dinero y los medios que usas para pagar, sin compartir
-                credenciales bancarias.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2 lg:max-w-sm lg:justify-end">
-            <ActionButton onClick={openCreateInstitution} disabled={isSubmitting}>
-              <BuildingIcon className="h-4 w-4" />
-              Agregar banco
-            </ActionButton>
-            <ActionButton onClick={openCreateAccount} disabled={isSubmitting}>
-              <PlusIcon className="h-4 w-4" />
-              Nueva cuenta
-            </ActionButton>
-            <ActionButton
-              primary
-              onClick={openCreateCard}
-              disabled={isSubmitting || activeInstitutions.length === 0}
-              title={
-                activeInstitutions.length === 0
-                  ? 'Agrega un banco antes de crear una tarjeta.'
-                  : undefined
-              }
-            >
-              <CreditCardIcon className="h-4 w-4" />
-              Nueva tarjeta
-            </ActionButton>
-          </div>
+    <div className="mx-auto flex w-full max-w-260 flex-col gap-5">
+      <header className="flex flex-col items-start justify-between gap-4 sm:flex-row">
+        <div className="max-w-2xl">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Bancos, cuentas y tarjetas
+          </h1>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            Organiza dónde guardas tu dinero y qué usas para pagar. Nunca pedimos credenciales
+            bancarias.
+          </p>
         </div>
+        <AddProductMenu
+          disabled={isSubmitting}
+          canCreateCard={activeInstitutions.length > 0}
+          onCreateInstitution={openCreateInstitution}
+          onCreateAccount={openCreateAccount}
+          onCreateCard={openCreateCard}
+        />
       </header>
 
       <StatusMessages success={successMessage} error={mutationError} />
@@ -609,7 +608,18 @@ export function BancosTarjetasPage() {
           onConfirm={() => void confirmArchive()}
         />
       )}
-      <TabList active={activeTab} onChange={setActiveTab} />
+      <TabList
+        active={activeTab}
+        counts={{
+          accounts: activeAccounts.length,
+          institutions: activeInstitutions.length,
+          cards: activeCards.length,
+        }}
+        onChange={(tab) => {
+          if (tab === 'cards') setCardInstitutionFilterId(null);
+          setActiveTab(tab);
+        }}
+      />
 
       <section
         id="panel-overview"
@@ -621,11 +631,12 @@ export function BancosTarjetasPage() {
           accounts={activeAccounts}
           institutions={activeInstitutions}
           institutionById={institutionById}
-          currencies={currencies}
+          accountById={accountById}
+          cards={activeCards}
+          cardBooks={cardBooks}
           onCreateAccount={openCreateAccount}
-          onCreateInstitution={openCreateInstitution}
           onViewAccounts={() => setActiveTab('accounts')}
-          onViewInstitutions={() => setActiveTab('institutions')}
+          onViewCards={showAllCards}
         />
       </section>
 
@@ -685,7 +696,9 @@ export function BancosTarjetasPage() {
         <InstitutionsPanel
           institutions={activeInstitutions}
           accounts={activeAccounts}
+          cards={activeCards}
           onCreate={openCreateInstitution}
+          onViewCards={showInstitutionCards}
           onEdit={openEditInstitution}
           onArchive={(institution) => {
             resetTransientState();
@@ -718,6 +731,9 @@ export function BancosTarjetasPage() {
             institutions={institutions}
             accounts={accounts}
             createRequestId={cardCreateRequestId}
+            institutionFilterId={cardInstitutionFilterId}
+            onDataChange={handleCardData}
+            onClearInstitutionFilter={showAllCards}
           />
         )}
       </section>
@@ -753,47 +769,35 @@ function OverviewPanel({
   accounts,
   institutions,
   institutionById,
-  currencies,
+  accountById,
+  cards,
+  cardBooks,
   onCreateAccount,
-  onCreateInstitution,
   onViewAccounts,
-  onViewInstitutions,
+  onViewCards,
 }: {
   accounts: FinancialAccount[];
   institutions: FinancialInstitution[];
   institutionById: Map<number, FinancialInstitution>;
-  currencies: CurrencyCode[];
+  accountById: Map<number, FinancialAccount>;
+  cards: FinancialCard[];
+  cardBooks: Record<number, CardCurrencyBook[]>;
   onCreateAccount: () => void;
-  onCreateInstitution: () => void;
   onViewAccounts: () => void;
-  onViewInstitutions: () => void;
+  onViewCards: () => void;
 }) {
   return (
     <div className="flex flex-col gap-5">
-      <div>
-        <h2 className="text-lg font-bold tracking-tight text-foreground">
-          Resumen de tus productos
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Una vista rápida de dónde organizas tu dinero, sin mezclar monedas diferentes.
-        </p>
-      </div>
-
       <SummaryCards
         accountCount={accounts.length}
         institutionCount={institutions.length}
-        currencies={currencies}
+        cardCount={cards.length}
       />
 
-      <div className="grid gap-4 lg:grid-cols-5">
-        <Card className="overflow-hidden border-border/80 shadow-sm lg:col-span-3">
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <Card className="overflow-hidden border-border/80">
           <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5">
-            <div>
-              <h3 className="text-sm font-bold text-foreground">Cuentas</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Dónde guardas tu dinero y su punto de partida
-              </p>
-            </div>
+            <h2 className="text-base font-bold text-foreground">Cuentas</h2>
             <button
               type="button"
               onClick={onViewAccounts}
@@ -810,14 +814,14 @@ function OverviewPanel({
               onAction={onCreateAccount}
             />
           ) : (
-            <div className="divide-y px-4">
+            <div className="divide-y">
               {accounts.slice(0, 4).map((account) => {
                 const institution =
                   account.institution_id === null
                     ? null
                     : institutionById.get(account.institution_id);
                 return (
-                  <div key={account.id} className="flex items-center gap-3 py-3">
+                  <div key={account.id} className="flex items-center gap-3 px-4 py-3">
                     {institution ? (
                       <BankLogo name={institution.name} alias={institution.alias} size="sm" />
                     ) : (
@@ -845,46 +849,54 @@ function OverviewPanel({
           )}
         </Card>
 
-        <Card className="overflow-hidden border-border/80 shadow-sm lg:col-span-2">
+        <Card className="overflow-hidden border-border/80">
           <div className="flex items-center justify-between gap-3 border-b px-4 py-3.5">
-            <div>
-              <h3 className="text-sm font-bold text-foreground">Bancos y emisores</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Instituciones que agrupan tus productos
-              </p>
-            </div>
+            <h2 className="text-base font-bold text-foreground">Tarjetas</h2>
             <button
               type="button"
-              onClick={onViewInstitutions}
+              onClick={onViewCards}
               className="text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Administrar
+              Ver todas
             </button>
           </div>
-          {institutions.length === 0 ? (
+          {cards.length === 0 ? (
             <CompactEmpty
-              icon={<BuildingIcon className="h-5 w-5" />}
-              text="Agrega un banco o institución."
-              action="Agregar banco"
-              onAction={onCreateInstitution}
+              icon={<CreditCardIcon className="h-5 w-5" />}
+              text="Registra tu primera tarjeta para comenzar."
+              action="Ver tarjetas"
+              onAction={onViewCards}
             />
           ) : (
-            <div className="divide-y px-4">
-              {institutions.slice(0, 5).map((institution) => {
-                const count = accounts.filter(
-                  (account) => account.institution_id === institution.id,
-                ).length;
+            <div className="divide-y">
+              {cards.slice(0, 4).map((card) => {
+                const institution = institutionById.get(card.institution_id);
+                const linkedAccount = card.linked_account_id
+                  ? accountById.get(card.linked_account_id)
+                  : null;
+                const currencies =
+                  card.type === 'debit'
+                    ? linkedAccount
+                      ? [linkedAccount.currency]
+                      : []
+                    : (cardBooks[card.id] ?? [])
+                        .filter((book) => book.archived_at === null)
+                        .map((book) => book.currency);
                 return (
-                  <div key={institution.id} className="flex items-center gap-3 py-3">
-                    <BankLogo name={institution.name} alias={institution.alias} size="sm" />
+                  <div key={card.id} className="flex items-center gap-3 px-4 py-3">
+                    <BankLogo
+                      name={institution?.name ?? 'Institución'}
+                      alias={institution?.alias}
+                      size="sm"
+                    />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold text-foreground">
-                        {institution.alias || institution.name}
+                      <p className="truncate text-sm font-bold text-foreground">{card.alias}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {CARD_TYPE_LABELS[card.type]} · •••• {card.last_four || '••••'}
                       </p>
-                      <p className="truncate text-xs text-muted-foreground">{institution.name}</p>
                     </div>
                     <span className="rounded-md bg-muted px-2 py-1 text-[11px] font-bold text-muted-foreground">
-                      {count} {count === 1 ? 'cuenta' : 'cuentas'}
+                      {currencies.length > 0 ? currencies.join(' · ') : 'Sin moneda'}
                     </span>
                   </div>
                 );
@@ -928,58 +940,48 @@ function CompactEmpty({
 function SummaryCards({
   accountCount,
   institutionCount,
-  currencies,
+  cardCount,
 }: {
   accountCount: number;
   institutionCount: number;
-  currencies: CurrencyCode[];
+  cardCount: number;
 }) {
   return (
-    <Card className="grid overflow-hidden border-border/80 shadow-sm sm:grid-cols-3 sm:divide-x">
+    <div className="grid gap-3 sm:grid-cols-3">
       <SummaryMetric
-        icon={<WalletIcon className="h-5 w-5" />}
         label="Cuentas activas"
         value={String(accountCount)}
         note="Lugares donde organizas tu dinero"
       />
       <SummaryMetric
-        icon={<BuildingIcon className="h-5 w-5" />}
         label="Bancos y emisores"
         value={String(institutionCount)}
         note="Instituciones vinculadas"
       />
       <SummaryMetric
-        icon={<CurrencyIcon className="h-5 w-5" />}
-        label="Monedas"
-        value={currencies.length > 0 ? currencies.join(' · ') : 'Ninguna'}
-        note="Cada moneda se mantiene por separado"
+        label="Tarjetas activas"
+        value={String(cardCount)}
+        note="Medios de pago registrados"
       />
-    </Card>
+    </div>
   );
 }
 
 function SummaryMetric({
-  icon,
   label,
   value,
   note,
 }: {
-  icon: React.ReactNode;
   label: string;
   value: string;
   note?: string;
 }) {
   return (
-    <div className="flex items-center gap-3 border-b border-border/70 p-4 last:border-b-0 sm:border-b-0">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-primary dark:bg-teal-950/40">
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <p className="text-xs font-semibold text-muted-foreground">{label}</p>
-        <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-foreground">{value}</p>
-        {note && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{note}</p>}
-      </div>
-    </div>
+    <Card className="border-border/80 p-4">
+      <p className="text-xs font-semibold text-muted-foreground">{label}</p>
+      <p className="mt-0.5 text-xl font-bold tracking-tight text-foreground">{value}</p>
+      {note && <p className="mt-0.5 text-[11px] text-muted-foreground">{note}</p>}
+    </Card>
   );
 }
 
@@ -1007,7 +1009,80 @@ function StatusMessages({ success, error }: { success: string | null; error: str
   );
 }
 
-function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) => void }) {
+function AddProductMenu({
+  disabled,
+  canCreateCard,
+  onCreateInstitution,
+  onCreateAccount,
+  onCreateCard,
+}: {
+  disabled: boolean;
+  canCreateCard: boolean;
+  onCreateInstitution: () => void;
+  onCreateAccount: () => void;
+  onCreateCard: () => void;
+}) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  function select(action: () => void) {
+    if (detailsRef.current) detailsRef.current.open = false;
+    action();
+  }
+  return (
+    <details
+      ref={detailsRef}
+      className="relative shrink-0"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && detailsRef.current) detailsRef.current.open = false;
+      }}
+    >
+      <summary
+        aria-haspopup="menu"
+        aria-disabled={disabled}
+        onClick={(event) => disabled && event.preventDefault()}
+        className="inline-flex h-10 cursor-pointer list-none items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+      >
+        <PlusIcon className="h-4 w-4" />
+        Agregar
+        <span aria-hidden="true">⌄</span>
+      </summary>
+      <div
+        role="menu"
+        className="absolute right-0 top-full z-50 mt-1.5 w-44 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
+      >
+        <MenuButton onClick={() => select(onCreateInstitution)}>Banco</MenuButton>
+        <MenuButton onClick={() => select(onCreateAccount)}>Cuenta</MenuButton>
+        <MenuButton
+          disabled={!canCreateCard}
+          title={!canCreateCard ? 'Agrega un banco antes de crear una tarjeta.' : undefined}
+          onClick={() => select(onCreateCard)}
+        >
+          Tarjeta
+        </MenuButton>
+      </div>
+    </details>
+  );
+}
+
+function MenuButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+      {...props}
+    />
+  );
+}
+
+function TabList({
+  active,
+  counts,
+  onChange,
+}: {
+  active: TabId;
+  counts: Partial<Record<TabId, number>>;
+  onChange: (tab: TabId) => void;
+}) {
   const refs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
   function handleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, current: TabId) {
     const ids = TABS.map((tab) => tab.id);
@@ -1049,6 +1124,11 @@ function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) =
           }`}
         >
           {tab.label}
+          {counts[tab.id] !== undefined && (
+            <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              {counts[tab.id]}
+            </span>
+          )}
         </button>
       ))}
     </div>
@@ -1389,13 +1469,7 @@ function AccountsPanel({
   onArchive: (account: FinancialAccount) => void;
 }) {
   return (
-    <Card className="border-border/80 p-4 shadow-sm lg:p-5">
-      <SectionHeader
-        title="Tus cuentas"
-        description="Aquí defines dónde está tu dinero para asociar ingresos, gastos y pagos correctamente."
-        action="Nueva cuenta"
-        onAction={onCreate}
-      />
+    <section>
       {accounts.length === 0 ? (
         <EmptyState
           title="Aún no tienes cuentas activas"
@@ -1404,7 +1478,7 @@ function AccountsPanel({
           onAction={onCreate}
         />
       ) : (
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {accounts.map((account) => (
             <AccountCard
               key={account.id}
@@ -1420,7 +1494,7 @@ function AccountsPanel({
           ))}
         </div>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -1436,7 +1510,7 @@ function AccountCard({
   onArchive: () => void;
 }) {
   return (
-    <article className="group rounded-lg border border-border/80 bg-card p-4 shadow-sm transition-colors hover:border-primary/30">
+    <article className="group rounded-xl border border-border/80 bg-card p-4 transition-colors hover:border-primary/30">
       <div className="flex items-start gap-3">
         {institution ? (
           <BankLogo name={institution.name} alias={institution.alias} size="sm" />
@@ -1447,9 +1521,12 @@ function AccountCard({
           <h4 className="truncate text-sm font-bold text-foreground">{account.name}</h4>
           <p className="text-xs font-medium text-muted-foreground">{KIND_LABELS[account.kind]}</p>
         </div>
-        <span className="rounded-md border border-primary/20 bg-primary/5 px-2 py-1 text-[10px] font-bold text-primary">
-          {account.currency}
-        </span>
+        <div className="flex shrink-0 items-start gap-1">
+          <span className="rounded-md bg-muted px-2 py-1 text-[10px] font-bold text-muted-foreground">
+            {account.currency}
+          </span>
+          <OverflowActions onEdit={onEdit} onArchive={onArchive} />
+        </div>
       </div>
       <p className="mt-3 min-h-10 text-xs leading-relaxed text-muted-foreground">
         {KIND_DESCRIPTIONS[account.kind]}
@@ -1475,7 +1552,6 @@ function AccountCard({
       <p className="mt-3 truncate text-xs text-muted-foreground">
         {institution?.alias || institution?.name || 'Sin banco asociado'}
       </p>
-      <RowActions onEdit={onEdit} onArchive={onArchive} />
     </article>
   );
 }
@@ -1483,24 +1559,22 @@ function AccountCard({
 function InstitutionsPanel({
   institutions,
   accounts,
+  cards,
   onCreate,
+  onViewCards,
   onEdit,
   onArchive,
 }: {
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
+  cards: FinancialCard[];
   onCreate: () => void;
+  onViewCards: (institutionId: number) => void;
   onEdit: (institution: FinancialInstitution) => void;
   onArchive: (institution: FinancialInstitution) => void;
 }) {
   return (
     <section>
-      <SectionHeader
-        title="Bancos y emisores"
-        description="Seleccionamos una identidad visual automáticamente a partir del nombre."
-        action="Agregar banco"
-        onAction={onCreate}
-      />
       {institutions.length === 0 ? (
         <EmptyState
           title="Aún no tienes instituciones"
@@ -1509,45 +1583,44 @@ function InstitutionsPanel({
           onAction={onCreate}
         />
       ) : (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {institutions.map((institution) => {
             const count = accounts.filter((item) => item.institution_id === institution.id).length;
+            const cardCount = cards.filter(
+              (item) => item.institution_id === institution.id,
+            ).length;
             return (
               <article
                 key={institution.id}
-                className="group relative rounded-2xl border border-border/70 bg-card shadow-sm transition-all hover:z-50 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md focus-within:z-50"
+                className="group relative rounded-xl border border-border/80 bg-card transition-colors hover:border-primary/30 focus-within:z-50"
               >
-                <div className="flex items-start gap-3 p-4">
-                  <BankLogo name={institution.name} alias={institution.alias} />
+                <button
+                  type="button"
+                  aria-label={`Ver tarjetas de ${institution.alias || institution.name}`}
+                  onClick={() => onViewCards(institution.id)}
+                  className="absolute inset-0 z-0 cursor-pointer rounded-xl hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                />
+                <div className="pointer-events-none relative flex items-start gap-3 p-4 pr-20">
+                  <BankLogo name={institution.name} alias={institution.alias} size="sm" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <h4 className="truncate text-base font-bold text-foreground">
-                        {institution.alias || institution.name}
-                      </h4>
-                      <InstitutionHelp institutionId={institution.id} />
-                    </div>
+                    <h4 className="truncate text-base font-bold text-foreground">
+                      {institution.alias || institution.name}
+                    </h4>
                     {institution.alias && (
                       <p className="truncate text-xs text-muted-foreground">{institution.name}</p>
                     )}
                     <p className="mt-2 text-xs font-semibold text-muted-foreground">
-                      {count} {count === 1 ? 'cuenta vinculada' : 'cuentas vinculadas'}
+                      {count} {count === 1 ? 'cuenta' : 'cuentas'} · {cardCount}{' '}
+                      {cardCount === 1 ? 'tarjeta' : 'tarjetas'}
                     </p>
                   </div>
                 </div>
-                <div className="flex gap-2 rounded-b-2xl border-t border-border/60 bg-muted/15 px-4 py-3">
-                  <ActionButton
-                    onClick={() => onEdit(institution)}
-                    className="h-8 flex-1 px-3 text-xs"
-                  >
-                    Editar
-                  </ActionButton>
-                  <button
-                    type="button"
-                    onClick={() => onArchive(institution)}
-                    className="h-8 flex-1 rounded-lg border border-rose-300 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
-                  >
-                    Archivar
-                  </button>
+                <div className="absolute right-3 top-3 z-10 flex items-center gap-1">
+                  <InstitutionHelp institutionId={institution.id} />
+                  <OverflowActions
+                    onEdit={() => onEdit(institution)}
+                    onArchive={() => onArchive(institution)}
+                  />
                 </div>
               </article>
             );
@@ -1558,44 +1631,28 @@ function InstitutionsPanel({
   );
 }
 
-function SectionHeader({
-  title,
-  description,
-  action,
-  onAction,
-}: {
-  title: string;
-  description: string;
-  action: string;
-  onAction: () => void;
-}) {
+function OverflowActions({ onEdit, onArchive }: { onEdit: () => void; onArchive: () => void }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  function select(action: () => void) {
+    if (detailsRef.current) detailsRef.current.open = false;
+    action();
+  }
   return (
-    <div className="flex items-start justify-between gap-3">
-      <div>
-        <h3 className="text-base font-bold text-foreground">{title}</h3>
-        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-      </div>
-      <ActionButton onClick={onAction} className="h-8 shrink-0 px-3 text-xs">
-        {action}
-      </ActionButton>
-    </div>
-  );
-}
-
-function RowActions({ onEdit, onArchive }: { onEdit: () => void; onArchive: () => void }) {
-  return (
-    <div className="mt-3 flex justify-end gap-2 border-t border-border/70 pt-3">
-      <ActionButton onClick={onEdit} className="h-8 px-3 text-xs">
-        Editar
-      </ActionButton>
-      <button
-        type="button"
-        onClick={onArchive}
-        className="h-8 rounded-lg border border-rose-300 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:border-rose-600 dark:hover:bg-rose-950/60"
+    <details ref={detailsRef} className="relative">
+      <summary
+        aria-label="Más acciones"
+        aria-haspopup="menu"
+        className="grid h-8 w-8 cursor-pointer list-none place-items-center rounded-lg text-lg font-bold leading-none text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        Archivar
-      </button>
-    </div>
+        ···
+      </summary>
+      <div className="absolute right-0 top-full z-50 mt-1 w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg">
+        <MenuButton onClick={() => select(onEdit)}>Editar</MenuButton>
+        <MenuButton className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => select(onArchive)}>
+          Archivar
+        </MenuButton>
+      </div>
+    </details>
   );
 }
 
@@ -1852,7 +1909,7 @@ function BankLogo({
     <span
       role="img"
       aria-label={`Identificador de ${name}`}
-      className={`${sizeClass} flex shrink-0 items-center justify-center bg-gradient-to-br from-slate-700 to-slate-950 font-black text-white shadow-sm`}
+      className={`${sizeClass} flex shrink-0 items-center justify-center bg-slate-800 font-black text-white`}
     >
       {institutionInitials(name)}
     </span>
@@ -1903,15 +1960,6 @@ function LayersIcon(props: IconProps) {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
       <path d="m12 3 9 5-9 5-9-5 9-5Z" />
       <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
-    </svg>
-  );
-}
-
-function CurrencyIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M15.5 8.5c-.7-.8-1.8-1.2-3.1-1.2-1.8 0-3.2.9-3.2 2.3 0 3.5 6.2 1.5 6.2 4.8 0 1.4-1.4 2.4-3.4 2.4-1.4 0-2.7-.5-3.5-1.4M12 5.5v13" />
     </svg>
   );
 }

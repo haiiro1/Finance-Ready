@@ -2,29 +2,78 @@ import type { CurrencyCode } from '@finance-ready/shared-types';
 
 const MAX_INTEGER_DIGITS = 15;
 
+function decimalSeparatorIndex(value: string, currency: CurrencyCode): number {
+  if (currency === 'CLP') return -1;
+  const commaIndex = value.lastIndexOf(',');
+  if (commaIndex >= 0) return commaIndex;
+
+  const dotIndex = value.lastIndexOf('.');
+  if (dotIndex < 0) return -1;
+  const decimalDigits = value.length - dotIndex - 1;
+  return decimalDigits <= 2 ? dotIndex : -1;
+}
+
+export function formatMoneyInput(raw: string, currency: CurrencyCode): string {
+  const value = raw.replace(/[^\d.,]/g, '');
+  if (!value) return '';
+
+  if (currency === 'CLP') {
+    const digits = value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  const separatorIndex = value.lastIndexOf(',');
+  const hasDecimals = separatorIndex >= 0;
+  const integerSource = hasDecimals ? value.slice(0, separatorIndex) : value;
+  const fractionSource = hasDecimals ? value.slice(separatorIndex + 1) : '';
+  const integer = (integerSource.replace(/\D/g, '') || '0').replace(/^0+(?=\d)/, '');
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const fraction = fractionSource.replace(/\D/g, '').slice(0, 2);
+  return hasDecimals ? `${grouped},${fraction}` : grouped;
+}
+
+export function formatCanonicalMoneyInput(value: string, currency: CurrencyCode): string {
+  const [integer, fraction] = value.split('.');
+  if (currency === 'CLP') return formatMoneyInput(integer, currency);
+  return formatMoneyInput(fraction === undefined ? integer : `${integer},${fraction}`, currency);
+}
+
 export function canonicalMoney(
   raw: string,
   currency: CurrencyCode,
 ): { value: string | null; error: string | null } {
-  const value = raw.trim().replace(',', '.');
+  const localized = raw.trim().replace(/\s/g, '');
+  if (!/^[\d.,]+$/.test(localized)) {
+    return { value: null, error: 'Escribe un monto válido usando solo números.' };
+  }
+  if (currency === 'CLP' && localized.includes(',')) {
+    return { value: null, error: 'Los montos en CLP no usan decimales.' };
+  }
+
+  const separatorIndex = decimalSeparatorIndex(localized, currency);
+  const integerSource = separatorIndex >= 0 ? localized.slice(0, separatorIndex) : localized;
+  const fractionSource = separatorIndex >= 0 ? localized.slice(separatorIndex + 1) : '';
+  const integerDigits = integerSource.replace(/[.,]/g, '');
+  const fractionDigits = fractionSource.replace(/[.,]/g, '');
+  const value = fractionDigits ? `${integerDigits}.${fractionDigits}` : integerDigits;
   if (!/^\d+(?:\.\d+)?$/.test(value)) {
-    return { value: null, error: 'Ingresa un importe decimal sin símbolos ni separadores de miles.' };
+    return { value: null, error: 'Escribe un monto válido usando solo números.' };
   }
   const [rawInteger, rawFraction = ''] = value.split('.');
   const allowedScale = currency === 'CLP' ? 0 : 2;
   if (rawFraction.length > allowedScale) {
     return {
       value: null,
-      error: currency === 'CLP' ? 'CLP no admite decimales.' : `${currency} admite hasta 2 decimales.`,
+      error: currency === 'CLP' ? 'Los montos en CLP no usan decimales.' : `Usa hasta 2 decimales para ${currency}.`,
     };
   }
   const integer = rawInteger.replace(/^0+(?=\d)/, '');
   const fraction = rawFraction.replace(/0+$/, '');
   if (integer.length > MAX_INTEGER_DIGITS) {
-    return { value: null, error: 'El importe excede el máximo permitido.' };
+    return { value: null, error: 'El monto es demasiado grande.' };
   }
   if (/^0+$/.test(integer) && (fraction === '' || /^0+$/.test(fraction))) {
-    return { value: null, error: 'El importe debe ser mayor que cero.' };
+    return { value: null, error: 'El monto debe ser mayor que cero.' };
   }
   return { value: fraction ? `${integer}.${fraction}` : integer, error: null };
 }

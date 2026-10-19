@@ -473,6 +473,40 @@ export type FinancialEventListResponse = {
   has_more: boolean;
 };
 
+export type FinancialSummaryGroup = {
+  currency: CurrencyCode;
+  income: string;
+  expense: string;
+  cash_inflow: string;
+  cash_outflow: string;
+  result_net: string;
+  cash_variation: string;
+  opening_position: string;
+  current_position: string;
+  event_count: number;
+};
+
+export type FinancialMonthlySummary = {
+  month: string;
+  currency: CurrencyCode;
+  income: string;
+  expense: string;
+  cash_inflow: string;
+  cash_outflow: string;
+};
+
+export type FinancialCategorySummary = {
+  category_id: number;
+  currency: CurrencyCode;
+  amount: string;
+};
+
+export type FinancialTransactionSummary = {
+  groups: FinancialSummaryGroup[];
+  monthly: FinancialMonthlySummary[];
+  expenses_by_category: FinancialCategorySummary[];
+};
+
 export type ManualFinancialEventCreateRequest = {
   kind: 'manual_income' | 'manual_expense';
   account_id: number;

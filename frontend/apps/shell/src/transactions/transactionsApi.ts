@@ -4,6 +4,7 @@ import type {
   FinancialEventCorrectionRequest,
   FinancialEventKind,
   FinancialEventListResponse,
+  FinancialTransactionSummary,
   ManualFinancialEventCreateRequest,
   ManualFinancialEventUpdateRequest,
 } from '@finance-ready/shared-types';
@@ -142,6 +143,10 @@ export function listFinancialEvents(
 
 export function getFinancialEvent(token: string, eventId: number): Promise<FinancialEvent> {
   return request(token, `/transactions/${eventId}`);
+}
+
+export function getFinancialSummary(token: string): Promise<FinancialTransactionSummary> {
+  return request(token, '/transactions/summary');
 }
 
 export function createManualFinancialEvent(

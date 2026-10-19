@@ -195,6 +195,7 @@ dist/
 /docs/planificacion/
 .env.dev
 /.agents
+/graphify-out/
 ai.ps1
 
 # Aider local files

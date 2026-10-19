@@ -31,6 +31,12 @@ type Props = {
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
   createRequestId?: number;
+  institutionFilterId?: number | null;
+  onDataChange?: (
+    cards: FinancialCard[],
+    booksByCard: Record<number, CardCurrencyBook[]>,
+  ) => void;
+  onClearInstitutionFilter?: () => void;
 };
 
 type CardFormState = {
@@ -125,14 +131,10 @@ function cardBrand(network: string | null | undefined): CardBrand {
   return 'other';
 }
 
-function cardSurface(network: string | null, type: FinancialCardType): string {
-  const brand = cardBrand(network);
-  if (brand === 'visa') return 'from-blue-950 via-blue-800 to-blue-500';
-  if (brand === 'mastercard') return 'from-slate-950 via-slate-800 to-slate-600';
-  if (brand === 'amex') return 'from-sky-800 via-cyan-700 to-teal-500';
-  if (type === 'credit') return 'from-teal-950 via-teal-800 to-emerald-500';
-  if (type === 'prepaid') return 'from-violet-950 via-violet-800 to-fuchsia-500';
-  return 'from-indigo-950 via-indigo-800 to-blue-500';
+function cardSurface(type: FinancialCardType): string {
+  if (type === 'credit') return 'from-blue-950 to-blue-600';
+  if (type === 'prepaid') return 'from-slate-900 to-violet-700';
+  return 'from-slate-800 to-teal-600';
 }
 
 function apiMessage(error: CardsApiError): string {
@@ -171,7 +173,16 @@ function formatDate(value: string): string {
   return `${day}-${month}-${year}`;
 }
 
-export function CardsPanel({ token, logout, institutions, accounts, createRequestId = 0 }: Props) {
+export function CardsPanel({
+  token,
+  logout,
+  institutions,
+  accounts,
+  createRequestId = 0,
+  institutionFilterId = null,
+  onDataChange,
+  onClearInstitutionFilter,
+}: Props) {
   const [phase, setPhase] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [cards, setCards] = useState<FinancialCard[]>([]);
   const [booksByCard, setBooksByCard] = useState<Record<number, CardCurrencyBook[]>>({});
@@ -205,6 +216,15 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
   const accountById = useMemo(() => new Map(accounts.map((item) => [item.id, item])), [accounts]);
   const activeCards = cards.filter((item) => item.archived_at === null);
   const archivedCards = cards.filter((item) => item.archived_at !== null);
+  const visibleCards = institutionFilterId
+    ? activeCards.filter((item) => item.institution_id === institutionFilterId)
+    : activeCards;
+  const visibleArchivedCards = institutionFilterId
+    ? archivedCards.filter((item) => item.institution_id === institutionFilterId)
+    : archivedCards;
+  const filteredInstitution = institutionFilterId
+    ? (institutionById.get(institutionFilterId) ?? null)
+    : null;
 
   const reload = useCallback(
     async (showLoading = true) => {
@@ -218,8 +238,10 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
               async (item) => [item.id, (await listCurrencyBooks(token, item.id)).items] as const,
             ),
         );
+        const nextBooks = Object.fromEntries(entries);
         setCards(nextCards);
-        setBooksByCard(Object.fromEntries(entries));
+        setBooksByCard(nextBooks);
+        onDataChange?.(nextCards, nextBooks);
         setError(null);
         setPhase('loaded');
       } catch (caught) {
@@ -229,7 +251,7 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
         setPhase('error');
       }
     },
-    [token, logout],
+    [token, logout, onDataChange],
   );
 
   useEffect(() => {
@@ -247,8 +269,10 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
       })
       .then(({ nextCards, entries }) => {
         if (cancelled) return;
+        const nextBooks = Object.fromEntries(entries);
         setCards(nextCards);
-        setBooksByCard(Object.fromEntries(entries));
+        setBooksByCard(nextBooks);
+        onDataChange?.(nextCards, nextBooks);
         setError(null);
         setPhase('loaded');
       })
@@ -264,7 +288,7 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
     return () => {
       cancelled = true;
     };
-  }, [token, logout]);
+  }, [token, logout, onDataChange]);
 
   useEffect(() => {
     if (cardForm.mode !== 'closed') aliasRef.current?.focus();
@@ -302,7 +326,12 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
     setCardForm({
       ...EMPTY_CARD_FORM,
       mode: 'create',
-      institutionId: activeInstitutions[0] ? String(activeInstitutions[0].id) : '',
+      institutionId:
+        filteredInstitution?.archived_at === null
+          ? String(filteredInstitution.id)
+          : activeInstitutions[0]
+            ? String(activeInstitutions[0].id)
+            : '',
     });
   }
 
@@ -612,34 +641,43 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
       )}
 
       <section aria-labelledby="cards-heading">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 id="cards-heading" className="text-lg font-bold tracking-tight text-foreground">
-              Mis tarjetas
-            </h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Administra tus tarjetas sin guardar información sensible.
-            </p>
+        {filteredInstitution ? (
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground">Tarjetas de</p>
+              <h3 id="cards-heading" className="text-lg font-bold text-foreground">
+                {filteredInstitution.alias || filteredInstitution.name}
+              </h3>
+            </div>
+            <SmallButton onClick={onClearInstitutionFilter}>Ver todas</SmallButton>
           </div>
-          <SmallButton primary onClick={openCreate} disabled={activeInstitutions.length === 0}>
-            Nueva tarjeta
-          </SmallButton>
-        </div>
+        ) : (
+          <h3 id="cards-heading" className="sr-only">Mis tarjetas</h3>
+        )}
         {activeInstitutions.length === 0 && (
-          <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
             Primero crea una institución activa para registrar una tarjeta.
           </p>
         )}
-        {activeCards.length === 0 ? (
+        {visibleCards.length === 0 ? (
           <div className="mt-4 rounded-lg border border-dashed p-8 text-center">
-            <h4 className="text-sm font-bold text-foreground">Aún no tienes tarjetas</h4>
+            <h4 className="text-sm font-bold text-foreground">
+              {filteredInstitution
+                ? 'Este banco aún no tiene tarjetas'
+                : 'Aún no tienes tarjetas'}
+            </h4>
             <p className="mt-1 text-xs text-muted-foreground">
               Registra débito, crédito o prepago sin ingresar datos sensibles.
             </p>
+            {activeInstitutions.length > 0 && (
+              <SmallButton primary onClick={openCreate} className="mt-4">
+                Nueva tarjeta
+              </SmallButton>
+            )}
           </div>
         ) : (
-          <div className="mt-4 grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {activeCards.map((card) => (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-4">
+            {visibleCards.map((card) => (
               <CardItem
                 key={card.id}
                 card={card}
@@ -688,7 +726,7 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
         )}
 
         {managedCardId !== null &&
-          activeCards
+          visibleCards
             .filter((card) => card.id === managedCardId)
             .map((card) => (
               <CardManagement
@@ -740,14 +778,14 @@ export function CardsPanel({ token, logout, institutions, accounts, createReques
             ))}
       </section>
 
-      {archivedCards.length > 0 && (
+      {visibleArchivedCards.length > 0 && (
         <Card className="p-4 opacity-85 lg:p-5">
           <h3 className="text-sm font-bold text-muted-foreground">Tarjetas archivadas</h3>
           <p className="mt-1 text-xs text-muted-foreground">
             Conservan su configuración e historial.
           </p>
           <div className="mt-3 flex flex-col gap-2">
-            {archivedCards.map((card) => (
+            {visibleArchivedCards.map((card) => (
               <div
                 key={card.id}
                 className="flex items-center gap-3 rounded-lg border border-dashed p-3"
@@ -1036,12 +1074,16 @@ type CardItemProps = {
 
 function CardItem(props: CardItemProps) {
   const activeBooks = props.books.filter((item) => item.archived_at === null);
+  const currencies =
+    props.card.type === 'debit'
+      ? props.linkedAccount?.currency
+      : activeBooks.map((book) => book.currency).join(' · ');
   return (
     <article
-      className={`self-start rounded-2xl border bg-card p-3 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${props.managed ? 'border-primary/60 ring-2 ring-primary/10' : 'border-border/70 hover:border-primary/30'}`}
+      className={`self-start rounded-2xl border bg-card p-3 ${props.managed ? 'border-primary/60 ring-2 ring-primary/10' : 'border-border/80'}`}
     >
       <div
-        className={`relative min-h-48 overflow-hidden rounded-xl bg-gradient-to-br p-4 text-white shadow-sm ${cardSurface(props.card.network, props.card.type)}`}
+        className={`relative flex min-h-44 flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br p-4 text-white ${cardSurface(props.card.type)}`}
       >
         <span
           className="absolute -right-10 -top-12 h-36 w-36 rounded-full bg-white/10"
@@ -1054,16 +1096,17 @@ function CardItem(props: CardItemProps) {
         <div className="relative flex items-start justify-between gap-3">
           <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide backdrop-blur-sm">
             {TYPE_LABELS[props.card.type]}
+            {currencies ? ` · ${currencies}` : ''}
           </span>
           <CardBrandMark network={props.card.network} />
         </div>
-        <div className="relative mt-7">
+        <div className="relative my-5">
           <p className="text-xs font-medium text-white/70">{props.card.alias}</p>
           <p className="mt-1 font-mono text-lg font-semibold tracking-[0.18em]">
             •••• {props.card.last_four || '••••'}
           </p>
         </div>
-        <div className="relative mt-6 flex items-end justify-between gap-3">
+        <div className="relative flex items-end justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[9px] font-bold uppercase tracking-widest text-white/60">Emisor</p>
             <p className="truncate text-xs font-semibold">
@@ -1082,33 +1125,37 @@ function CardItem(props: CardItemProps) {
         </div>
       </div>
       {props.card.type === 'debit' && (
-        <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
-          <span className="text-muted-foreground">Cuenta vinculada</span>
+        <div className="mt-3 flex min-h-16 items-center justify-between gap-3 px-1 text-xs">
+          <span className="text-muted-foreground">Descuenta de</span>
           <span className="truncate font-bold text-foreground">
             {props.linkedAccount?.name ?? 'No disponible'}
           </span>
         </div>
       )}
       {props.card.type !== 'debit' && (
-        <div className="mt-3 flex min-h-6 flex-wrap gap-1.5 px-1">
+        <div className="mt-3 flex min-h-16 flex-col justify-center gap-2 px-1 text-xs">
           {activeBooks.length === 0 ? (
             <span className="text-xs text-muted-foreground">Sin monedas configuradas</span>
           ) : (
             activeBooks.map((book) => (
-              <span
-                key={book.id}
-                className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-bold text-muted-foreground"
-              >
-                {book.currency}
-                {book.credit_limit ? ` · ${formatAmount(book.credit_limit)}` : ''}
-              </span>
+              <div key={book.id} className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground">Cupo {book.currency}</span>
+                <span className="font-bold text-foreground tabular-nums">
+                  {book.credit_limit
+                    ? `${formatAmount(book.credit_limit)} ${book.currency}`
+                    : 'Sin cupo registrado'}
+                </span>
+              </div>
             ))
           )}
         </div>
       )}
-      <SmallButton primary={props.managed} onClick={props.onManage} className="mt-3 h-9 w-full">
-        {props.managed ? 'Cerrar administración' : 'Administrar'}
-      </SmallButton>
+      <div className="mt-3 flex items-center justify-between border-t pt-3">
+        <SmallButton primary={props.managed} onClick={props.onManage} className="h-9">
+          {props.managed ? 'Cerrar administración' : 'Administrar'}
+        </SmallButton>
+        <CardActionMenu onEdit={props.onEdit} onArchive={props.onArchive} />
+      </div>
     </article>
   );
 }
@@ -1634,6 +1681,46 @@ function SmallButton({
       className={`inline-flex h-8 items-center justify-center rounded-lg border px-3 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${tone} ${className}`}
       {...props}
     />
+  );
+}
+
+function CardActionMenu({ onEdit, onArchive }: { onEdit: () => void; onArchive: () => void }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  function select(action: () => void) {
+    if (detailsRef.current) detailsRef.current.open = false;
+    action();
+  }
+  return (
+    <details ref={detailsRef} className="relative">
+      <summary
+        aria-label="Más acciones"
+        aria-haspopup="menu"
+        className="grid h-8 w-8 cursor-pointer list-none place-items-center rounded-lg text-lg font-bold leading-none text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        ···
+      </summary>
+      <div
+        role="menu"
+        className="absolute bottom-full right-0 z-50 mb-1 w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => select(onEdit)}
+          className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Editar
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => select(onArchive)}
+          className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Archivar
+        </button>
+      </div>
+    </details>
   );
 }
 
