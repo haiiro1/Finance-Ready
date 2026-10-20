@@ -539,6 +539,9 @@ export type AuthUser = {
 export type AuthResponse = {
   access_token: string;
   token_type: 'bearer';
+  expires_at: string;
+  session_expires_at: string;
+  absolute_expires_at: string;
   user: AuthUser;
 };
 
@@ -578,6 +581,9 @@ export type PasswordResetConfirmResponse = {
 export type RegisterResponse = {
   access_token: string;
   token_type: 'bearer';
+  expires_at: string;
+  session_expires_at: string;
+  absolute_expires_at: string;
   user: AuthUser;
   verification_code?: string;
   email_sent: boolean;

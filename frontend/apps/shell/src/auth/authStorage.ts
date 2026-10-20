@@ -1,30 +1,24 @@
-import type { AuthUser } from '@finance-ready/shared-types';
-
 const TOKEN_KEY = 'finance-ready-auth-token';
 const USER_KEY = 'finance-ready-auth-user';
+const EXPIRES_AT_KEY = 'finance-ready-auth-expires-at';
+const LOGGED_OUT_KEY = 'finance-ready-auth-logged-out';
 
 export const authStorage = {
-  getToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY);
-  },
-
-  getUser(): AuthUser | null {
-    const raw = localStorage.getItem(USER_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as AuthUser;
-    } catch {
-      return null;
-    }
-  },
-
-  set(token: string, user: AuthUser): void {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(user));
-  },
-
   clear(): void {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(EXPIRES_AT_KEY);
+  },
+
+  wasLoggedOut(): boolean {
+    return localStorage.getItem(LOGGED_OUT_KEY) === '1';
+  },
+
+  markLoggedOut(): void {
+    localStorage.setItem(LOGGED_OUT_KEY, '1');
+  },
+
+  clearLogoutMarker(): void {
+    localStorage.removeItem(LOGGED_OUT_KEY);
   },
 };

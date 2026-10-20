@@ -1,3 +1,4 @@
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,7 +15,14 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     database_url: str = "postgresql+psycopg://finance:finance@localhost:5432/finance_ready"
     secret_key: str = "dev-secret-change-me-in-production"
-    access_token_expire_minutes: int = 30
+    access_token_expire_minutes: int = Field(default=30, gt=0)
+    session_idle_timeout_minutes: int = Field(default=30, gt=0)
+    session_absolute_timeout_hours: int = Field(default=8, gt=0)
+    session_refresh_reuse_grace_seconds: int = Field(default=30, ge=0)
+    refresh_cookie_name: str = "finance_ready_refresh"
+    csrf_cookie_name: str = "finance_ready_csrf"
+    csrf_cookie_domain: str | None = None
+    auth_cookie_secure: bool = False
     jwt_algorithm: str = "HS256"
     password_recovery_code_expire_minutes: int = 15
     email_verification_code_expire_minutes: int = 30
@@ -24,6 +32,15 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5173"
     admin_setup_token: str = ""
     google_client_id: str = ""
+
+    @model_validator(mode="after")
+    def production_auth_cookie_must_be_secure(self) -> "Settings":
+        if (
+            self.app_env.lower() in {"prod", "production"}
+            and not self.auth_cookie_secure
+        ):
+            raise ValueError("AUTH_COOKIE_SECURE must be true in production")
+        return self
 
 
 settings = Settings()

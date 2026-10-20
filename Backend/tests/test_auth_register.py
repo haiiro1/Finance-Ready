@@ -5,7 +5,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from sqlmodel.pool import StaticPool
 
 from app.core.config import settings
-from app.database.models import User
+from app.database.models import AuthSession, User
 from app.database.session import get_session
 from app.main import app
 
@@ -150,7 +150,20 @@ def test_register_jwt_has_sub_and_exp(client):
     token = response.json()["access_token"]
     payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
     assert "sub" in payload
+    assert "sid" in payload
     assert "exp" in payload
+
+
+def test_register_persists_session_and_returns_expiration(client, session):
+    response = client.post("/api/v1/auth/register", json=_VALID_PAYLOAD)
+    payload = jwt.decode(
+        response.json()["access_token"],
+        settings.secret_key,
+        algorithms=[settings.jwt_algorithm],
+    )
+
+    assert response.json()["expires_at"]
+    assert session.get(AuthSession, payload["sid"]) is not None
 
 
 def test_register_with_full_name(client):

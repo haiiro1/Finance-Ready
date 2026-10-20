@@ -77,6 +77,16 @@ Todos los dominios viven en `Backend/app/modules/` y se registran en `Backend/ap
 - Para cambios de persistencia, usar Alembic (`Backend/migrations/`).
 - Usar `Decimal` o tipos numéricos explícitos para valores monetarios. Nunca `float`.
 
+### Ciclo de sesión autenticada
+
+- El JWT Bearer incluye `sub`, `sid` y `exp`; el servidor valida la fila `AuthSession` en cada
+  request protegido.
+- La sesión expira por inactividad y tiene un límite absoluto. La actividad autenticada desplaza
+  sólo el vencimiento idle.
+- La renovación usa un refresh token opaco, versionado y rotativo en cookie HttpOnly, con
+  protección CSRF double-submit. Logout exige el Bearer actual; logout y recuperación de
+  contraseña revocan en servidor.
+
 ---
 
 ## Frontend
@@ -114,6 +124,8 @@ scripts placeholder, preparadas para una posible separación futura.
 - Los componentes UI reutilizables pertenecen a `frontend/packages/ui-kit`.
 - No duplicar definiciones de tipos de API entre apps cuando existe un contrato compartido.
 - Los cambios que afectan contratos compartidos requieren actualización coordinada de backend y frontend.
+- El access token de auth vive sólo en memoria. La recuperación tras recarga usa la cookie de
+  refresh; no persistir tokens Bearer en `localStorage`.
 
 ---
 

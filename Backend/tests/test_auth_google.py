@@ -87,6 +87,7 @@ def test_google_login_creates_new_user(client, session):
     data = response.json()
     assert "access_token" in data
     assert data["token_type"] == "bearer"
+    assert data["expires_at"]
     assert data["user"]["email"] == "google@example.com"
 
     user = session.exec(

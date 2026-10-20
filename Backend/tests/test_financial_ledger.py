@@ -8,7 +8,8 @@ from sqlmodel.pool import StaticPool
 from app.database.models import User
 from app.database.session import get_session
 from app.main import app
-from app.modules.auth.security import create_access_token, hash_password
+from app.modules.auth.security import hash_password
+from app.modules.auth.service import _create_auth_session
 from app.modules.cards.models import CardBillingCycle
 from app.modules.transactions import ledger
 from app.modules.transactions.models import FinancialEvent, ResultPosting
@@ -53,7 +54,8 @@ def _user(session: Session, email: str) -> tuple[User, str]:
     session.add(user)
     session.commit()
     session.refresh(user)
-    return user, create_access_token(str(user.id))
+    token = _create_auth_session(user, session).access_token
+    return user, token
 
 
 def _auth(token: str) -> dict[str, str]:

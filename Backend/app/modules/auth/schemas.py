@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import EmailStr, field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
@@ -52,12 +54,18 @@ class UserResponse(SQLModel):
 class AuthResponse(SQLModel):
     access_token: str
     token_type: str = "bearer"
+    expires_at: datetime
+    session_expires_at: datetime
+    absolute_expires_at: datetime
     user: UserResponse
 
 
 class RegisterResponse(SQLModel):
     access_token: str
     token_type: str = "bearer"
+    expires_at: datetime
+    session_expires_at: datetime
+    absolute_expires_at: datetime
     user: UserResponse
     verification_code: str | None = None
     email_sent: bool = True

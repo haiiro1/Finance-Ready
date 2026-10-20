@@ -5,10 +5,11 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
 from sqlmodel.pool import StaticPool
 
-from app.database.models import PasswordRecoveryCode, User
+from app.database.models import AuthSession, PasswordRecoveryCode, User
 from app.database.session import get_session
 from app.main import app
 from app.modules.auth.security import hash_password, hash_recovery_code
+from app.modules.auth.service import _create_auth_session
 
 
 @pytest.fixture(name="session")
@@ -146,6 +147,63 @@ def test_user_cannot_login_with_old_password(client, active_user):
         _LOGIN_URL, json={"email": "recovery@example.com", "password": "OldPass123"}
     )
     assert response.status_code == 401
+
+
+def test_password_reset_revokes_all_existing_sessions(
+    client, active_user, session, monkeypatch
+):
+    first_token = _create_auth_session(active_user, session).access_token
+    second_token = _create_auth_session(active_user, session).access_token
+    plain_code = client.post(
+        _REQUEST_URL, json={"email": "recovery@example.com"}
+    ).json()["recovery_code"]
+    executed_statements = []
+    original_exec = session.exec
+
+    def track_exec(statement, *args, **kwargs):
+        executed_statements.append(statement)
+        return original_exec(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "exec", track_exec)
+
+    response = client.post(
+        _CONFIRM_URL,
+        json={
+            "email": "recovery@example.com",
+            "code": plain_code,
+            "new_password": "NewPass456",
+            "new_password_confirmation": "NewPass456",
+        },
+    )
+
+    assert response.status_code == 200
+    user_lock_index = next(
+        index
+        for index, statement in enumerate(executed_statements)
+        if getattr(statement, "_for_update_arg", None) is not None
+        and any(
+            description.get("entity") is User
+            for description in getattr(statement, "column_descriptions", [])
+        )
+    )
+    active_sessions_query_index = next(
+        index
+        for index, statement in enumerate(executed_statements)
+        if any(
+            description.get("entity") is AuthSession
+            for description in getattr(statement, "column_descriptions", [])
+        )
+    )
+    assert user_lock_index < active_sessions_query_index
+    auth_sessions = session.exec(
+        select(AuthSession).where(AuthSession.user_id == active_user.id)
+    ).all()
+    assert len(auth_sessions) == 2
+    assert all(auth_session.revoked_at is not None for auth_session in auth_sessions)
+    for token in (first_token, second_token):
+        assert client.get(
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
+        ).status_code == 401
 
 
 def test_used_code_cannot_be_reused(client, active_user):

@@ -15,9 +15,24 @@ import type {
 } from '@finance-ready/shared-types';
 import { appConfig } from '../config';
 
+function getCookie(name: string): string | null {
+  const prefix = `${encodeURIComponent(name)}=`;
+  const cookie = document.cookie
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
+  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : null;
+}
+
+function csrfHeaders(): Record<string, string> {
+  const token = getCookie(appConfig.csrfCookieName);
+  return token ? { 'X-CSRF-Token': token } : {};
+}
+
 export async function login(request: LoginRequest): Promise<AuthResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/login`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
@@ -32,6 +47,7 @@ export async function login(request: LoginRequest): Promise<AuthResponse> {
 export async function register(request: RegisterRequest): Promise<RegisterResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/register`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
@@ -51,6 +67,25 @@ export async function getMe(token: string): Promise<AuthUser> {
     throw new Error('Sesion invalida');
   }
   return response.json() as Promise<AuthUser>;
+}
+
+export async function refreshSession(): Promise<AuthResponse> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: csrfHeaders(),
+  });
+  if (!response.ok) throw new Error('Sesion invalida');
+  return response.json() as Promise<AuthResponse>;
+}
+
+export async function logout(token: string): Promise<void> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Error al cerrar la sesion remota');
 }
 
 export async function requestPasswordRecovery(
@@ -99,6 +134,7 @@ export async function confirmEmailVerification(
 export async function loginWithGoogle(request: GoogleLoginRequest): Promise<AuthResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/google`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
