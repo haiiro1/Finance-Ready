@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, or_, select
 
@@ -33,6 +34,7 @@ from app.modules.loans.schemas import (
     LoanResponse,
     LoanStatus,
     LoanUpdate,
+    NextInstallmentResponse,
     PrepaymentPreviewRequest,
     PrepaymentPreviewResponse,
     ScheduleResponse,
@@ -147,22 +149,59 @@ def _loan_outstanding_principal(
 
 
 def _loan_response(
-    session: Session, loan: LoanObligation, *, today: date | None = None
+    session: Session,
+    loan: LoanObligation,
+    *,
+    today: date | None = None,
+    installment_summary: tuple[int, LoanInstallment | None] | None = None,
+    outstanding_principal: Decimal | None = None,
 ) -> LoanResponse:
     effective_today = today or _today(session, loan.user_id)
-    is_overdue = False
-    if loan.status == "active":
-        is_overdue = (
-            session.exec(
-                select(LoanInstallment.id).where(
-                    LoanInstallment.user_id == loan.user_id,
-                    LoanInstallment.loan_id == loan.id,
-                    LoanInstallment.due_on < effective_today,
-                    LoanInstallment.status.notin_({"paid", "cancelled"}),
-                    LoanInstallment.paid_amount < LoanInstallment.total_amount,
-                )
-            ).first()
-            is not None
+    if installment_summary is None:
+        paid_installment_count = session.exec(
+            select(func.count(LoanInstallment.id)).where(
+                LoanInstallment.user_id == loan.user_id,
+                LoanInstallment.loan_id == loan.id,
+                LoanInstallment.status == "paid",
+            )
+        ).one()
+        next_item = session.exec(
+            select(LoanInstallment)
+            .where(
+                LoanInstallment.user_id == loan.user_id,
+                LoanInstallment.loan_id == loan.id,
+                LoanInstallment.status.notin_({"paid", "cancelled"}),
+                LoanInstallment.paid_amount < LoanInstallment.total_amount,
+            )
+            .order_by(LoanInstallment.due_on.asc(), LoanInstallment.sequence.asc())
+            .limit(1)
+        ).first()
+    else:
+        paid_installment_count, next_item = installment_summary
+    next_item = (
+        next_item
+        if loan.status == "active" and loan.archived_at is None
+        else None
+    )
+    is_overdue = bool(
+        next_item is not None and next_item.due_on < effective_today
+    )
+    next_installment = None
+    if next_item is not None:
+        next_installment = NextInstallmentResponse(
+            id=next_item.id,
+            sequence=next_item.sequence,
+            due_on=next_item.due_on,
+            remaining_amount=_decimal_string(
+                max(next_item.total_amount - next_item.paid_amount, Decimal("0"))
+            ),
+            status=_derived_installment_status(
+                next_item.status,
+                next_item.paid_amount,
+                next_item.total_amount,
+                next_item.due_on,
+                effective_today,
+            ),
         )
     return LoanResponse(
         id=loan.id,
@@ -185,9 +224,13 @@ def _loan_response(
         day_count_convention=loan.day_count_convention,
         status=loan.status,
         outstanding_principal=_decimal_string(
-            _loan_outstanding_principal(session, loan.user_id, loan.id)
+            outstanding_principal
+            if outstanding_principal is not None
+            else _loan_outstanding_principal(session, loan.user_id, loan.id)
         ),
         is_overdue=is_overdue,
+        paid_installment_count=paid_installment_count,
+        next_installment=next_installment,
         created_at=loan.created_at,
         updated_at=loan.updated_at,
         archived_at=loan.archived_at,
@@ -670,8 +713,71 @@ def list_loans(
             record_id=last.id,
         )
     today = _today(session, user_id)
+    loan_ids = [item.id for item in items if item.id is not None]
+    paid_count_by_loan = {loan_id: 0 for loan_id in loan_ids}
+    next_installment_by_loan: dict[int, LoanInstallment] = {}
+    outstanding_by_loan = {loan_id: Decimal("0") for loan_id in loan_ids}
+    if loan_ids:
+        paid_count_rows = session.exec(
+            select(LoanInstallment.loan_id, func.count(LoanInstallment.id))
+            .where(
+                LoanInstallment.user_id == user_id,
+                LoanInstallment.loan_id.in_(loan_ids),
+                LoanInstallment.status == "paid",
+            )
+            .group_by(LoanInstallment.loan_id)
+        ).all()
+        for loan_id, paid_count in paid_count_rows:
+            paid_count_by_loan[loan_id] = paid_count
+        next_installment_rows = session.exec(
+            select(LoanInstallment)
+            .where(
+                LoanInstallment.user_id == user_id,
+                LoanInstallment.loan_id.in_(loan_ids),
+                LoanInstallment.status.notin_({"paid", "cancelled"}),
+                LoanInstallment.paid_amount < LoanInstallment.total_amount,
+            )
+            .distinct(LoanInstallment.loan_id)
+            .order_by(
+                LoanInstallment.loan_id.asc(),
+                LoanInstallment.due_on.asc(),
+                LoanInstallment.sequence.asc(),
+            )
+        ).all()
+        next_installment_by_loan = {
+            installment.loan_id: installment for installment in next_installment_rows
+        }
+        posting_rows = session.exec(
+            select(LoanPosting)
+            .join(FinancialEvent)
+            .where(
+                LoanPosting.user_id == user_id,
+                LoanPosting.loan_id.in_(loan_ids),
+                FinancialEvent.deleted_at.is_(None),
+            )
+        ).all()
+        for posting in posting_rows:
+            amount = (
+                posting.principal_amount
+                if posting.direction == "increase"
+                else -posting.principal_amount
+            )
+            outstanding_by_loan[posting.loan_id] += amount
     return LoanListResponse(
-        items=[_loan_response(session, item, today=today) for item in items],
+        items=[
+            _loan_response(
+                session,
+                item,
+                today=today,
+                installment_summary=(
+                    paid_count_by_loan[item.id],
+                    next_installment_by_loan.get(item.id),
+                ),
+                outstanding_principal=outstanding_by_loan[item.id],
+            )
+            for item in items
+            if item.id is not None
+        ],
         next_cursor=next_cursor,
         has_more=has_more,
     )

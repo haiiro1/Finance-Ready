@@ -131,12 +131,33 @@ def list_events(
 def get_summary(
     from_date: date | None = Query(default=None, alias="from"),
     to_date: date | None = Query(default=None, alias="to"),
+    kind: EventKind | None = Query(default=None),
+    result: Literal["income", "expense"] | None = Query(default=None),
+    currency: Literal["CLP", "USD", "EUR"] | None = Query(default=None),
+    category_id: int | None = Query(default=None),
+    account_id: int | None = Query(default=None),
+    card_id: int | None = Query(default=None),
+    loan_id: int | None = Query(default=None),
+    reconciled: bool | None = Query(default=None),
     current_user: User = Depends(get_financial_user),
     session: Session = Depends(get_session),
 ) -> TransactionSummaryResponse:
     if from_date and to_date and from_date > to_date:
         _domain_error("invalid_date_range", "from cannot be after to", "from", 422)
-    return ledger.transaction_summary(session, current_user.id, from_date, to_date)
+    return ledger.transaction_summary(
+        session,
+        current_user.id,
+        from_date,
+        to_date,
+        kind=kind,
+        result_type=result,
+        currency=currency,
+        category_id=category_id,
+        account_id=account_id,
+        card_id=card_id,
+        loan_id=loan_id,
+        reconciled=reconciled,
+    )
 
 
 @router.get("/{event_id:int}", response_model=EventResponse)

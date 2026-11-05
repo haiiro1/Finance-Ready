@@ -266,6 +266,14 @@ export type LoanObligation = {
   status: LoanStatus;
   outstanding_principal: string;
   is_overdue: boolean;
+  paid_installment_count: number;
+  next_installment: {
+    id: number;
+    sequence: number;
+    due_on: string;
+    remaining_amount: string;
+    status: Extract<LoanInstallmentStatus, 'scheduled' | 'partially_paid' | 'overdue'>;
+  } | null;
   created_at: string;
   updated_at: string;
   archived_at: string | null;
@@ -517,6 +525,21 @@ export type ManualFinancialEventCreateRequest = {
   description: string;
   note?: string | null;
 };
+
+export type AccountTransferCreateRequest = {
+  kind: 'account_transfer';
+  source_account_id: number;
+  target_account_id: number;
+  amount: string;
+  currency: CurrencyCode;
+  occurred_on: string;
+  description: string;
+  note?: string | null;
+};
+
+export type CreateFinancialEventRequest =
+  | ManualFinancialEventCreateRequest
+  | AccountTransferCreateRequest;
 
 export type ManualFinancialEventUpdateRequest = Partial<
   Omit<ManualFinancialEventCreateRequest, 'kind'>

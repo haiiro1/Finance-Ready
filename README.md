@@ -81,7 +81,7 @@ Finance-Ready/
 ## Setup rápido con Docker
 
 ```powershell
-cd F:\Code\Finance-Ready
+cd D:\Code\Finance-Ready
 copy .env.example .env
 docker compose up -d --build
 docker compose ps
@@ -149,7 +149,7 @@ docker compose logs -f postgres
 
 ```powershell
 # Backend
-cd F:\Code\Finance-Ready\Backend
+cd D:\Code\Finance-Ready\Backend
 uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run pytest
@@ -157,7 +157,7 @@ uv run pytest
 
 ```powershell
 # Frontend
-cd F:\Code\Finance-Ready\frontend
+cd D:\Code\Finance-Ready\frontend
 pnpm.cmd dev:shell
 pnpm.cmd lint
 pnpm.cmd format:check

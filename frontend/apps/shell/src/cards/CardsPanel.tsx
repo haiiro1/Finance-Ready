@@ -10,6 +10,13 @@ import type {
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import {
+  canonicalMoney,
+  formatCanonicalMoneyInput,
+  formatMoneyInput,
+  normalizeMoneyInput,
+  reformatMoneyInput,
+} from '../transactions/money';
+import {
   archiveCard,
   archiveCurrencyBook,
   createCard,
@@ -152,14 +159,7 @@ function apiMessage(error: CardsApiError): string {
 }
 
 function validMoney(value: string, currency: CurrencyCode, positive = true): string | null {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) {
-    return 'Usa un decimal sin separadores, por ejemplo 500000 o 1250.50.';
-  }
-  if (positive && /^0(?:\.0+)?$/.test(value)) return 'El monto debe ser mayor que cero.';
-  const decimals = value.split('.')[1]?.length ?? 0;
-  if (currency === 'CLP' && decimals > 0) return 'CLP no acepta decimales.';
-  if (currency !== 'CLP' && decimals > 2) return `${currency} acepta hasta dos decimales.`;
-  return null;
+  return canonicalMoney(value, currency, !positive).error;
 }
 
 function formatAmount(value: string): string {
@@ -418,7 +418,8 @@ export function CardsPanel({
     setBookForm({
       ...EMPTY_BOOK_FORM,
       cardId: card.id,
-      creditLimit: card.type === 'credit' ? '500000' : '',
+      creditLimit:
+        card.type === 'credit' ? formatCanonicalMoneyInput('500000', 'CLP') : '',
     });
   }
 
@@ -429,7 +430,9 @@ export function CardsPanel({
       cardId: book.card_id,
       bookId: book.id,
       currency: book.currency,
-      creditLimit: book.credit_limit ?? '',
+      creditLimit: book.credit_limit
+        ? formatCanonicalMoneyInput(book.credit_limit, book.currency)
+        : '',
       closingDay: book.closing_day ? String(book.closing_day) : '',
       dueDay: book.due_day ? String(book.due_day) : '',
       submitting: false,
@@ -455,10 +458,14 @@ export function CardsPanel({
       setBookForm((current) => ({ ...current, error: formError }));
       return;
     }
+    const creditLimit =
+      card.type === 'credit'
+        ? canonicalMoney(bookForm.creditLimit, bookForm.currency).value!
+        : null;
     const payload =
       card.type === 'credit'
         ? {
-            credit_limit: bookForm.creditLimit,
+            credit_limit: creditLimit,
             closing_day: Number.parseInt(bookForm.closingDay, 10),
             due_day: Number.parseInt(bookForm.dueDay, 10),
           }
@@ -1375,6 +1382,11 @@ function BookForm({
             onChange((current) => ({
               ...current,
               currency: event.target.value as CurrencyCode,
+              creditLimit: reformatMoneyInput(
+                current.creditLimit,
+                current.currency,
+                event.target.value as CurrencyCode,
+              ),
               error: null,
             }))
           }
@@ -1396,12 +1408,18 @@ function BookForm({
               onChange={(event) =>
                 onChange((current) => ({
                   ...current,
-                  creditLimit: event.target.value,
+                  creditLimit: formatMoneyInput(event.target.value, current.currency),
                   error: null,
                 }))
               }
+              onBlur={() =>
+                onChange((current) => ({
+                  ...current,
+                  creditLimit: normalizeMoneyInput(current.creditLimit, current.currency),
+                }))
+              }
               className={inputClass}
-              placeholder={form.currency === 'CLP' ? '500000' : '2500.00'}
+              placeholder={form.currency === 'CLP' ? '500.000' : '2.500,00'}
             />
           </FormField>
           <FormField label="Día de cierre" htmlFor={`book-closing-${card.id}`} required>

@@ -33,14 +33,16 @@ export function formatMoneyInput(raw: string, currency: CurrencyCode): string {
 }
 
 export function formatCanonicalMoneyInput(value: string, currency: CurrencyCode): string {
+  if (!value) return '';
   const [integer, fraction] = value.split('.');
   if (currency === 'CLP') return formatMoneyInput(integer, currency);
-  return formatMoneyInput(fraction === undefined ? integer : `${integer},${fraction}`, currency);
+  return formatMoneyInput(`${integer},${(fraction ?? '').padEnd(2, '0').slice(0, 2)}`, currency);
 }
 
 export function canonicalMoney(
   raw: string,
   currency: CurrencyCode,
+  allowZero = false,
 ): { value: string | null; error: string | null } {
   const localized = raw.trim().replace(/\s/g, '');
   if (!/^[\d.,]+$/.test(localized)) {
@@ -72,14 +74,40 @@ export function canonicalMoney(
   if (integer.length > MAX_INTEGER_DIGITS) {
     return { value: null, error: 'El monto es demasiado grande.' };
   }
-  if (/^0+$/.test(integer) && (fraction === '' || /^0+$/.test(fraction))) {
+  if (!allowZero && /^0+$/.test(integer) && (fraction === '' || /^0+$/.test(fraction))) {
     return { value: null, error: 'El monto debe ser mayor que cero.' };
   }
   return { value: fraction ? `${integer}.${fraction}` : integer, error: null };
 }
 
+export function normalizeMoneyInput(
+  raw: string,
+  currency: CurrencyCode,
+  allowZero = false,
+): string {
+  if (!raw.trim()) return '';
+  const parsed = canonicalMoney(raw, currency, allowZero);
+  return parsed.value ? formatCanonicalMoneyInput(parsed.value, currency) : raw;
+}
+
+export function reformatMoneyInput(
+  raw: string,
+  currentCurrency: CurrencyCode,
+  nextCurrency: CurrencyCode,
+  allowZero = false,
+): string {
+  if (!raw.trim()) return '';
+  const parsed = canonicalMoney(raw, currentCurrency, allowZero);
+  if (!parsed.value) return '';
+  const fraction = parsed.value.split('.')[1] ?? '';
+  if (nextCurrency === 'CLP' && /[1-9]/.test(fraction)) return '';
+  return formatCanonicalMoneyInput(parsed.value, nextCurrency);
+}
+
 export function formatMoney(amount: string, currency: CurrencyCode): string {
-  const [integerPart, fractionPart = ''] = amount.split('.');
+  const negative = amount.startsWith('-');
+  const unsigned = negative || amount.startsWith('+') ? amount.slice(1) : amount;
+  const [integerPart, fractionPart = ''] = unsigned.split('.');
   const integer = BigInt(integerPart || '0');
   const grouped = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(integer);
   const symbol =
@@ -87,5 +115,5 @@ export function formatMoney(amount: string, currency: CurrencyCode): string {
       .formatToParts(0)
       .find((part) => part.type === 'currency')?.value ?? currency;
   const fraction = fractionPart.replace(/0+$/, '');
-  return `${symbol}\u00a0${grouped}${fraction ? `,${fraction}` : ''}`;
+  return `${negative ? '− ' : ''}${symbol}\u00a0${grouped}${fraction ? `,${fraction}` : ''}`;
 }

@@ -16,7 +16,7 @@
 ### Paso 1 — Configurar variables de entorno
 
 ```powershell
-cd F:\Code\Finance-Ready
+cd D:\Code\Finance-Ready
 copy .env.example .env
 ```
 
@@ -60,7 +60,7 @@ Alternativa sin Make. Útil si Make no está disponible en el entorno.
 ### Paso 1 — Configurar variables de entorno
 
 ```powershell
-cd F:\Code\Finance-Ready
+cd D:\Code\Finance-Ready
 copy .env.example .env
 ```
 
@@ -137,7 +137,7 @@ Usar cuando se quiere desarrollar el backend sin Docker.
 ### Paso 1 — Variables de entorno
 
 ```powershell
-cd F:\Code\Finance-Ready\Backend
+cd D:\Code\Finance-Ready\Backend
 copy .env.example .env.dev
 ```
 
@@ -156,7 +156,7 @@ API_PREFIX="/api/v1"
 ### Paso 2 — Instalar dependencias
 
 ```powershell
-cd F:\Code\Finance-Ready\Backend
+cd D:\Code\Finance-Ready\Backend
 uv sync --dev
 ```
 
@@ -169,7 +169,7 @@ uv run uvicorn app.main:app --reload
 ### Validaciones
 
 ```powershell
-cd F:\Code\Finance-Ready\Backend
+cd D:\Code\Finance-Ready\Backend
 uv run ruff check .
 uv run pytest
 ```
@@ -187,7 +187,7 @@ El backend debe estar corriendo (local o Docker) para que las llamadas a la API 
 ### Paso 1 — Variables de entorno del shell
 
 ```powershell
-cd F:\Code\Finance-Ready\frontend\apps\shell
+cd D:\Code\Finance-Ready\frontend\apps\shell
 copy .env.example .env
 ```
 
@@ -202,7 +202,7 @@ Ajustar el puerto si el backend corre en uno distinto.
 ### Paso 2 — Instalar dependencias y levantar
 
 ```powershell
-cd F:\Code\Finance-Ready\frontend
+cd D:\Code\Finance-Ready\frontend
 pnpm.cmd install
 pnpm.cmd dev:shell
 ```
@@ -210,7 +210,7 @@ pnpm.cmd dev:shell
 ### Validaciones
 
 ```powershell
-cd F:\Code\Finance-Ready\frontend
+cd D:\Code\Finance-Ready\frontend
 pnpm.cmd lint
 pnpm.cmd format:check
 pnpm.cmd build

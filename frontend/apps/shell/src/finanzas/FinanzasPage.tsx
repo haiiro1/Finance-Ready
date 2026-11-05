@@ -5,10 +5,13 @@ import type {
   CurrencyCode,
   FinancialAccount,
   FinancialCard,
+  FinancialCategorySummary,
   FinancialCategory,
   FinancialEvent,
   FinancialEventKind,
+  FinancialMonthlySummary,
   FinancialSummaryGroup,
+  FinancialTransactionSummary,
   LoanObligation,
   ManualFinancialEventCreateRequest,
   ManualFinancialEventUpdateRequest,
@@ -24,6 +27,7 @@ import {
   formatCanonicalMoneyInput,
   formatMoney,
   formatMoneyInput,
+  normalizeMoneyInput,
 } from '../transactions/money';
 import {
   correctFinancialEvent,
@@ -34,6 +38,7 @@ import {
   reconcileFinancialEvent,
   updateManualFinancialEvent,
   type FinancialEventFilters,
+  type FinancialSummaryFilters,
   type TransactionsApiError,
 } from '../transactions/transactionsApi';
 
@@ -167,6 +172,13 @@ function filtersToApi(filters: Filters, cursor?: string): FinancialEventFilters 
   return result;
 }
 
+function filtersToSummaryApi(filters: Filters): FinancialSummaryFilters {
+  const result = filtersToApi(filters);
+  delete result.limit;
+  delete result.cursor;
+  return result;
+}
+
 function detailedFilterCount(filters: Filters): number {
   return Object.entries(filters).filter(([key, value]) => key !== 'result' && Boolean(value)).length;
 }
@@ -192,9 +204,10 @@ export function FinanzasPage() {
   const [events, setEvents] = useState<FinancialEvent[]>([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
-  const [summaryGroups, setSummaryGroups] = useState<FinancialSummaryGroup[]>([]);
+  const [summary, setSummary] = useState<FinancialTransactionSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryReloadKey, setSummaryReloadKey] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -275,9 +288,10 @@ export function FinanzasPage() {
     let active = true;
     setSummaryLoading(true);
     setSummaryError(null);
-    void getFinancialSummary(token)
-      .then((summary) => {
-        if (active) setSummaryGroups(summary.groups);
+    setSummary(null);
+    void getFinancialSummary(token, filtersToSummaryApi(filters))
+      .then((nextSummary) => {
+        if (active) setSummary(nextSummary);
       })
       .catch((caught: unknown) => {
         if (!active) return;
@@ -291,7 +305,7 @@ export function FinanzasPage() {
     return () => {
       active = false;
     };
-  }, [token, logout, reloadKey]);
+  }, [token, logout, filterKey, reloadKey, summaryReloadKey]);
 
   const loadMore = async () => {
     if (!token || !nextCursor || loadingMore) return;
@@ -497,10 +511,11 @@ export function FinanzasPage() {
       )}
 
       <FinancialSummary
-        groups={summaryGroups}
-        fallbackCurrency={activeAccounts[0]?.currency ?? 'CLP'}
+        summary={summary}
+        categories={references.categories}
         loading={summaryLoading}
         error={summaryError}
+        onRetry={() => setSummaryReloadKey((value) => value + 1)}
       />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -744,6 +759,9 @@ function FiltersPanel({
                 />
               </FilterField>
             </div>
+            <p className="mt-1.5 text-[11px] text-muted-foreground">
+              Fechas calendario de Chile (America/Santiago), ambas inclusive.
+            </p>
           </fieldset>
 
         <FilterField label="Tipo">
@@ -887,82 +905,225 @@ type SummaryBucket = {
 };
 
 function FinancialSummary({
-  groups,
-  fallbackCurrency,
+  summary,
+  categories,
   loading,
   error,
+  onRetry,
 }: {
-  groups: FinancialSummaryGroup[];
-  fallbackCurrency: CurrencyCode;
+  summary: FinancialTransactionSummary | null;
+  categories: FinancialCategory[];
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
 }) {
-  const totals = summarizeSummaryGroups(groups, fallbackCurrency);
+  if (loading) {
+    return (
+      <section aria-label="Resumen y analítica de finanzas" aria-busy="true">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {['Ingresos', 'Gastos adquiridos', 'Resultado neto'].map((label) => (
+            <Card key={label} className="px-4 py-3.5">
+              <p className="text-xs font-medium text-muted-foreground">{label}</p>
+              <div className="mt-2 h-7 w-28 animate-pulse rounded bg-muted" />
+            </Card>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="p-5" role="alert">
+        <p className="text-sm font-semibold text-foreground">No pudimos cargar el resumen financiero.</p>
+        <p className="mt-1 text-xs text-muted-foreground">{error}</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-3 rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Reintentar resumen
+        </button>
+      </Card>
+    );
+  }
+
+  const groups = summary?.groups.filter((group) => group.event_count > 0) ?? [];
+  if (groups.length === 0) {
+    return (
+      <Card className="p-6 text-center">
+        <p className="text-sm font-semibold text-foreground">Sin actividad confirmada para esta selección</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Ajusta el período o los filtros para consultar otros movimientos.
+        </p>
+      </Card>
+    );
+  }
 
   return (
-    <section aria-label="Resumen general de finanzas">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <SummaryCard
-          label="Ingresos"
-          totals={totals}
-          field="income"
-          loading={loading}
-          tone="text-teal-700 dark:text-teal-300"
-        />
-        <SummaryCard
-          label="Gastos"
-          totals={totals}
-          field="expense"
-          loading={loading}
-          tone="text-rose-600 dark:text-rose-300"
-        />
-        <SummaryCard
-          label="Balance"
-          totals={totals}
-          field="balance"
-          loading={loading}
-          tone="text-foreground"
-          signed
-        />
-      </div>
-      {error && !loading && (
-        <p role="status" className="mt-2 text-right text-[11px] text-muted-foreground">
-          No pudimos actualizar el resumen: {error}
+    <section aria-labelledby="financial-summary-title" className="space-y-4">
+      <div>
+        <h2 id="financial-summary-title" className="text-lg font-bold text-foreground">Resumen del período</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Resultado y flujo de caja se muestran por separado y nunca se suman entre monedas.
         </p>
-      )}
+      </div>
+
+      {groups.map((group) => <CurrencySummary key={group.currency} group={group} />)}
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <MonthlyEvolution items={summary?.monthly ?? []} />
+        <ExpenseCategories items={summary?.expenses_by_category ?? []} categories={categories} />
+      </div>
     </section>
   );
 }
 
-function SummaryCard({
+function CurrencySummary({ group }: { group: FinancialSummaryGroup }) {
+  const metrics = [
+    { label: 'Ingresos', value: group.income, tone: 'text-teal-700 dark:text-teal-300' },
+    { label: 'Gastos adquiridos', value: group.expense, tone: 'text-rose-600 dark:text-rose-300' },
+    { label: 'Resultado neto', value: group.result_net, tone: 'text-foreground' },
+    { label: 'Entradas de dinero', value: group.cash_inflow, tone: 'text-sky-700 dark:text-sky-300' },
+    { label: 'Salidas de dinero', value: group.cash_outflow, tone: 'text-amber-700 dark:text-amber-300' },
+    { label: 'Variación de caja', value: group.cash_variation, tone: 'text-foreground' },
+  ];
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center justify-between border-b border-border bg-muted/30 px-4 py-3 sm:px-5">
+        <h3 className="text-sm font-bold text-foreground">Moneda {group.currency}</h3>
+        <p className="text-xs text-muted-foreground">
+          {group.event_count} {group.event_count === 1 ? 'evento' : 'eventos'}
+        </p>
+      </div>
+      <dl className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 lg:grid-cols-3">
+        {metrics.map((metric) => (
+          <div key={metric.label} className="bg-card px-4 py-3.5 sm:px-5">
+            <dt className="text-xs font-medium text-muted-foreground">{metric.label}</dt>
+            <dd className={`mt-1 text-lg font-bold tabular-nums ${metric.tone}`}>
+              {formatMoney(metric.value, group.currency)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+function MonthlyEvolution({ items }: { items: FinancialMonthlySummary[] }) {
+  const currencies = [...new Set(items.map((item) => item.currency))].sort();
+
+  return (
+    <Card className="p-4 sm:p-5">
+      <h3 className="text-sm font-bold text-foreground">Evolución mensual</h3>
+      <p className="mt-1 text-xs text-muted-foreground">Ingresos, gastos y caja por mes.</p>
+      {currencies.length === 0 ? (
+        <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
+          No hay datos mensuales para esta selección.
+        </p>
+      ) : currencies.map((currency) => {
+        const rows = items.filter((item) => item.currency === currency);
+        const maximum = maxMagnitude(rows.flatMap((item) => [
+          item.income,
+          item.expense,
+          item.cash_inflow,
+          item.cash_outflow,
+        ]));
+        return (
+          <section key={currency} className="mt-5" aria-labelledby={`monthly-${currency}`}>
+            <h4 id={`monthly-${currency}`} className="text-xs font-bold text-foreground">{currency}</h4>
+            <ul className="mt-3 space-y-4" aria-label={`Datos mensuales exactos en ${currency}`}>
+              {rows.map((item) => (
+                <li key={`${item.month}-${currency}`} className="rounded-lg border border-border p-3">
+                  <p className="mb-3 text-xs font-bold text-foreground">{formatMonth(item.month)}</p>
+                  <div className="space-y-2.5">
+                    <AnalyticsBar label="Ingresos" value={item.income} currency={currency} maximum={maximum} tone="bg-teal-500" />
+                    <AnalyticsBar label="Gastos adquiridos" value={item.expense} currency={currency} maximum={maximum} tone="bg-rose-500" />
+                    <AnalyticsBar label="Entradas de dinero" value={item.cash_inflow} currency={currency} maximum={maximum} tone="bg-sky-500" />
+                    <AnalyticsBar label="Salidas de dinero" value={item.cash_outflow} currency={currency} maximum={maximum} tone="bg-amber-500" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </Card>
+  );
+}
+
+function ExpenseCategories({
+  items,
+  categories,
+}: {
+  items: FinancialCategorySummary[];
+  categories: FinancialCategory[];
+}) {
+  const currencies = [...new Set(items.map((item) => item.currency))].sort();
+  const names = new Map(categories.map((category) => [category.id, category.name]));
+
+  return (
+    <Card className="p-4 sm:p-5">
+      <h3 className="text-sm font-bold text-foreground">Gastos por categoría</h3>
+      <p className="mt-1 text-xs text-muted-foreground">Gasto adquirido neto, separado por moneda.</p>
+      {currencies.length === 0 ? (
+        <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
+          No hay gastos por categoría para esta selección.
+        </p>
+      ) : currencies.map((currency) => {
+        const rows = items
+          .filter((item) => item.currency === currency)
+          .sort((left, right) => compareMagnitude(right.amount, left.amount));
+        const maximum = maxMagnitude(rows.map((item) => item.amount));
+        return (
+          <section key={currency} className="mt-5" aria-labelledby={`categories-${currency}`}>
+            <h4 id={`categories-${currency}`} className="text-xs font-bold text-foreground">{currency}</h4>
+            <ul className="mt-3 space-y-3" aria-label={`Gastos exactos por categoría en ${currency}`}>
+              {rows.map((item) => (
+                <li key={`${item.category_id}-${currency}`}>
+                  <AnalyticsBar
+                    label={names.get(item.category_id) ?? `Categoría #${item.category_id}`}
+                    value={item.amount}
+                    currency={currency}
+                    maximum={maximum}
+                    tone="bg-rose-500"
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </Card>
+  );
+}
+
+function AnalyticsBar({
   label,
-  totals,
-  field,
-  loading,
+  value,
+  currency,
+  maximum,
   tone,
-  signed = false,
 }: {
   label: string;
-  totals: Map<CurrencyCode, SummaryBucket>;
-  field: 'income' | 'expense' | 'balance';
-  loading: boolean;
+  value: string;
+  currency: CurrencyCode;
+  maximum: bigint;
   tone: string;
-  signed?: boolean;
 }) {
   return (
-    <Card className="px-4 py-3.5">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      {loading ? (
-        <div className="mt-2 h-7 w-28 animate-pulse rounded bg-muted" />
-      ) : (
-        <div className={`mt-1 space-y-0.5 text-xl font-bold tabular-nums ${tone}`}>
-          {[...totals.entries()].map(([currency, values]) => {
-            const amount = field === 'balance' ? values.income - values.expense : values[field];
-            return <p key={currency}>{formatScaledMoney(amount, currency, signed)}</p>;
-          })}
-        </div>
-      )}
-    </Card>
+    <div>
+      <div className="flex items-baseline justify-between gap-3 text-xs">
+        <span className="font-medium text-foreground">{label}</span>
+        <span className="whitespace-nowrap font-semibold tabular-nums text-foreground">
+          {formatMoney(value, currency)}
+        </span>
+      </div>
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        <div className={`h-full rounded-full ${tone}`} style={{ width: visualPercentage(value, maximum) }} />
+      </div>
+    </div>
   );
 }
 
@@ -1080,28 +1241,58 @@ function summarizeEvents(
   );
 }
 
-function summarizeSummaryGroups(
-  groups: FinancialSummaryGroup[],
-  fallbackCurrency: CurrencyCode,
-): Map<CurrencyCode, SummaryBucket> {
-  const totals = new Map<CurrencyCode, SummaryBucket>(
-    groups.map((group) => [
-      group.currency,
-      {
-        income: decimalToScaled(group.income),
-        expense: decimalToScaled(group.expense),
-      },
-    ]),
-  );
-  if (totals.size === 0) totals.set(fallbackCurrency, { income: 0n, expense: 0n });
-  return new Map(
-    [...totals.entries()].sort(([left], [right]) => left.localeCompare(right)),
-  );
+function decimalToScaled(value: string): bigint {
+  const negative = value.startsWith('-');
+  const unsigned = negative || value.startsWith('+') ? value.slice(1) : value;
+  const [integer, fraction = ''] = unsigned.split('.');
+  const scaled = BigInt(integer || '0') * 10_000n + BigInt(fraction.padEnd(4, '0').slice(0, 4));
+  return negative ? -scaled : scaled;
 }
 
-function decimalToScaled(value: string): bigint {
-  const [integer, fraction = ''] = value.split('.');
-  return BigInt(integer || '0') * 10_000n + BigInt(fraction.padEnd(4, '0').slice(0, 4));
+function magnitude(value: string): bigint {
+  const scaled = decimalToScaled(value);
+  return scaled < 0n ? -scaled : scaled;
+}
+
+function maxMagnitude(values: string[]): bigint {
+  return values.reduce((maximum, value) => {
+    const current = magnitude(value);
+    return current > maximum ? current : maximum;
+  }, 0n);
+}
+
+function compareMagnitude(left: string, right: string): number {
+  const leftValue = magnitude(left);
+  const rightValue = magnitude(right);
+  if (leftValue === rightValue) return 0;
+  return leftValue > rightValue ? 1 : -1;
+}
+
+function visualPercentage(value: string, maximum: bigint): string {
+  const current = magnitude(value);
+  if (current === 0n || maximum === 0n) return '0%';
+  const percentage = (current * 100n) / maximum;
+  return `${percentage === 0n ? 1n : percentage}%`;
+}
+
+function formatMonth(value: string): string {
+  const [year, rawMonth] = value.split('-');
+  const month = Number(rawMonth);
+  const labels = [
+    'enero',
+    'febrero',
+    'marzo',
+    'abril',
+    'mayo',
+    'junio',
+    'julio',
+    'agosto',
+    'septiembre',
+    'octubre',
+    'noviembre',
+    'diciembre',
+  ];
+  return month >= 1 && month <= 12 ? `${labels[month - 1]} ${year}` : value;
 }
 
 function formatScaledMoney(value: bigint, currency: CurrencyCode, signed = false): string {
@@ -1328,6 +1519,7 @@ function ManualEventDialog({
               value={amount}
               disabled={submitting}
               onChange={(input) => setAmount(formatMoneyInput(input.target.value, currency))}
+              onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
               inputMode="decimal"
               autoComplete="off"
               placeholder={currency === 'CLP' ? '50.000' : '1.250,50'}
@@ -1339,7 +1531,7 @@ function ManualEventDialog({
             </span>
           </div>
           <p className="text-xs font-normal text-muted-foreground">
-            Los puntos de miles se agregan automáticamente.
+            Los miles y, cuando corresponde, los centavos se formatean automáticamente.
           </p>
         </FormField>
 

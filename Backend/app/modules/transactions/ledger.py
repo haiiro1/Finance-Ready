@@ -842,8 +842,7 @@ def adjust_event(
     return _inverse_event(session, user_id, event_id, data, "adjustment")
 
 
-def list_events(
-    session: Session,
+def _event_filter_conditions(
     user_id: int,
     *,
     from_date: date | None,
@@ -857,22 +856,7 @@ def list_events(
     loan_id: int | None,
     reconciled: bool | None,
     include_deleted: bool,
-    limit: int,
-    cursor: str | None,
-) -> EventListResponse:
-    filters = {
-        "from": from_date.isoformat() if from_date else None,
-        "to": to_date.isoformat() if to_date else None,
-        "kind": kind.value if kind else None,
-        "result_type": result_type,
-        "currency": currency,
-        "category_id": category_id,
-        "account_id": account_id,
-        "card_id": card_id,
-        "loan_id": loan_id,
-        "reconciled": reconciled,
-        "include_deleted": include_deleted,
-    }
+):
     conditions = [FinancialEvent.user_id == user_id]
     if not include_deleted:
         conditions.append(FinancialEvent.deleted_at.is_(None))
@@ -959,6 +943,54 @@ def list_events(
                 )
             )
         )
+    return conditions
+
+
+def list_events(
+    session: Session,
+    user_id: int,
+    *,
+    from_date: date | None,
+    to_date: date | None,
+    kind: EventKind | None,
+    result_type: str | None,
+    currency: str | None,
+    category_id: int | None,
+    account_id: int | None,
+    card_id: int | None,
+    loan_id: int | None,
+    reconciled: bool | None,
+    include_deleted: bool,
+    limit: int,
+    cursor: str | None,
+) -> EventListResponse:
+    filters = {
+        "from": from_date.isoformat() if from_date else None,
+        "to": to_date.isoformat() if to_date else None,
+        "kind": kind.value if kind else None,
+        "result_type": result_type,
+        "currency": currency,
+        "category_id": category_id,
+        "account_id": account_id,
+        "card_id": card_id,
+        "loan_id": loan_id,
+        "reconciled": reconciled,
+        "include_deleted": include_deleted,
+    }
+    conditions = _event_filter_conditions(
+        user_id,
+        from_date=from_date,
+        to_date=to_date,
+        kind=kind,
+        result_type=result_type,
+        currency=currency,
+        category_id=category_id,
+        account_id=account_id,
+        card_id=card_id,
+        loan_id=loan_id,
+        reconciled=reconciled,
+        include_deleted=include_deleted,
+    )
     if cursor:
         position = decode_cursor(
             cursor, resource="financial_events", user_id=user_id, filters=filters
@@ -1008,16 +1040,34 @@ def list_events(
 
 
 def transaction_summary(
-    session: Session, user_id: int, from_date: date | None, to_date: date | None
+    session: Session,
+    user_id: int,
+    from_date: date | None,
+    to_date: date | None,
+    *,
+    kind: EventKind | None = None,
+    result_type: str | None = None,
+    currency: str | None = None,
+    category_id: int | None = None,
+    account_id: int | None = None,
+    card_id: int | None = None,
+    loan_id: int | None = None,
+    reconciled: bool | None = None,
 ) -> TransactionSummaryResponse:
-    event_conditions = [
-        FinancialEvent.user_id == user_id,
-        FinancialEvent.deleted_at.is_(None),
-    ]
-    if from_date:
-        event_conditions.append(FinancialEvent.occurred_on >= from_date)
-    if to_date:
-        event_conditions.append(FinancialEvent.occurred_on <= to_date)
+    event_conditions = _event_filter_conditions(
+        user_id,
+        from_date=from_date,
+        to_date=to_date,
+        kind=kind,
+        result_type=result_type,
+        currency=currency,
+        category_id=category_id,
+        account_id=account_id,
+        card_id=card_id,
+        loan_id=loan_id,
+        reconciled=reconciled,
+        include_deleted=False,
+    )
     events = list(session.exec(select(FinancialEvent).where(*event_conditions)).all())
     event_ids = [item.id for item in events]
     event_by_id = {item.id: item for item in events}
@@ -1069,10 +1119,35 @@ def transaction_summary(
         FinancialAccount.user_id == user_id,
         FinancialAccount.archived_at.is_(None),
     ]
+    if currency:
+        opening_conditions.append(FinancialAccount.currency == currency)
+    if account_id:
+        opening_conditions.append(FinancialAccount.id == account_id)
     if to_date:
         opening_conditions.append(FinancialAccount.opening_on <= to_date)
     for account in session.exec(select(FinancialAccount).where(*opening_conditions)).all():
         totals[account.currency]["opening_position"] += account.opening_amount
+    position_conditions = [
+        AccountPosting.user_id == user_id,
+        FinancialEvent.deleted_at.is_(None),
+        FinancialAccount.user_id == user_id,
+        FinancialAccount.archived_at.is_(None),
+    ]
+    if to_date:
+        position_conditions.append(FinancialEvent.occurred_on <= to_date)
+    if currency:
+        position_conditions.append(AccountPosting.currency == currency)
+    if account_id:
+        position_conditions.append(AccountPosting.account_id == account_id)
+    position_variation: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for posting in session.exec(
+        select(AccountPosting)
+        .join(FinancialEvent, FinancialEvent.id == AccountPosting.event_id)
+        .join(FinancialAccount, FinancialAccount.id == AccountPosting.account_id)
+        .where(*position_conditions)
+    ).all():
+        sign = Decimal("1") if posting.direction == "inflow" else Decimal("-1")
+        position_variation[posting.currency] += sign * posting.amount
     for currencies in event_currencies.values():
         for item_currency in currencies:
             totals[item_currency]["event_count"] += Decimal("1")
@@ -1080,7 +1155,7 @@ def transaction_summary(
     for item_currency in sorted(totals):
         item = totals[item_currency]
         result_net = item["income"] - item["expense"]
-        current = item["opening_position"] + item["cash_variation"]
+        current = item["opening_position"] + position_variation[item_currency]
         groups.append(
             SummaryGroup(
                 currency=item_currency,

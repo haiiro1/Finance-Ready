@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone as dt_timezone
 
 from sqlalchemy import JSON, CheckConstraint, Column, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
@@ -21,10 +21,10 @@ class FinancialPreferences(SQLModel, table=True):
     timezone: str = Field(default="America/Santiago", nullable=False, max_length=64)
     locale: str = Field(default="es-CL", nullable=False, max_length=16)
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
+        default_factory=lambda: datetime.now(dt_timezone.utc), nullable=False
     )
     updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
+        default_factory=lambda: datetime.now(dt_timezone.utc), nullable=False
     )
 
 
@@ -68,5 +68,5 @@ class FinancialAuditEvent(SQLModel, table=True):
     )
     correlation_id: str = Field(nullable=False, max_length=36)
     occurred_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
+        default_factory=lambda: datetime.now(dt_timezone.utc), nullable=False
     )

@@ -106,6 +106,8 @@ def _manual_payload(
     source_account_id: int | None = None,
     target_account_id: int | None = None,
     description: str = "Movimiento",
+    currency: str = "CLP",
+    occurred_on: str = "2026-09-15",
 ) -> dict[str, object]:
     return {
         "kind": kind,
@@ -114,8 +116,8 @@ def _manual_payload(
         "source_account_id": source_account_id,
         "target_account_id": target_account_id,
         "amount": amount,
-        "currency": "CLP",
-        "occurred_on": "2026-09-15",
+        "currency": currency,
+        "occurred_on": occurred_on,
         "description": description,
     }
 
@@ -175,6 +177,133 @@ def test_manual_events_summary_and_opening_position(client, session):
         "current_position": "1700",
         "event_count": 3,
     }
+    assert summary.json()["monthly"] == [
+        {
+            "month": "2026-09",
+            "currency": "CLP",
+            "income": "300",
+            "expense": "100",
+            "cash_inflow": "350",
+            "cash_outflow": "150",
+        }
+    ]
+    assert summary.json()["expenses_by_category"] == [
+        {"category_id": expense, "currency": "CLP", "amount": "100"}
+    ]
+
+    filtered = client.get(
+        f"{_TRANSACTIONS}/summary",
+        params={"category_id": expense, "from": "2026-09-01", "to": "2026-09-30"},
+        headers=_auth(token),
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["groups"][0]["income"] == "0"
+    assert filtered.json()["groups"][0]["expense"] == "100"
+    assert filtered.json()["groups"][0]["event_count"] == 1
+    assert filtered.json()["groups"][0]["current_position"] == "1700"
+
+
+def test_summary_separates_currencies_and_keeps_position_at_period_end(client, session):
+    _, token = _user(session, "summary-currencies@example.com")
+    clp_account = _account(client, token, "Cuenta CLP", opening="100")
+    usd_account = _account(client, token, "Cuenta USD", currency="USD", opening="100.00")
+    income = _category(client, token, "Ingresos resumen", "income")
+
+    clp_response = client.post(
+        _TRANSACTIONS,
+        json=_manual_payload(
+            "manual_income",
+            "10",
+            account_id=clp_account,
+            category_id=income,
+            occurred_on="2026-01-31",
+        ),
+        headers=_auth(token),
+    )
+    usd_response = client.post(
+        _TRANSACTIONS,
+        json=_manual_payload(
+            "manual_income",
+            "2.50",
+            account_id=usd_account,
+            category_id=income,
+            currency="USD",
+            occurred_on="2026-02-01",
+        ),
+        headers=_auth(token),
+    )
+    future_usd_response = client.post(
+        _TRANSACTIONS,
+        json=_manual_payload(
+            "manual_income",
+            "5.00",
+            account_id=usd_account,
+            category_id=income,
+            currency="USD",
+            occurred_on="2026-03-01",
+        ),
+        headers=_auth(token),
+    )
+    assert clp_response.status_code == 201, clp_response.text
+    assert usd_response.status_code == 201, usd_response.text
+    assert future_usd_response.status_code == 201, future_usd_response.text
+
+    summary = client.get(
+        f"{_TRANSACTIONS}/summary",
+        params={"from": "2026-02-01", "to": "2026-02-28"},
+        headers=_auth(token),
+    )
+    assert summary.status_code == 200, summary.text
+    groups = {item["currency"]: item for item in summary.json()["groups"]}
+    assert groups["CLP"]["event_count"] == 0
+    assert groups["CLP"]["current_position"] == "110"
+    assert groups["USD"]["income"] == "2.5"
+    assert groups["USD"]["current_position"] == "102.5"
+    assert groups["USD"]["event_count"] == 1
+    assert summary.json()["monthly"] == [
+        {
+            "month": "2026-02",
+            "currency": "USD",
+            "income": "2.5",
+            "expense": "0",
+            "cash_inflow": "2.5",
+            "cash_outflow": "0",
+        }
+    ]
+
+
+def test_summary_is_independent_from_history_page_limit(client, session):
+    _, token = _user(session, "summary-pagination@example.com")
+    account = _account(client, token, "Cuenta paginada")
+    income = _category(client, token, "Ingresos paginados", "income")
+
+    for index in range(101):
+        response = client.post(
+            _TRANSACTIONS,
+            json=_manual_payload(
+                "manual_income",
+                "1",
+                account_id=account,
+                category_id=income,
+                description=f"Ingreso {index}",
+            ),
+            headers=_auth(token),
+        )
+        assert response.status_code == 201, response.text
+
+    history = client.get(
+        _TRANSACTIONS,
+        params={"limit": 25},
+        headers=_auth(token),
+    )
+    assert history.status_code == 200, history.text
+    assert len(history.json()["items"]) == 25
+    assert history.json()["has_more"] is True
+
+    summary = client.get(f"{_TRANSACTIONS}/summary", headers=_auth(token))
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["groups"][0]["income"] == "101"
+    assert summary.json()["groups"][0]["event_count"] == 101
 
 
 def test_manual_event_edit_reconcile_lock_and_reversal(client, session):
@@ -393,6 +522,10 @@ def test_card_purchase_and_payment_do_not_duplicate_expense(client, session):
     assert payment.json()["result_postings"] == []
     assert payment.json()["account_postings"][0]["direction"] == "outflow"
     assert session.exec(select(func.count(ResultPosting.id))).one() == 1
+    summary = client.get(f"{_TRANSACTIONS}/summary", headers=_auth(token))
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["groups"][0]["expense"] == "12000"
+    assert summary.json()["groups"][0]["cash_outflow"] == "6000"
     refund = client.post(
         f"{_TRANSACTIONS}/{purchase.json()['id']}/refund",
         json={
@@ -406,6 +539,81 @@ def test_card_purchase_and_payment_do_not_duplicate_expense(client, session):
     assert refund.json()["kind"] == "refund"
     assert refund.json()["original_event_id"] == purchase.json()["id"]
     assert refund.json()["result_postings"][0]["direction"] == "decrease"
+    refunded_summary = client.get(f"{_TRANSACTIONS}/summary", headers=_auth(token))
+    assert refunded_summary.status_code == 200, refunded_summary.text
+    assert refunded_summary.json()["groups"][0]["expense"] == "0"
+    assert refunded_summary.json()["groups"][0]["cash_outflow"] == "6000"
+
+
+def test_loan_interest_and_costs_affect_result_but_principal_does_not(client, session):
+    _, token = _user(session, "loan-cost-summary@example.com")
+    institution = client.post(
+        _INSTITUTIONS,
+        json={"name": "Banco costos"},
+        headers=_auth(token),
+    ).json()["id"]
+    account = _account(client, token, "Cuenta costos", institution_id=institution)
+    expense = _category(client, token, "Costos financieros", "expense")
+    loan = client.post(
+        _LOANS,
+        json={
+            "direction": "borrowed",
+            "institution_id": institution,
+            "counterparty_id": None,
+            "name": "Crédito con costos",
+            "currency": "CLP",
+            "principal": "1000",
+            "amortization_method": "none",
+            "rate": "0",
+            "rate_period": None,
+            "cae": None,
+            "installment_count": 1,
+            "started_on": "2026-09-01",
+            "first_due_on": "2026-10-01",
+            "insurance_amount": "0",
+            "fee_amount": "0",
+            "other_cost_amount": "0",
+        },
+        headers=_auth(token),
+    ).json()["id"]
+    assert client.post(f"{_LOANS}/{loan}/activate", headers=_auth(token)).status_code == 200
+    disbursement = client.post(
+        f"{_LOANS}/{loan}/disbursements",
+        json={
+            "account_id": account,
+            "occurred_on": "2026-09-01",
+            "description": "Desembolso con costos",
+            "idempotency_key": "loan-cost-disbursement",
+        },
+        headers=_auth(token),
+    )
+    assert disbursement.status_code == 201, disbursement.text
+    payment = client.post(
+        f"{_LOANS}/{loan}/payments",
+        json={
+            "account_id": account,
+            "principal_amount": "100",
+            "interest_amount": "10",
+            "fee_amount": "5",
+            "result_category_id": expense,
+            "occurred_on": "2026-10-01",
+            "description": "Pago con interés y comisión",
+            "idempotency_key": "loan-cost-payment",
+        },
+        headers=_auth(token),
+    )
+    assert payment.status_code == 201, payment.text
+
+    summary = client.get(f"{_TRANSACTIONS}/summary", headers=_auth(token))
+    assert summary.status_code == 200, summary.text
+    group = summary.json()["groups"][0]
+    assert group["income"] == "0"
+    assert group["expense"] == "15"
+    assert group["cash_inflow"] == "1000"
+    assert group["cash_outflow"] == "115"
+    assert summary.json()["expenses_by_category"] == [
+        {"category_id": expense, "currency": "CLP", "amount": "15"}
+    ]
 
 
 def test_loan_disbursement_and_payment_separate_principal_from_result(client, session):

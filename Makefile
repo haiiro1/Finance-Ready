@@ -1,4 +1,4 @@
-﻿S ?= backend
+S ?= backend
 
 .DEFAULT_GOAL := help
 
@@ -12,9 +12,9 @@
 	clean nuke
 
 help:
-	@printf "\033[0;36mâ•”â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•—\033[0m\n"
-	@printf "\033[0;36mâ•‘              Finance Ready - Developer CLI              â•‘\033[0m\n"
-	@printf "\033[0;36mâ•šâ•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•\033[0m\n\n"
+	@printf "\033[0;36m------------------------------------------------------------\033[0m\n"
+	@printf "\033[0;36m              Finance Ready - Developer CLI                 \033[0m\n"
+	@printf "\033[0;36m------------------------------------------------------------\033[0m\n\n"
 	@printf "\033[0;33mEntorno\033[0m\n"
 	@printf "  check-env              Verifica que exista el archivo .env en la raiz\n"
 	@printf "\n\033[0;33mDocker\033[0m\n"
@@ -42,7 +42,7 @@ help:
 	@printf "  validate               Ejecuta lint, tests, formato check y build\n"
 	@printf "\n\033[0;33mLimpieza\033[0m\n"
 	@printf "  clean                  Elimina contenedores detenidos e imagenes sin tag\n"
-	@printf "  nuke                   âš ï¸  Elimina TODO (contenedores, imagenes, volumenes). Usar con precaucion.\n"
+	@printf "  nuke                   ADVERTENCIA: elimina TODO (contenedores, imagenes, volumenes).\n"
 	@printf "\n\033[0;33mOpciones:\033[0m\n"
 	@printf "  S=<servicio>           Nombre del servicio Docker (default: backend). Servicios: postgres backend frontend\n"
 
@@ -127,7 +127,3 @@ clean:
 nuke:
 	docker compose down -v --remove-orphans
 	docker system prune -af --volumes
-
-
-
-

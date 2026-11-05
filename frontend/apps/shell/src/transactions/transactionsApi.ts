@@ -1,11 +1,11 @@
 import type {
   CurrencyCode,
+  CreateFinancialEventRequest,
   FinancialEvent,
   FinancialEventCorrectionRequest,
   FinancialEventKind,
   FinancialEventListResponse,
   FinancialTransactionSummary,
-  ManualFinancialEventCreateRequest,
   ManualFinancialEventUpdateRequest,
 } from '@finance-ready/shared-types';
 import { appConfig } from '../config';
@@ -31,6 +31,8 @@ export type FinancialEventFilters = {
   limit?: number;
   cursor?: string;
 };
+
+export type FinancialSummaryFilters = Omit<FinancialEventFilters, 'limit' | 'cursor'>;
 
 async function safeJson(response: Response): Promise<unknown> {
   const text = await response.text();
@@ -145,13 +147,16 @@ export function getFinancialEvent(token: string, eventId: number): Promise<Finan
   return request(token, `/transactions/${eventId}`);
 }
 
-export function getFinancialSummary(token: string): Promise<FinancialTransactionSummary> {
-  return request(token, '/transactions/summary');
+export function getFinancialSummary(
+  token: string,
+  filters: FinancialSummaryFilters = {},
+): Promise<FinancialTransactionSummary> {
+  return request(token, `/transactions/summary${listQuery(filters)}`);
 }
 
 export function createManualFinancialEvent(
   token: string,
-  data: ManualFinancialEventCreateRequest,
+  data: CreateFinancialEventRequest,
 ): Promise<FinancialEvent> {
   return request(token, '/transactions', { method: 'POST', body: JSON.stringify(data) });
 }

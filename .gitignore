@@ -192,7 +192,6 @@ dist/
 .cursorignore
 .cursorindexingignore
 /docs/hu-numbering.md
-/docs/planificacion/
 .env.dev
 /.agents
 /graphify-out/

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
 import { useNavigate } from 'react-router-dom';
+import type { CurrencyCode } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
+import {
+  formatMoneyInput,
+  normalizeMoneyInput,
+  reformatMoneyInput,
+} from '../transactions/money';
 import {
   DEMO_METRICS,
   DEMO_SUBSCRIPTIONS,
@@ -420,6 +426,8 @@ function EmptyStatePanel({ onNewSubscription }: { onNewSubscription: () => void 
 
 function NuevaSuscripcionModal({ onClose }: { onClose: () => void }) {
   const firstInputRef = useRef<HTMLInputElement>(null);
+  const [currency, setCurrency] = useState<CurrencyCode>('CLP');
+  const [amount, setAmount] = useState('');
 
   useEffect(() => {
     firstInputRef.current?.focus();
@@ -506,6 +514,14 @@ function NuevaSuscripcionModal({ onClose }: { onClose: () => void }) {
               </label>
               <select
                 id="sus-moneda"
+                value={currency}
+                onChange={(event) => {
+                  const nextCurrency = event.target.value as CurrencyCode;
+                  setAmount((current) =>
+                    reformatMoneyInput(current, currency, nextCurrency),
+                  );
+                  setCurrency(nextCurrency);
+                }}
                 className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <option value="CLP">CLP</option>
@@ -522,8 +538,11 @@ function NuevaSuscripcionModal({ onClose }: { onClose: () => void }) {
             <input
               id="sus-monto"
               type="text"
+              value={amount}
+              onChange={(event) => setAmount(formatMoneyInput(event.target.value, currency))}
+              onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
               inputMode="decimal"
-              placeholder="Ej: 15.990"
+              placeholder={currency === 'CLP' ? 'Ej: 15.990' : 'Ej: 1.250,50'}
               className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>

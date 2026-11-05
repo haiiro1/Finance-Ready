@@ -232,6 +232,14 @@ class LoanUpdate(SQLModel):
         return self
 
 
+class NextInstallmentResponse(SQLModel):
+    id: int
+    sequence: int
+    due_on: date
+    remaining_amount: str
+    status: InstallmentStatus
+
+
 class LoanResponse(SQLModel):
     id: int
     direction: LoanDirection
@@ -254,6 +262,8 @@ class LoanResponse(SQLModel):
     status: LoanStatus
     outstanding_principal: str
     is_overdue: bool
+    paid_installment_count: int
+    next_installment: NextInstallmentResponse | None
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None

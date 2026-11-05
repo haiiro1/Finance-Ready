@@ -23,6 +23,13 @@ import {
   updateInstitution,
 } from '../banks/banksApi';
 import { CardsPanel } from '../cards/CardsPanel';
+import {
+  canonicalMoney,
+  formatCanonicalMoneyInput,
+  formatMoneyInput,
+  normalizeMoneyInput,
+  reformatMoneyInput,
+} from '../transactions/money';
 
 type TabId = 'overview' | 'accounts' | 'institutions' | 'cards';
 type FormMode = 'closed' | 'create' | 'edit';
@@ -222,15 +229,7 @@ function formatFinancialDate(value: string): string {
 }
 
 function validateAmount(amount: string, currency: CurrencyCode): string | null {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount)) {
-    return 'Ingresa un decimal sin separadores de miles, por ejemplo 150000 o 1250.50.';
-  }
-  const fraction = amount.split('.')[1] ?? '';
-  if (currency === 'CLP' && fraction.length > 0) return 'CLP no acepta decimales.';
-  if (currency !== 'CLP' && fraction.length > 2) {
-    return `${currency} acepta como máximo dos decimales.`;
-  }
-  return null;
+  return canonicalMoney(amount, currency, true).error;
 }
 
 function mutationMessage(error: BanksApiError): string {
@@ -419,7 +418,7 @@ export function BancosTarjetasPage() {
       kind: account.kind,
       currency: account.currency,
       institutionId: account.institution_id === null ? '' : String(account.institution_id),
-      openingAmount: account.opening_amount,
+      openingAmount: formatCanonicalMoneyInput(account.opening_amount, account.currency),
       openingOn: account.opening_on,
       submitting: false,
       fieldError: null,
@@ -480,12 +479,17 @@ export function BancosTarjetasPage() {
       accountForm.kind === 'cash' || !accountForm.institutionId
         ? null
         : Number.parseInt(accountForm.institutionId, 10);
+    const openingAmount = canonicalMoney(
+      accountForm.openingAmount,
+      accountForm.currency,
+      true,
+    ).value!;
     const payload = {
       name,
       kind: accountForm.kind,
       currency: accountForm.currency,
       institution_id: institutionId,
-      opening_amount: accountForm.openingAmount,
+      opening_amount: openingAmount,
       opening_on: accountForm.openingOn,
     };
     setAccountForm((current) => ({ ...current, submitting: true, fieldError: null }));
@@ -1341,6 +1345,12 @@ function AccountForm({
               onChange((current) => ({
                 ...current,
                 currency: event.target.value as CurrencyCode,
+                openingAmount: reformatMoneyInput(
+                  current.openingAmount,
+                  current.currency,
+                  event.target.value as CurrencyCode,
+                  true,
+                ),
                 fieldError: null,
               }))
             }
@@ -1361,12 +1371,22 @@ function AccountForm({
             onChange={(event) =>
               onChange((current) => ({
                 ...current,
-                openingAmount: event.target.value,
+                openingAmount: formatMoneyInput(event.target.value, current.currency),
                 fieldError: null,
               }))
             }
+            onBlur={() =>
+              onChange((current) => ({
+                ...current,
+                openingAmount: normalizeMoneyInput(
+                  current.openingAmount,
+                  current.currency,
+                  true,
+                ),
+              }))
+            }
             className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-            placeholder={form.currency === 'CLP' ? '150000' : '1250.50'}
+            placeholder={form.currency === 'CLP' ? '150.000' : '1.250,50'}
           />
           <p className="text-xs leading-relaxed text-muted-foreground">
             Una foto del dinero disponible antes de registrar movimientos. No cuenta como ingreso.

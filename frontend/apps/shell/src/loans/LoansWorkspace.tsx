@@ -20,6 +20,13 @@ import { useAuth } from '../auth/useAuth';
 import { listAllAccounts, listAllInstitutions } from '../banks/banksApi';
 import { listFinancialCategories } from '../transactions/categoriesApi';
 import {
+  canonicalMoney,
+  formatCanonicalMoneyInput,
+  formatMoneyInput,
+  normalizeMoneyInput,
+  reformatMoneyInput,
+} from '../transactions/money';
+import {
   activateLoan,
   archiveLoan,
   cancelLoan,
@@ -118,12 +125,18 @@ function localToday(): string {
   ).padStart(2, '0')}`;
 }
 
+function oneMonthAfter(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const [year, month, currentDay] = value.split('-').map(Number);
+  const targetYear = month === 12 ? year + 1 : year;
+  const targetMonth = month === 12 ? 1 : month + 1;
+  const lastDay = new Date(targetYear, targetMonth, 0).getDate();
+  const day = Math.min(currentDay, lastDay);
+  return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 function nextMonth(): string {
-  const date = new Date();
-  date.setMonth(date.getMonth() + 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`;
+  return oneMonthAfter(localToday());
 }
 
 function emptyLoanForm(direction: LoanDirection = 'borrowed'): LoanFormState {
@@ -198,33 +211,83 @@ const EMPTY_PREPAYMENT: PrepaymentFormState = {
 function formatAmount(value: string, currency: CurrencyCode): string {
   const [whole, fraction] = value.split('.');
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${fraction ? `${grouped},${fraction}` : grouped} ${currency}`;
+  const symbol = currency === 'CLP' ? '$' : currency === 'USD' ? 'US$' : '€';
+  const decimals = currency === 'CLP' ? '' : `,${(fraction ?? '').padEnd(2, '0').slice(0, 2)}`;
+  return `${symbol} ${grouped}${decimals}`;
 }
 
 function formatDate(value: string): string {
   const [year, month, day] = value.split('-');
-  return year && month && day ? `${day}-${month}-${year}` : value;
-}
-
-function isPositiveDecimal(value: string): boolean {
-  return /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && !/^0(?:\.0+)?$/.test(value);
+  if (!year || !month || !day) return value;
+  return new Intl.DateTimeFormat('es-CL', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+    .format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))))
+    .replace('.', '');
 }
 
 function isZeroOrPositiveDecimal(value: string): boolean {
   return /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value);
 }
 
-function isPositive(value: string): boolean {
-  return isPositiveDecimal(value.trim());
+function hasValidMoneyScale(value: string, currency: CurrencyCode): boolean {
+  return canonicalMoney(value, currency, true).value !== null;
+}
+
+function sumByCurrency(loans: LoanObligation[]): Array<[CurrencyCode, string]> {
+  const totals = new Map<CurrencyCode, bigint>();
+  for (const loan of loans) {
+    const scale = loan.currency === 'CLP' ? 0 : 2;
+    const [whole, fraction = ''] = loan.outstanding_principal.split('.');
+    const units = BigInt(whole) * 10n ** BigInt(scale) + BigInt(fraction.padEnd(scale, '0') || '0');
+    totals.set(loan.currency, (totals.get(loan.currency) ?? 0n) + units);
+  }
+  return CURRENCIES.flatMap((currency) => {
+    const total = totals.get(currency);
+    if (total == null) return [];
+    const scale = currency === 'CLP' ? 0 : 2;
+    if (scale === 0) return [[currency, total.toString()] as [CurrencyCode, string]];
+    const padded = total.toString().padStart(scale + 1, '0');
+    return [
+      [currency, `${padded.slice(0, -scale)}.${padded.slice(-scale)}`] as [
+        CurrencyCode,
+        string,
+      ],
+    ];
+  });
+}
+
+function subtractAmounts(total: string, principal: string, currency: CurrencyCode): string {
+  const scale = currency === 'CLP' ? 0 : 2;
+  const toUnits = (value: string) => {
+    const [whole, fraction = ''] = value.split('.');
+    return BigInt(whole) * 10n ** BigInt(scale) + BigInt(fraction.padEnd(scale, '0') || '0');
+  };
+  const difference = toUnits(total) - toUnits(principal);
+  if (scale === 0) return difference.toString();
+  const padded = difference.toString().padStart(scale + 1, '0');
+  return `${padded.slice(0, -scale)}.${padded.slice(-scale)}`;
+}
+
+function isPositive(value: string, currency: CurrencyCode): boolean {
+  return canonicalMoney(value, currency).value !== null;
 }
 
 function isZero(value: string): boolean {
   return /^0(?:\.0+)?$/.test(value);
 }
 
-function optionalMoney(value: string): string | undefined {
-  const cleaned = value.trim();
-  return cleaned && isPositive(cleaned) ? cleaned : undefined;
+function optionalMoney(value: string, currency: CurrencyCode): string | undefined {
+  if (!value.trim()) return undefined;
+  return canonicalMoney(value, currency).value ?? undefined;
+}
+
+function formatOptionalMoney(value: string, currency: CurrencyCode): string {
+  const canonical = optionalMoney(value, currency);
+  return canonical ? formatCanonicalMoneyInput(canonical, currency) : '';
 }
 
 function normalize(value: string): string {
@@ -349,6 +412,14 @@ export function LoansWorkspace() {
   const archivedLoans = loans.filter((loan) => loan.archived_at !== null);
   const borrowedLoans = activeLoans.filter((loan) => loan.direction === 'borrowed');
   const lentLoans = activeLoans.filter((loan) => loan.direction === 'lent');
+  const currentBorrowed = borrowedLoans.filter((loan) => loan.status === 'active');
+  const currentLent = lentLoans.filter((loan) => loan.status === 'active');
+  const nextLoan = [...currentBorrowed, ...currentLent]
+    .filter((loan) => loan.next_installment !== null)
+    .sort((left, right) => {
+      const dateOrder = left.next_installment!.due_on.localeCompare(right.next_installment!.due_on);
+      return dateOrder || left.next_installment!.sequence - right.next_installment!.sequence;
+    })[0] ?? null;
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
   const activeCounterparties = counterparties.filter((item) => item.archived_at === null);
   const selectedLoan = loans.find((loan) => loan.id === selectedLoanId) ?? null;
@@ -392,16 +463,42 @@ export function LoansWorkspace() {
   }
 
   function updateForm(patch: Partial<LoanFormState>) {
-    if (!('disbursementAccountId' in patch)) setSchedulePreview(null);
+    const changesTerms = !('disbursementAccountId' in patch);
+    if (changesTerms) setSchedulePreview(null);
     setLoanForm((current) => {
       const next = { ...current, ...patch, error: null };
       if ('currency' in patch) {
+        next.principal = reformatMoneyInput(
+          current.principal,
+          current.currency,
+          next.currency,
+        );
+        next.insuranceAmount = reformatMoneyInput(
+          current.insuranceAmount,
+          current.currency,
+          next.currency,
+          true,
+        );
+        next.feeAmount = reformatMoneyInput(
+          current.feeAmount,
+          current.currency,
+          next.currency,
+          true,
+        );
+        next.otherCostAmount = reformatMoneyInput(
+          current.otherCostAmount,
+          current.currency,
+          next.currency,
+          true,
+        );
         const account = accounts.find(
           (item) => item.archived_at === null && item.currency === next.currency,
         );
         next.disbursementAccountId = account ? String(account.id) : '';
         next.disbursementKey = crypto.randomUUID();
       } else if ('disbursementAccountId' in patch) {
+        next.disbursementKey = crypto.randomUUID();
+      } else if (changesTerms) {
         next.disbursementKey = crypto.randomUUID();
       }
       return next;
@@ -424,7 +521,7 @@ export function LoansWorkspace() {
       counterpartyAlias: counterparty?.alias ?? '',
       name: loan.name,
       currency: loan.currency,
-      principal: loan.principal,
+      principal: formatCanonicalMoneyInput(loan.principal, loan.currency),
       amortizationMethod: loan.amortization_method,
       rate: loan.rate,
       ratePeriod: loan.rate_period ?? 'monthly',
@@ -432,9 +529,9 @@ export function LoansWorkspace() {
       installmentCount: String(loan.installment_count),
       startedOn: loan.started_on,
       firstDueOn: loan.first_due_on,
-      insuranceAmount: loan.insurance_amount,
-      feeAmount: loan.fee_amount,
-      otherCostAmount: loan.other_cost_amount,
+      insuranceAmount: formatCanonicalMoneyInput(loan.insurance_amount, loan.currency),
+      feeAmount: formatCanonicalMoneyInput(loan.fee_amount, loan.currency),
+      otherCostAmount: formatCanonicalMoneyInput(loan.other_cost_amount, loan.currency),
       disbursementAccountId: firstAccountId(loan.currency),
       disbursementKey: crypto.randomUUID(),
       submitting: false,
@@ -444,7 +541,14 @@ export function LoansWorkspace() {
 
   function validateLoanForm(): string | null {
     if (!loanForm.name.trim()) return 'Escribe un nombre para identificar la obligación.';
-    if (!isPositiveDecimal(loanForm.principal.trim())) return 'Ingresa un capital mayor que cero.';
+    if (!isPositive(loanForm.principal, loanForm.currency)) {
+      return 'Ingresa un capital mayor que cero.';
+    }
+    if (!hasValidMoneyScale(loanForm.principal.trim(), loanForm.currency)) {
+      return loanForm.currency === 'CLP'
+        ? 'CLP no admite decimales.'
+        : `${loanForm.currency} admite como máximo dos decimales.`;
+    }
     const count = Number.parseInt(loanForm.installmentCount, 10);
     if (!Number.isInteger(count) || count < 1 || count > 600) {
       return 'La cantidad de cuotas debe estar entre 1 y 600.';
@@ -476,7 +580,9 @@ export function LoansWorkspace() {
       return 'Ingresa una CAE válida o deja el campo vacío.';
     }
     for (const amount of [loanForm.insuranceAmount, loanForm.feeAmount, loanForm.otherCostAmount]) {
-      if (!isZeroOrPositiveDecimal(amount)) return 'Los costos deben ser montos válidos.';
+      if (!hasValidMoneyScale(amount, loanForm.currency)) {
+        return 'Los costos deben respetar la escala de la moneda seleccionada.';
+      }
     }
     return null;
   }
@@ -515,7 +621,7 @@ export function LoansWorkspace() {
             : null,
         name: loanForm.name.trim(),
         currency: loanForm.currency,
-        principal: loanForm.principal.trim(),
+        principal: canonicalMoney(loanForm.principal, loanForm.currency).value!,
         amortization_method: loanForm.amortizationMethod,
         rate: loanForm.amortizationMethod === 'none' ? '0' : loanForm.rate.trim(),
         rate_period: loanForm.amortizationMethod === 'none' ? null : loanForm.ratePeriod,
@@ -523,9 +629,17 @@ export function LoansWorkspace() {
         installment_count: Number.parseInt(loanForm.installmentCount, 10),
         started_on: loanForm.startedOn,
         first_due_on: loanForm.firstDueOn,
-        insurance_amount: loanForm.insuranceAmount,
-        fee_amount: loanForm.feeAmount,
-        other_cost_amount: loanForm.otherCostAmount,
+        insurance_amount: canonicalMoney(
+          loanForm.insuranceAmount,
+          loanForm.currency,
+          true,
+        ).value!,
+        fee_amount: canonicalMoney(loanForm.feeAmount, loanForm.currency, true).value!,
+        other_cost_amount: canonicalMoney(
+          loanForm.otherCostAmount,
+          loanForm.currency,
+          true,
+        ).value!,
       };
       const draft = loanForm.draftId
         ? await updateLoan(token, loanForm.draftId, payload)
@@ -679,11 +793,13 @@ export function LoansWorkspace() {
       ...current,
       idempotencyKey: crypto.randomUUID(),
       installmentId: installment.id ? String(installment.id) : '',
-      principal: pristine ? installment.principal_amount : '',
-      interest: pristine ? (optionalMoney(installment.interest_amount) ?? '') : '',
-      insurance: pristine ? (optionalMoney(installment.insurance_amount) ?? '') : '',
-      fee: pristine ? (optionalMoney(installment.fee_amount) ?? '') : '',
-      other: pristine ? (optionalMoney(installment.other_cost_amount) ?? '') : '',
+      principal: pristine
+        ? formatCanonicalMoneyInput(installment.principal_amount, loan.currency)
+        : '',
+      interest: pristine ? formatOptionalMoney(installment.interest_amount, loan.currency) : '',
+      insurance: pristine ? formatOptionalMoney(installment.insurance_amount, loan.currency) : '',
+      fee: pristine ? formatOptionalMoney(installment.fee_amount, loan.currency) : '',
+      other: pristine ? formatOptionalMoney(installment.other_cost_amount, loan.currency) : '',
       description: `Pago cuota ${installment.sequence} · ${loan.name}`,
       error: pristine ? null : 'Esta cuota tiene abonos previos. Ingresa el desglose restante.',
     }));
@@ -714,24 +830,27 @@ export function LoansWorkspace() {
       paymentForm.insurance,
       paymentForm.fee,
       paymentForm.other,
-    ].some(isPositive);
+    ].some((value) => isPositive(value, selectedLoan.currency));
     const invalidComponent = [
+      paymentForm.principal,
       paymentForm.interest,
       paymentForm.insurance,
       paymentForm.fee,
       paymentForm.other,
-    ].some((value) => value.trim() && !isZeroOrPositiveDecimal(value.trim()));
+    ].some(
+      (value) => value.trim() && !hasValidMoneyScale(value.trim(), selectedLoan.currency),
+    );
     if (invalidComponent) {
       setPaymentForm((current) => ({
         ...current,
-        error: 'Interés y costos deben ser montos iguales o mayores que cero.',
+        error: `Los montos deben respetar la escala de ${selectedLoan.currency}.`,
       }));
       return;
     }
     if (
       !paymentForm.accountId ||
       !paymentForm.installmentId ||
-      !isPositive(paymentForm.principal)
+      !isPositive(paymentForm.principal, selectedLoan.currency)
     ) {
       setPaymentForm((current) => ({
         ...current,
@@ -751,11 +870,14 @@ export function LoansWorkspace() {
       await payLoan(token, selectedLoan.id, {
         account_id: Number.parseInt(paymentForm.accountId, 10),
         installment_id: Number.parseInt(paymentForm.installmentId, 10),
-        principal_amount: paymentForm.principal.trim(),
-        interest_amount: optionalMoney(paymentForm.interest),
-        insurance_amount: optionalMoney(paymentForm.insurance),
-        fee_amount: optionalMoney(paymentForm.fee),
-        other_cost_amount: optionalMoney(paymentForm.other),
+        principal_amount: canonicalMoney(
+          paymentForm.principal,
+          selectedLoan.currency,
+        ).value!,
+        interest_amount: optionalMoney(paymentForm.interest, selectedLoan.currency),
+        insurance_amount: optionalMoney(paymentForm.insurance, selectedLoan.currency),
+        fee_amount: optionalMoney(paymentForm.fee, selectedLoan.currency),
+        other_cost_amount: optionalMoney(paymentForm.other, selectedLoan.currency),
         result_category_id: hasCosts ? Number.parseInt(paymentForm.categoryId, 10) : null,
         occurred_on: paymentForm.occurredOn,
         description: paymentForm.description.trim() || `Pago · ${selectedLoan.name}`,
@@ -791,6 +913,7 @@ export function LoansWorkspace() {
       idempotencyKey: crypto.randomUUID(),
       accountId: availableAccounts[0] ? String(availableAccounts[0].id) : '',
       afterSequence: String(boundary),
+      fee: formatCanonicalMoneyInput('0', loan.currency),
     });
   }
 
@@ -810,8 +933,15 @@ export function LoansWorkspace() {
   async function simulatePrepayment(event: React.FormEvent) {
     event.preventDefault();
     if (!token || !selectedLoan || prepaymentForm.loanId !== selectedLoan.id) return;
-    if (!isPositive(prepaymentForm.amount) || !isZeroOrPositiveDecimal(prepaymentForm.fee)) {
-      setPrepaymentForm((current) => ({ ...current, error: 'Revisa el monto y la comisión.' }));
+    if (
+      !isPositive(prepaymentForm.amount, selectedLoan.currency) ||
+      !hasValidMoneyScale(prepaymentForm.amount.trim(), selectedLoan.currency) ||
+      !hasValidMoneyScale(prepaymentForm.fee.trim(), selectedLoan.currency)
+    ) {
+      setPrepaymentForm((current) => ({
+        ...current,
+        error: `Revisa el monto y usa la escala permitida para ${selectedLoan.currency}.`,
+      }));
       return;
     }
     setPrepaymentForm((current) => ({ ...current, submitting: true, error: null }));
@@ -819,14 +949,21 @@ export function LoansWorkspace() {
       const result = await previewPrepayment(token, selectedLoan.id, {
         after_installment_sequence: Number.parseInt(prepaymentForm.afterSequence, 10),
         effective_on: prepaymentForm.effectiveOn,
-        prepayment_amount: prepaymentForm.amount.trim(),
-        prepayment_fee_amount: prepaymentForm.fee.trim() || '0',
+        prepayment_amount: canonicalMoney(
+          prepaymentForm.amount,
+          selectedLoan.currency,
+        ).value!,
+        prepayment_fee_amount:
+          canonicalMoney(prepaymentForm.fee, selectedLoan.currency, true).value ?? '0',
         strategy: prepaymentForm.strategy,
       });
       setPrepaymentResult(result);
       setPrepaymentForm((current) => ({
         ...current,
-        accruedInterest: optionalMoney(result.accrued_interest_estimate) ?? '',
+        accruedInterest: formatOptionalMoney(
+          result.accrued_interest_estimate,
+          selectedLoan.currency,
+        ),
         submitting: false,
       }));
     } catch (caught) {
@@ -844,8 +981,8 @@ export function LoansWorkspace() {
     if (!token || !selectedLoan || !prepaymentResult || !prepaymentForm.accountId) return;
     if (
       (prepaymentForm.accruedInterest.trim() &&
-        !isZeroOrPositiveDecimal(prepaymentForm.accruedInterest.trim())) ||
-      !isZeroOrPositiveDecimal(prepaymentForm.fee.trim())
+        !hasValidMoneyScale(prepaymentForm.accruedInterest.trim(), selectedLoan.currency)) ||
+      !hasValidMoneyScale(prepaymentForm.fee.trim(), selectedLoan.currency)
     ) {
       setPrepaymentForm((current) => ({
         ...current,
@@ -853,7 +990,9 @@ export function LoansWorkspace() {
       }));
       return;
     }
-    const hasCosts = isPositive(prepaymentForm.accruedInterest) || isPositive(prepaymentForm.fee);
+    const hasCosts =
+      isPositive(prepaymentForm.accruedInterest, selectedLoan.currency) ||
+      isPositive(prepaymentForm.fee, selectedLoan.currency);
     if (hasCosts && !prepaymentForm.categoryId) {
       setPrepaymentForm((current) => ({
         ...current,
@@ -867,9 +1006,15 @@ export function LoansWorkspace() {
         account_id: Number.parseInt(prepaymentForm.accountId, 10),
         after_installment_sequence: Number.parseInt(prepaymentForm.afterSequence, 10),
         effective_on: prepaymentForm.effectiveOn,
-        prepayment_amount: prepaymentForm.amount.trim(),
-        accrued_interest_amount: optionalMoney(prepaymentForm.accruedInterest),
-        prepayment_fee_amount: optionalMoney(prepaymentForm.fee),
+        prepayment_amount: canonicalMoney(
+          prepaymentForm.amount,
+          selectedLoan.currency,
+        ).value!,
+        accrued_interest_amount: optionalMoney(
+          prepaymentForm.accruedInterest,
+          selectedLoan.currency,
+        ),
+        prepayment_fee_amount: optionalMoney(prepaymentForm.fee, selectedLoan.currency),
         strategy: prepaymentForm.strategy,
         result_category_id: hasCosts ? Number.parseInt(prepaymentForm.categoryId, 10) : null,
         description: `Prepago · ${selectedLoan.name}`,
@@ -935,14 +1080,18 @@ export function LoansWorkspace() {
   }
 
   const visibleLoans =
-    activeTab === 'borrowed' ? borrowedLoans : activeTab === 'lent' ? lentLoans : activeLoans;
-  const focusedView = loanForm.mode !== 'closed' || selectedLoan !== null;
+    activeTab === 'borrowed'
+      ? currentBorrowed
+      : activeTab === 'lent'
+        ? currentLent
+        : activeLoans;
+  const focusedView = selectedLoan !== null;
 
   return (
-    <div className="flex flex-col gap-4">
-      <header className="flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-[26px] font-semibold tracking-tight text-foreground">
             Préstamos y deudas
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
@@ -950,29 +1099,13 @@ export function LoansWorkspace() {
           </p>
         </div>
         {!focusedView && (
-          <details className="group relative self-start sm:self-auto">
-            <summary className="inline-flex h-9 cursor-pointer list-none items-center justify-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-              + Agregar
-            </summary>
-            <div className="absolute right-0 z-40 mt-2 w-56 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-              <button
-                type="button"
-                onClick={() => openCreate('borrowed')}
-                className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-muted"
-              >
-                <span className="block font-medium">Nueva deuda</span>
-                <span className="block text-xs text-muted-foreground">Dinero que tú debes</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreate('lent')}
-                className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-muted"
-              >
-                <span className="block font-medium">Nuevo préstamo</span>
-                <span className="block text-xs text-muted-foreground">Dinero que te deben</span>
-              </button>
-            </div>
-          </details>
+          <Button
+            primary
+            className="self-start sm:self-auto"
+            onClick={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
+          >
+            + Agregar
+          </Button>
         )}
       </header>
 
@@ -1016,21 +1149,22 @@ export function LoansWorkspace() {
 
       {!focusedView && activeTab === 'overview' && (
         <OverviewMetrics
-          borrowed={borrowedLoans.length}
-          lent={lentLoans.length}
-          active={activeLoans.filter((loan) => loan.status === 'active').length}
-          drafts={activeLoans.filter((loan) => loan.status === 'draft').length}
+          borrowed={sumByCurrency(currentBorrowed)}
+          lent={sumByCurrency(currentLent)}
+          borrowedCount={currentBorrowed.length}
+          lentCount={currentLent.length}
+          nextLoan={nextLoan}
         />
       )}
 
       {!focusedView && (
         <LoanList
+          tab={activeTab}
           loans={visibleLoans}
           institutionById={institutionById}
           counterpartyById={counterpartyById}
           onCreate={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
           onOpen={(loan) => void openDetail(loan)}
-          onEditDraft={editDraft}
         />
       )}
 
@@ -1165,22 +1299,84 @@ function LoanForm({
   const isPerson = form.direction === 'lent' || form.originType === 'person';
   const hasOptionalDetails =
     Boolean(form.cae.trim()) ||
-    [form.insuranceAmount, form.feeAmount, form.otherCostAmount].some(isPositive);
+    [form.insuranceAmount, form.feeAmount, form.otherCostAmount].some((value) =>
+      isPositive(value, form.currency),
+    );
+  const validationProps = {
+    invalid: Boolean(form.error),
+    errorId: form.error ? 'loan-form-error' : undefined,
+  };
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !form.submitting) onCancel();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [form.submitting, onCancel]);
+
   return (
-    <Card className="p-4 lg:p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-foreground">
-            {form.direction === 'borrowed' ? 'Nueva deuda' : 'Nuevo préstamo'}
-          </h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Revisa el calendario antes de guardar.
-          </p>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="loan-form-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-[2px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !form.submitting) onCancel();
+      }}
+    >
+      <form
+        onSubmit={onSubmit}
+        aria-describedby={form.error ? 'loan-form-error' : undefined}
+        className="max-h-[calc(100vh-2rem)] w-full max-w-[1040px] overflow-y-auto rounded-[14px] border border-border bg-popover p-5 text-popover-foreground shadow-2xl shadow-black/30"
+      >
+        <div className="mb-5 flex items-start justify-between gap-4 border-b border-border/70 pb-4">
+          <div>
+            <h2 id="loan-form-title" className="text-[19px] font-semibold text-foreground">
+              {form.direction === 'borrowed' ? 'Nueva deuda' : 'Nueva cuenta por cobrar'}
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Los campos con * son obligatorios.
+            </p>
+          </div>
+          <Button aria-label="Cerrar formulario" onClick={onCancel} disabled={form.submitting}>
+            ×
+          </Button>
         </div>
-        <Button onClick={onCancel}>Cerrar</Button>
-      </div>
-      <form onSubmit={onSubmit} className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid items-start gap-5 min-[821px]:grid-cols-[minmax(0,1fr)_340px]">
+          <div>
+        <fieldset className="mt-5 border-0 p-0">
+          <legend className="text-sm font-semibold text-foreground">
+            1. ¿Qué tipo de registro es?
+          </legend>
+          <div role="group" aria-label="Tipo de obligación" className="mt-3 inline-flex gap-0.5 rounded-xl bg-muted p-1">
+            {(['borrowed', 'lent'] as LoanDirection[]).map((direction) => (
+              <button
+                key={direction}
+                type="button"
+                aria-pressed={form.direction === direction}
+                onClick={() =>
+                  onChange({
+                    direction,
+                    originType: direction === 'lent' ? 'person' : form.originType,
+                  })
+                }
+                className={`h-9 rounded-[9px] px-4 text-sm font-semibold transition-colors ${form.direction === direction ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                {directionLabel(direction)}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="mt-6 border-0 p-0">
+          <legend className="text-sm font-semibold text-foreground">2. Detalles</legend>
+          <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
         <Field
+          {...validationProps}
           label="Nombre para identificarlo"
           help="Un nombre corto que te permita reconocer este crédito o préstamo, por ejemplo: Crédito de consumo BancoEstado."
           required
@@ -1193,45 +1389,38 @@ function LoanForm({
             placeholder="Ej: Crédito de consumo"
           />
         </Field>
-        <Field
-          label="¿Quién debe el dinero?"
-          help="Elige “Yo debo” si recibiste el dinero. Elige “Me deben” si tú prestaste el dinero a otra persona."
-          required
-        >
-          <select
-            value={form.direction}
-            onChange={(e) => {
-              const direction = e.target.value as LoanDirection;
-              onChange({
-                direction,
-                originType: direction === 'lent' ? 'person' : form.originType,
-              });
-            }}
-            className={inputClass}
-          >
-            <option value="borrowed">Yo debo</option>
-            <option value="lent">Me deben</option>
-          </select>
-        </Field>
-        {form.direction === 'borrowed' && (
+        {form.direction === 'borrowed' ? (
           <Field
+            {...validationProps}
             label="¿Quién te prestó?"
-            help="Indica si la deuda es con un banco, cooperativa, caja de compensación u otra persona."
+            help="Selecciona el banco o institución. Si fue una persona, elige Persona y escribe un alias."
             required
           >
             <select
-              value={form.originType}
-              onChange={(e) => onChange({ originType: e.target.value as OriginType })}
+              value={form.originType === 'person' ? 'person' : `institution:${form.institutionId}`}
+              onChange={(event) => {
+                const value = event.target.value;
+                onChange(
+                  value === 'person'
+                    ? { originType: 'person', institutionId: '' }
+                    : { originType: 'institution', institutionId: value.replace('institution:', '') },
+                );
+              }}
               className={inputClass}
             >
-              <option value="institution">Banco o institución</option>
+              <option value="institution:">Selecciona quién te prestó</option>
+              {institutions.map((item) => (
+                <option key={item.id} value={`institution:${item.id}`}>
+                  {item.alias || item.name}
+                </option>
+              ))}
               <option value="person">Persona</option>
             </select>
           </Field>
-        )}
-        {isPerson ? (
+        ) : (
           <Field
-            label={form.direction === 'lent' ? 'Persona que te debe' : 'Persona a quien debes'}
+            {...validationProps}
+            label="¿A quién le prestaste?"
             help="Guarda solo un nombre o alias para reconocerla. No ingreses RUT, teléfono ni otros datos sensibles."
             required
           >
@@ -1242,40 +1431,77 @@ function LoanForm({
               placeholder="Solo un alias, sin RUT ni contacto"
             />
           </Field>
-        ) : (
+        )}
+        {form.direction === 'borrowed' && isPerson && (
           <Field
-            label="Banco o institución"
-            help="Selecciona el banco, cooperativa o institución que te entregó el crédito. Debe estar creada previamente en Bancos y tarjetas."
+            {...validationProps}
+            label="Persona a quien debes"
+            help="Guarda solo un nombre o alias para reconocerla. No ingreses RUT, teléfono ni otros datos sensibles."
+            required
+          >
+            <input
+              value={form.counterpartyAlias}
+              onChange={(e) => onChange({ counterpartyAlias: e.target.value })}
+              className={inputClass}
+              placeholder="Solo un alias, sin RUT ni contacto"
+            />
+          </Field>
+        )}
+        <div className="min-[821px]:col-span-2">
+          <Field
+            {...validationProps}
+            label={
+              form.direction === 'borrowed'
+                ? 'Cuenta donde recibiste el dinero'
+                : 'Cuenta desde donde lo entregaste'
+            }
+            help={
+              form.direction === 'borrowed'
+                ? 'Al activar la deuda registraremos el dinero recibido como entrada en esta cuenta.'
+                : 'Al activar el préstamo registraremos el dinero entregado como salida desde esta cuenta.'
+            }
             required
           >
             <select
-              value={form.institutionId}
-              onChange={(e) => onChange({ institutionId: e.target.value })}
+              value={form.disbursementAccountId}
+              onChange={(event) => onChange({ disbursementAccountId: event.target.value })}
               className={inputClass}
             >
-              <option value="">Selecciona un banco</option>
-              {institutions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.alias || item.name}
+              <option value="">Selecciona una cuenta en {form.currency}</option>
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name} · {account.currency}
                 </option>
               ))}
             </select>
           </Field>
-        )}
+        </div>
+          </div>
+        </fieldset>
+        <fieldset className="mt-6 border-0 p-0">
+          <legend className="text-sm font-semibold text-foreground">3. Monto y cuotas</legend>
+          <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
         <Field
+          {...validationProps}
           label="Monto inicial"
-          help="Es el dinero que recibiste o prestaste, sin sumar intereses, seguros ni comisiones. En pesos chilenos ingrésalo sin puntos."
+          help="Es el dinero que recibiste o prestaste, sin sumar intereses, seguros ni comisiones. Los miles y centavos se formatean automáticamente."
           required
         >
           <input
             value={form.principal}
-            onChange={(e) => onChange({ principal: e.target.value })}
+            onChange={(e) =>
+              onChange({ principal: formatMoneyInput(e.target.value, form.currency) })
+            }
+            onBlur={() =>
+              onChange({ principal: normalizeMoneyInput(form.principal, form.currency) })
+            }
             inputMode="decimal"
             className={inputClass}
-            placeholder={form.currency === 'CLP' ? '1000000' : '1000.00'}
+            placeholder={form.currency === 'CLP' ? '1.000.000' : '1.000,00'}
           />
         </Field>
         <Field
+          {...validationProps}
           label="Moneda"
           help="Selecciona la moneda original del crédito o préstamo. Finance Ready no convierte automáticamente entre CLP, USD y EUR."
           required
@@ -1291,44 +1517,7 @@ function LoanForm({
           </select>
         </Field>
         <Field
-          label={form.direction === 'borrowed' ? 'Cuenta donde recibiste el dinero' : 'Cuenta desde donde lo entregaste'}
-          help={
-            form.direction === 'borrowed'
-              ? 'Al activar la deuda registraremos el dinero recibido como entrada en esta cuenta.'
-              : 'Al activar el préstamo registraremos el dinero entregado como salida desde esta cuenta.'
-          }
-          required
-        >
-          <select
-            value={form.disbursementAccountId}
-            onChange={(event) => onChange({ disbursementAccountId: event.target.value })}
-            className={inputClass}
-          >
-            <option value="">Selecciona una cuenta en {form.currency}</option>
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name} · {account.currency}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field
-          label="Cómo se calculan las cuotas"
-          help="Usa “Sin interés” para préstamos donde solo se devuelve el monto inicial. Usa “Cuota fija con interés” cuando cada cuota incluye capital e interés."
-          required
-        >
-          <select
-            value={form.amortizationMethod}
-            onChange={(e) =>
-              onChange({ amortizationMethod: e.target.value as LoanAmortizationMethod })
-            }
-            className={inputClass}
-          >
-            <option value="none">Sin interés</option>
-            <option value="fixed_payment">Cuota fija con interés</option>
-          </select>
-        </Field>
-        <Field
+          {...validationProps}
           label="Número de cuotas"
           help="Cantidad total de pagos acordados. En Chile normalmente se expresa como 12, 24, 36 o 48 cuotas."
           required
@@ -1342,9 +1531,27 @@ function LoanForm({
             className={inputClass}
           />
         </Field>
+        <Field
+          {...validationProps}
+          label="Cómo se calculan las cuotas"
+          help="Usa “Sin interés” para préstamos donde solo se devuelve el monto inicial. Usa “Cuota fija con interés” cuando cada cuota incluye capital e interés."
+          required
+        >
+          <select
+            value={form.amortizationMethod}
+            onChange={(e) =>
+              onChange({ amortizationMethod: e.target.value as LoanAmortizationMethod })
+            }
+            className={inputClass}
+          >
+            <option value="none">Sin interés</option>
+            <option value="fixed_payment">Con tasa de interés</option>
+          </select>
+        </Field>
         {form.amortizationMethod === 'fixed_payment' && (
           <>
             <Field
+              {...validationProps}
               label="Tasa de interés"
               help="Ingresa la tasa indicada en el contrato. No escribas el signo %. Luego señala si esa tasa es mensual o anual."
               required
@@ -1358,6 +1565,7 @@ function LoanForm({
               />
             </Field>
             <Field
+              {...validationProps}
               label="La tasa informada es"
               help="Indica si la tasa del contrato corresponde a un mes o a un año. No confundas este dato con la CAE."
               required
@@ -1373,19 +1581,34 @@ function LoanForm({
             </Field>
           </>
         )}
+          </div>
+        </fieldset>
+        <fieldset className="mt-6 border-0 p-0">
+          <legend className="text-sm font-semibold text-foreground">4. Fechas</legend>
+          <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
         <Field
-          label="Fecha del crédito o préstamo"
+          {...validationProps}
+          label={form.direction === 'borrowed' ? 'Fecha del crédito' : 'Fecha del préstamo'}
           help="Fecha en que recibiste o entregaste el dinero. Sirve como inicio del calendario."
           required
         >
           <input
             type="date"
             value={form.startedOn}
-            onChange={(e) => onChange({ startedOn: e.target.value })}
+            onChange={(e) => {
+              const startedOn = e.target.value;
+              onChange({
+                startedOn,
+                ...(form.firstDueOn === oneMonthAfter(form.startedOn)
+                  ? { firstDueOn: oneMonthAfter(startedOn) }
+                  : {}),
+              });
+            }}
             className={inputClass}
           />
         </Field>
         <Field
+          {...validationProps}
           label="Vencimiento de la primera cuota"
           help="Fecha límite acordada para pagar la primera cuota. Las siguientes se calculan mensualmente desde esta fecha."
           required
@@ -1397,8 +1620,10 @@ function LoanForm({
             className={inputClass}
           />
         </Field>
+          </div>
+        </fieldset>
         <details
-          className="rounded-lg border border-border/70 bg-muted/15 md:col-span-2 xl:col-span-3"
+          className="mt-5 rounded-lg border border-border/70 bg-muted/15"
           open={hasOptionalDetails || undefined}
         >
           <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium text-foreground">
@@ -1407,9 +1632,10 @@ function LoanForm({
               CAE, seguro y comisiones
             </span>
           </summary>
-          <div className="grid gap-3 border-t border-border/70 p-3 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 border-t border-border/70 p-3 min-[821px]:grid-cols-2">
             {form.amortizationMethod === 'fixed_payment' && (
               <Field
+                {...validationProps}
                 label="CAE"
                 help="La Carga Anual Equivalente resume el costo anual del crédito en Chile. Aquí es solo informativa y no se usa para calcular las cuotas."
               >
@@ -1423,20 +1649,26 @@ function LoanForm({
               </Field>
             )}
             <MoneyField
+              {...validationProps}
               label="Seguro por cuota"
               help="Monto del seguro cobrado en cada cuota, si aparece separado en el contrato o cartola."
+              currency={form.currency}
               value={form.insuranceAmount}
               onChange={(value) => onChange({ insuranceAmount: value })}
             />
             <MoneyField
+              {...validationProps}
               label="Comisión por cuota"
               help="Cobro administrativo aplicado en cada cuota. Si no existe, déjalo en cero."
+              currency={form.currency}
               value={form.feeAmount}
               onChange={(value) => onChange({ feeAmount: value })}
             />
             <MoneyField
+              {...validationProps}
               label="Otros costos por cuota"
               help="Otros cobros conocidos que se repiten en cada cuota y no corresponden a capital ni interés."
+              currency={form.currency}
               value={form.otherCostAmount}
               onChange={(value) => onChange({ otherCostAmount: value })}
             />
@@ -1444,56 +1676,124 @@ function LoanForm({
         </details>
         {form.error && (
           <p
+            id="loan-form-error"
             role="alert"
             className="text-sm font-semibold text-destructive md:col-span-2 xl:col-span-3"
           >
             {form.error}
           </p>
         )}
-        <div className="flex flex-wrap gap-2 border-t pt-3 md:col-span-2 xl:col-span-3">
-          <Button primary type="submit" disabled={form.submitting}>
+        <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4">
+          <Button onClick={onCancel} disabled={form.submitting}>
+            Cancelar
+          </Button>
+          <Button
+            primary
+            type={preview ? 'button' : 'submit'}
+            onClick={preview ? onActivate : undefined}
+            disabled={form.submitting}
+          >
             {form.submitting
-              ? 'Calculando…'
+              ? preview
+                ? 'Guardando…'
+                : 'Calculando…'
               : preview
-                ? 'Recalcular calendario'
+                ? `Guardar ${form.direction === 'borrowed' ? 'deuda' : 'préstamo'}`
                 : 'Revisar calendario'}
           </Button>
         </div>
+          </div>
+      <aside
+        aria-live="polite"
+        className="rounded-[14px] border border-border/70 bg-card p-[22px] min-[821px]:sticky min-[821px]:top-0"
+      >
+          {preview ? (
+            <SchedulePreview schedule={preview} />
+          ) : (
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Calendario de cuotas</h3>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                Ingresa el monto y el número de cuotas para revisar cuánto pagarías y cuándo.
+              </p>
+            </div>
+          )}
+      </aside>
+        </div>
       </form>
-      {preview && (
-        <SchedulePreview schedule={preview} onActivate={onActivate} submitting={form.submitting} />
-      )}
-    </Card>
+    </div>
   );
 }
 
 function SchedulePreview({
   schedule,
-  onActivate,
-  submitting,
 }: {
   schedule: LoanSchedule;
-  onActivate: () => void;
-  submitting: boolean;
 }) {
+  const firstInstallment = schedule.installments[0];
+  const lastInstallment = schedule.installments.at(-1);
+  const visibleInstallments =
+    schedule.installments.length <= 4
+      ? schedule.installments
+      : [...schedule.installments.slice(0, 3), lastInstallment!];
   return (
-    <div className="mt-4 border-t pt-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">
-            Calendario calculado por Finance Ready
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Total: {formatAmount(schedule.total, schedule.currency)} · Capital:{' '}
-            {formatAmount(schedule.principal_total, schedule.currency)} · Interés:{' '}
-            {formatAmount(schedule.interest_total, schedule.currency)}
+    <div>
+      <h3 className="text-sm font-semibold text-foreground">Así quedaría tu calendario</h3>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Se calcula con los datos que completaste en el formulario.
+      </p>
+      {firstInstallment && (
+        <>
+          <p className="mt-3 text-[28px] font-bold tabular-nums text-foreground">
+            {formatAmount(firstInstallment.total_amount, schedule.currency)}
           </p>
+          <p className="text-xs text-muted-foreground">
+            por cuota · {schedule.installments.length}{' '}
+            {schedule.installments.length === 1 ? 'cuota' : 'cuotas'}
+          </p>
+        </>
+      )}
+      <div className="mt-3 text-sm">
+        <div className="flex justify-between gap-3 border-t border-border/70 py-2">
+          <span className="text-muted-foreground">Total a pagar</span>
+          <strong className="tabular-nums text-foreground">
+            {formatAmount(schedule.total, schedule.currency)}
+          </strong>
         </div>
-        <Button primary onClick={onActivate} disabled={submitting}>
-          {submitting ? 'Activando…' : 'Confirmar y activar'}
-        </Button>
+        <div className="flex justify-between gap-3 border-t border-border/70 py-2">
+          <span className="text-muted-foreground">Costo del crédito</span>
+          <strong className="tabular-nums text-foreground">
+            {formatAmount(
+              subtractAmounts(schedule.total, schedule.principal_total, schedule.currency),
+              schedule.currency,
+            )}
+          </strong>
+        </div>
+        {lastInstallment && (
+          <div className="flex justify-between gap-3 border-t border-border/70 py-2">
+            <span className="text-muted-foreground">Última cuota</span>
+            <strong className="text-right text-foreground">
+              {formatDate(lastInstallment.due_on)}
+            </strong>
+          </div>
+        )}
       </div>
-      <InstallmentTable installments={schedule.installments} currency={schedule.currency} />
+      <div className="mt-3 space-y-2 text-xs">
+        {visibleInstallments.map((installment, index) => (
+          <div key={`preview-${installment.sequence}`}>
+            {schedule.installments.length > 4 && index === 3 && (
+              <p className="mb-2 text-muted-foreground">
+                … {schedule.installments.length - 4} cuotas más
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-3 text-muted-foreground">
+              <span>Cuota {installment.sequence} · {formatDate(installment.due_on)}</span>
+              <span className="shrink-0 tabular-nums">
+                {formatAmount(installment.total_amount, schedule.currency)}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1501,112 +1801,205 @@ function SchedulePreview({
 function OverviewMetrics({
   borrowed,
   lent,
-  active,
-  drafts,
+  borrowedCount,
+  lentCount,
+  nextLoan,
 }: {
-  borrowed: number;
-  lent: number;
-  active: number;
-  drafts: number;
+  borrowed: Array<[CurrencyCode, string]>;
+  lent: Array<[CurrencyCode, string]>;
+  borrowedCount: number;
+  lentCount: number;
+  nextLoan: LoanObligation | null;
 }) {
   return (
-    <section aria-label="Resumen" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Metric label="Yo debo" value={borrowed} />
-      <Metric label="Me deben" value={lent} />
-      <Metric label="Activas" value={active} />
-      <Metric label="Borradores" value={drafts} />
+    <section aria-label="Resumen" className="grid gap-3 min-[821px]:grid-cols-3">
+      <MoneyMetric
+        label="Yo debo"
+        count={borrowedCount}
+        countLabel={borrowedCount === 1 ? 'deuda activa' : 'deudas activas'}
+        amounts={borrowed}
+        tone="outgoing"
+      />
+      <MoneyMetric
+        label="Me deben"
+        count={lentCount}
+        countLabel={lentCount === 1 ? 'préstamo activo' : 'préstamos activos'}
+        amounts={lent}
+        tone="incoming"
+      />
+      <div className="rounded-xl border border-border/70 bg-card px-4 py-3.5">
+        <p className="text-xs font-medium text-muted-foreground">Próximo vencimiento</p>
+        {nextLoan?.next_installment ? (
+          <>
+            <p className="mt-0.5 text-[22px] font-semibold tabular-nums text-foreground">
+              {formatDate(nextLoan.next_installment.due_on)}
+            </p>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {nextLoan.name} ·{' '}
+              {formatAmount(nextLoan.next_installment.remaining_amount, nextLoan.currency)}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="mt-0.5 text-[22px] font-semibold text-foreground">—</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">Sin cuotas pendientes</p>
+          </>
+        )}
+      </div>
     </section>
   );
 }
 
-function Metric({ label, value }: { label: string; value: number }) {
+function MoneyMetric({
+  label,
+  count,
+  countLabel,
+  amounts,
+  tone,
+}: {
+  label: string;
+  count: number;
+  countLabel: string;
+  amounts: Array<[CurrencyCode, string]>;
+  tone: 'outgoing' | 'incoming';
+}) {
   return (
-    <div className="rounded-lg bg-muted/35 px-4 py-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 text-lg font-semibold text-foreground">{value}</p>
+    <div className="rounded-xl border border-border/70 bg-card px-4 py-3.5">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      {amounts.length === 0 ? (
+        <p className={`mt-0.5 text-[22px] font-semibold tabular-nums ${tone === 'outgoing' ? 'text-rose-700 dark:text-rose-300' : 'text-primary'}`}>
+          {formatAmount('0', 'CLP')}
+        </p>
+      ) : (
+        <div className="mt-0.5 space-y-0.5">
+          {amounts.map(([currency, amount]) => (
+            <p key={currency} className={`text-[22px] font-semibold tabular-nums ${tone === 'outgoing' ? 'text-rose-700 dark:text-rose-300' : 'text-primary'}`}>
+              {formatAmount(amount, currency)}
+            </p>
+          ))}
+        </div>
+      )}
+      <p className="mt-0.5 text-xs text-muted-foreground">{count} {countLabel}</p>
     </div>
   );
 }
 
 function LoanList({
+  tab,
   loans,
   institutionById,
   counterpartyById,
   onCreate,
   onOpen,
-  onEditDraft,
 }: {
+  tab: TabId;
   loans: LoanObligation[];
   institutionById: Map<number, FinancialInstitution>;
   counterpartyById: Map<number, FinancialCounterparty>;
   onCreate: () => void;
   onOpen: (loan: LoanObligation) => void;
-  onEditDraft: (loan: LoanObligation) => void;
 }) {
+  const empty =
+    tab === 'borrowed'
+      ? {
+          icon: '💳',
+          title: 'No tienes deudas registradas',
+          description: 'Registra un crédito o una compra en cuotas para llevar el control de lo que debes.',
+          action: 'Agregar una deuda',
+        }
+      : tab === 'lent'
+        ? {
+            icon: '🤝',
+            title: 'Nadie te debe dinero por ahora',
+            description: 'Si le prestas plata a alguien, regístralo y te ayudamos a recordar los cobros.',
+            action: 'Registrar un préstamo',
+          }
+        : {
+            icon: '🧾',
+            title: 'Aún no registras deudas ni préstamos',
+            description: 'Agrega una deuda o un préstamo y verás aquí cuánto queda por pagar y cuándo vence cada cuota.',
+            action: 'Agregar el primero',
+          };
   return (
-    <Card className="overflow-hidden p-0">
-      <div className="px-4 py-4 lg:px-5">
-        <h2 className="text-sm font-semibold text-foreground">Tus registros</h2>
-        <p className="mt-0.5 text-xs text-muted-foreground">Selecciona uno para ver sus cuotas.</p>
-      </div>
+    <Card className="overflow-hidden rounded-[14px] p-0">
       {loans.length === 0 ? (
-        <div className="border-t px-4 py-10 text-center">
-          <p className="text-sm font-medium text-foreground">No hay registros en esta vista</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Agrega una deuda o un préstamo para comenzar.
-          </p>
+        <div className="px-5 py-12 text-center">
+          <div aria-hidden="true" className="text-[34px]">{empty.icon}</div>
+          <h2 className="mt-2 text-base font-semibold text-foreground">{empty.title}</h2>
+          <p className="mx-auto mt-1 max-w-[42ch] text-sm text-muted-foreground">{empty.description}</p>
           <Button primary className="mt-4" onClick={onCreate}>
-            Agregar
+            {empty.action}
           </Button>
         </div>
       ) : (
-        <div className="divide-y border-t">
+        <div className="divide-y">
           {loans.map((loan) => {
             const source = loan.institution_id
               ? institutionById.get(loan.institution_id)?.name
               : loan.counterparty_id
                 ? counterpartyById.get(loan.counterparty_id)?.alias
                 : null;
+            const progress = Math.min(
+              100,
+              Math.round((loan.paid_installment_count / loan.installment_count) * 100),
+            );
             return (
               <article
                 key={loan.id}
-                className="flex flex-col gap-4 px-4 py-4 transition-colors hover:bg-muted/20 sm:flex-row sm:items-center lg:px-5"
+                role="button"
+                tabIndex={0}
+                onClick={() => onOpen(loan)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpen(loan);
+                  }
+                }}
+                className="grid cursor-pointer grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-4 px-5 py-4 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring min-[821px]:grid-cols-[2.5rem_minmax(0,1fr)_11.875rem_auto]"
               >
+                <div
+                  aria-hidden="true"
+                  className={`grid h-10 w-10 place-items-center rounded-full text-lg font-semibold ${loan.direction === 'borrowed' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-primary/10 text-primary'}`}
+                >
+                  {loan.direction === 'borrowed' ? '↓' : '↑'}
+                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate text-sm font-semibold text-foreground">{loan.name}</p>
-                    <StatusPill loan={loan} />
-                  </div>
+                  <p className="truncate text-sm font-semibold text-foreground">{loan.name}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {directionLabel(loan.direction)} · {source || 'Sin contraparte'}
+                    {loan.direction === 'borrowed' ? 'Le debes a' : 'Te debe'}{' '}
+                    {source || 'Sin contraparte'}
                   </p>
                 </div>
-                <div className="grid grid-cols-2 gap-x-6 text-sm sm:flex sm:items-center">
-                  <div className="sm:min-w-36">
-                    <p className="text-[11px] text-muted-foreground">
-                      {loan.status === 'active' ? 'Capital pendiente' : 'Monto inicial'}
+                <div className="col-span-2 min-[821px]:col-span-1">
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      Cuota {loan.paid_installment_count} de {loan.installment_count}
                     </p>
-                    <p className="font-semibold text-foreground">
-                      {formatAmount(
-                        loan.status === 'active' ? loan.outstanding_principal : loan.principal,
-                        loan.currency,
-                      )}
+                    <div
+                      role="progressbar"
+                      aria-label={`Progreso de ${loan.name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={loan.installment_count}
+                      aria-valuenow={loan.paid_installment_count}
+                      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+                    >
+                      <div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} />
+                    </div>
+                    <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                      {loan.next_installment
+                        ? `Próxima: ${formatDate(loan.next_installment.due_on)}`
+                        : 'Sin cuotas pendientes'}
                     </p>
-                  </div>
-                  <div className="sm:min-w-32">
-                    <p className="text-[11px] text-muted-foreground">
-                      {loan.installment_count} {loan.installment_count === 1 ? 'cuota' : 'cuotas'}
-                    </p>
-                    <p className="text-foreground">Desde {formatDate(loan.first_due_on)}</p>
-                  </div>
                 </div>
-                <div className="flex shrink-0 justify-end gap-2">
-                  {loan.status === 'draft' && (
-                    <Button onClick={() => onEditDraft(loan)}>Editar</Button>
-                  )}
-                  <Button onClick={() => onOpen(loan)}>
-                    {loan.status === 'draft' ? 'Revisar' : 'Ver detalle'}
-                  </Button>
+                <div className="col-span-2 text-left tabular-nums min-[821px]:col-span-1 min-[821px]:text-right">
+                  <p className="text-sm font-semibold text-foreground">
+                    {formatAmount(
+                      loan.status === 'active' ? loan.outstanding_principal : loan.principal,
+                      loan.currency,
+                    )}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    por {loan.direction === 'borrowed' ? 'pagar' : 'cobrar'}
+                  </p>
                 </div>
               </article>
             );
@@ -1718,6 +2111,7 @@ function LoanDetail({
           )}
           <MoreActions
             label="Cancelar deuda"
+            description="La obligación y sus cuotas dejarán de estar activas. El historial se conservará."
             disabled={busyKey === `cancel-${loan.id}`}
             onAction={onCancelLoan}
           />
@@ -1730,6 +2124,7 @@ function LoanDetail({
           </Button>
           <MoreActions
             label="Cancelar borrador"
+            description="El borrador quedará cancelado y ya no podrá activarse. El historial se conservará."
             disabled={busyKey === `cancel-${loan.id}`}
             onAction={onCancelLoan}
           />
@@ -1814,29 +2209,55 @@ function LoanDetail({
 
 function MoreActions({
   label,
+  description,
   disabled,
   onAction,
 }: {
   label: string;
+  description: string;
   disabled: boolean;
   onAction: () => void;
 }) {
-  return (
-    <details className="group relative">
-      <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-md border border-border/80 bg-background px-3 text-sm font-medium text-foreground hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
-        Más
-      </summary>
-      <div className="absolute right-0 z-40 mt-2 w-48 rounded-lg border border-border bg-popover p-1.5 shadow-lg">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={onAction}
-          className="w-full rounded-md px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/5 disabled:opacity-50"
-        >
-          {label}
-        </button>
+  const [confirming, setConfirming] = useState(false);
+  const titleId = useId();
+  const descriptionId = useId();
+  if (confirming) {
+    return (
+      <div
+        role="alertdialog"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setConfirming(false);
+        }}
+        className="w-full rounded-lg border border-destructive/30 bg-background p-3 sm:w-auto sm:max-w-sm"
+      >
+        <p id={titleId} className="text-sm font-semibold text-foreground">
+          ¿Confirmas esta cancelación?
+        </p>
+        <p id={descriptionId} className="mt-1 text-xs text-muted-foreground">
+          {description}
+        </p>
+        <div className="mt-3 flex gap-2">
+          <Button autoFocus onClick={() => setConfirming(false)} disabled={disabled}>
+            Volver
+          </Button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onAction}
+            className="inline-flex h-9 items-center justify-center rounded-md bg-destructive px-3 text-sm font-medium text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            {disabled ? 'Cancelando…' : label}
+          </button>
+        </div>
       </div>
-    </details>
+    );
+  }
+  return (
+    <Button disabled={disabled} onClick={() => setConfirming(true)}>
+      {label}
+    </Button>
   );
 }
 
@@ -1938,7 +2359,9 @@ function PaymentForm({
   onSubmit: (event: React.FormEvent) => void;
   onCancel: () => void;
 }) {
-  const hasCosts = [form.interest, form.insurance, form.fee, form.other].some(isPositive);
+  const hasCosts = [form.interest, form.insurance, form.fee, form.other].some((value) =>
+    isPositive(value, loan.currency),
+  );
   return (
     <form
       onSubmit={onSubmit}
@@ -1998,6 +2421,7 @@ function PaymentForm({
       <MoneyField
         label="Abono al capital"
         help="Parte del pago que reduce directamente el saldo de la deuda. No se considera gasto ni ingreso."
+        currency={loan.currency}
         value={form.principal}
         onChange={(value) => onChange({ principal: value })}
         required
@@ -2005,24 +2429,28 @@ function PaymentForm({
       <MoneyField
         label="Interés"
         help="Parte del pago cobrada por el uso del dinero. En una deuda propia se registra como gasto."
+        currency={loan.currency}
         value={form.interest}
         onChange={(value) => onChange({ interest: value })}
       />
       <MoneyField
         label="Seguro"
         help="Monto del seguro incluido en este pago, según el contrato o la cartola."
+        currency={loan.currency}
         value={form.insurance}
         onChange={(value) => onChange({ insurance: value })}
       />
       <MoneyField
         label="Comisión"
         help="Comisión cobrada específicamente en este pago. Si no corresponde, déjala en cero."
+        currency={loan.currency}
         value={form.fee}
         onChange={(value) => onChange({ fee: value })}
       />
       <MoneyField
         label="Otros cobros"
         help="Otros cargos conocidos del pago que no corresponden a capital, interés, seguro o comisión."
+        currency={loan.currency}
         value={form.other}
         onChange={(value) => onChange({ other: value })}
       />
@@ -2113,7 +2541,8 @@ function PrepaymentForm({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const hasCosts = isPositive(form.accruedInterest) || isPositive(form.fee);
+  const hasCosts =
+    isPositive(form.accruedInterest, loan.currency) || isPositive(form.fee, loan.currency);
   const allowedBoundaries = installments.slice(0, -1).filter((_, index) =>
     installments.slice(0, index + 1).every((item) => ['paid', 'cancelled'].includes(item.status)),
   );
@@ -2163,6 +2592,7 @@ function PrepaymentForm({
       <MoneyField
         label="Monto que quieres prepagar"
         help="Monto extraordinario que se abonará directamente al capital pendiente."
+        currency={loan.currency}
         value={form.amount}
         onChange={(value) => onChange({ amount: value })}
         required
@@ -2170,6 +2600,7 @@ function PrepaymentForm({
       <MoneyField
         label="Comisión por prepago"
         help="Comisión informada por el banco para realizar el prepago. Si aún no la conoces, déjala en cero."
+        currency={loan.currency}
         value={form.fee}
         onChange={(value) => onChange({ fee: value })}
       />
@@ -2212,6 +2643,7 @@ function PrepaymentForm({
           <MoneyField
             label="Interés acumulado"
             help="Interés generado hasta la fecha del prepago. Confirma este monto con la liquidación entregada por el banco."
+            currency={loan.currency}
             value={form.accruedInterest}
             onChange={(value) => onChange({ accruedInterest: value })}
           />
@@ -2263,6 +2695,10 @@ function PrepaymentForm({
             {result.installments.length} cuotas futuras
           </p>
           <p className="mt-2 text-xs leading-relaxed">{result.disclaimer}</p>
+          <div className="mt-3">
+            <p className="text-xs font-semibold text-foreground">Nuevo calendario completo</p>
+            <InstallmentTable installments={result.installments} currency={result.currency} />
+          </div>
           <Button
             primary
             className="mt-3"
@@ -2351,7 +2787,7 @@ function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) =
     <div
       role="tablist"
       aria-label="Préstamos y deudas"
-      className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/40 p-1"
+      className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1"
     >
       {tabs.map((tab) => (
         <button
@@ -2360,7 +2796,7 @@ function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) =
           role="tab"
           aria-selected={active === tab.id}
           onClick={() => onChange(tab.id)}
-          className={`h-8 shrink-0 rounded-md px-3 text-sm font-medium transition-colors ${active === tab.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          className={`h-9 shrink-0 rounded-[9px] px-4 text-sm font-semibold transition-colors ${active === tab.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
         >
           {tab.label}
         </button>
@@ -2373,12 +2809,22 @@ function Field({
   label,
   help,
   required = false,
+  invalid = false,
+  errorId,
   children,
 }: {
   label: string;
   help: string;
   required?: boolean;
-  children: React.ReactElement<{ id?: string; 'aria-describedby'?: string }>;
+  invalid?: boolean;
+  errorId?: string;
+  children: React.ReactElement<{
+    id?: string;
+    required?: boolean;
+    'aria-required'?: boolean;
+    'aria-invalid'?: boolean;
+    'aria-describedby'?: string;
+  }>;
 }) {
   const generatedId = useId();
   const controlId = `loan-field-${generatedId.replace(/:/g, '')}`;
@@ -2394,7 +2840,10 @@ function Field({
       </div>
       {cloneElement(children, {
         id: controlId,
-        'aria-describedby': helpId,
+        required,
+        'aria-required': required,
+        'aria-invalid': invalid,
+        'aria-describedby': errorId ? `${helpId} ${errorId}` : helpId,
       })}
     </div>
   );
@@ -2403,24 +2852,37 @@ function Field({
 function MoneyField({
   label,
   help,
+  currency,
   value,
   onChange,
   required = false,
+  invalid = false,
+  errorId,
 }: {
   label: string;
   help: string;
+  currency: CurrencyCode;
   value: string;
   onChange: (value: string) => void;
   required?: boolean;
+  invalid?: boolean;
+  errorId?: string;
 }) {
   return (
-    <Field label={label} help={help} required={required}>
+    <Field
+      label={label}
+      help={help}
+      required={required}
+      invalid={invalid}
+      errorId={errorId}
+    >
       <input
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(formatMoneyInput(e.target.value, currency))}
+        onBlur={() => onChange(normalizeMoneyInput(value, currency, true))}
         inputMode="decimal"
         className={inputClass}
-        placeholder="0"
+        placeholder={currency === 'CLP' ? '0' : '0,00'}
       />
     </Field>
   );
@@ -2461,7 +2923,7 @@ function Help({ id, label, text }: { id: string; label: string; text: string }) 
 }
 
 const inputClass =
-  'h-9 w-full rounded-md border border-border/80 bg-background px-3 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50';
+  'h-10 w-full rounded-[10px] border border-border/80 bg-background px-3 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50';
 
 function Button({
   primary = false,
@@ -2471,7 +2933,7 @@ function Button({
   return (
     <button
       type="button"
-      className={`inline-flex h-9 items-center justify-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${primary ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'border border-border/80 bg-background text-foreground hover:bg-muted/60'} ${className}`}
+      className={`inline-flex h-10 items-center justify-center rounded-[10px] px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${primary ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'border border-border/80 bg-background text-foreground hover:bg-muted/60'} ${className}`}
       {...props}
     />
   );
@@ -2502,7 +2964,9 @@ function StatusPill({ loan }: { loan: LoanObligation }) {
     loan.is_overdue
       ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
       : loan.status === 'active'
-      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+      : loan.status === 'paid'
+        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
       : 'bg-muted text-muted-foreground';
   return (
     <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${classes}`}>
@@ -2524,7 +2988,7 @@ function InstallmentStatus({ status }: { status: LoanInstallment['status'] }) {
       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
       : status === 'overdue'
         ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-        : status === 'partially_paid'
+        : ['scheduled', 'partially_paid'].includes(status)
           ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
           : 'bg-muted text-muted-foreground';
   return (
