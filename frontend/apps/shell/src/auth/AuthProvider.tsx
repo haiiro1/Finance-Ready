@@ -3,7 +3,6 @@ import type { AuthResponse, AuthUser } from '@finance-ready/shared-types';
 import { AuthContext } from './authContext';
 import {
   login as apiLogin,
-  loginWithGoogle as apiLoginWithGoogle,
   logout as apiLogout,
   refreshSession as apiRefreshSession,
 } from './authApi';
@@ -152,14 +151,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthResponse],
   );
 
-  const loginWithGoogle = useCallback(
-    async (credential: string) => {
-      const response = await apiLoginWithGoogle({ credential });
-      applyAuthResponse(response);
-    },
-    [applyAuthResponse],
-  );
-
   const logout = useCallback(() => {
     const currentToken = token;
     authStorage.markLoggedOut();
@@ -179,7 +170,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAuthenticated: !!user,
         isLoading,
         login,
-        loginWithGoogle,
         logout,
       }}
     >

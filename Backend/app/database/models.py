@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Column, DateTime, Index, UniqueConstraint
+from sqlalchemy import Column, DateTime, Index
 from sqlmodel import Field, SQLModel
 
 
@@ -90,28 +90,6 @@ class User(SQLModel, table=True):
     hashed_password: str | None = Field(default=None, nullable=True)
     is_active: bool = Field(default=True, nullable=False)
     email_verified: bool = Field(default=False, nullable=False)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-
-
-class UserIdentity(SQLModel, table=True):
-    __tablename__ = "user_identities"
-    __table_args__ = (
-        UniqueConstraint(
-            "provider", "provider_subject", name="uq_user_identities_provider_subject"
-        ),
-        UniqueConstraint("user_id", "provider", name="uq_user_identities_user_provider"),
-    )
-
-    id: int | None = Field(default=None, primary_key=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
-    provider: str = Field(nullable=False)
-    provider_subject: str = Field(nullable=False)
-    provider_email: str = Field(nullable=False)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc), nullable=False
     )
