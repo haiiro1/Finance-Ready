@@ -14,7 +14,7 @@ def send_recovery_email(to_email: str, code: str) -> bool:
         f"Este codigo expira en {settings.password_recovery_code_expire_minutes} minutos.\n\n"
         f"Si no solicitaste este codigo, ignora este mensaje."
     )
-    return _send(to_email, "Recuperacion de contrasena - Finance Ready", body)
+    return _send(to_email, "Recuperacion de Contraseña - Finance Ready", body)
 
 
 def send_verification_email(to_email: str, code: str) -> bool:

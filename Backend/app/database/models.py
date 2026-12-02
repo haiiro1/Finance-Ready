@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Column, DateTime, Index
+from sqlalchemy import CheckConstraint, Column, DateTime, Index
 from sqlmodel import Field, SQLModel
 
 
@@ -83,6 +83,15 @@ class MigrationCheck(SQLModel, table=True):
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "(deletion_requested_at IS NULL AND deletion_scheduled_for IS NULL) OR "
+            "(deletion_requested_at IS NOT NULL AND deletion_scheduled_for IS NOT NULL "
+            "AND deletion_scheduled_for > deletion_requested_at)",
+            name="ck_users_deletion_schedule",
+        ),
+        Index("ix_users_deletion_scheduled_for", "deletion_scheduled_for"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     email: str = Field(index=True, unique=True, nullable=False)
@@ -90,6 +99,12 @@ class User(SQLModel, table=True):
     hashed_password: str | None = Field(default=None, nullable=True)
     is_active: bool = Field(default=True, nullable=False)
     email_verified: bool = Field(default=False, nullable=False)
+    deletion_requested_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    deletion_scheduled_for: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc), nullable=False
     )

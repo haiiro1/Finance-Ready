@@ -46,6 +46,7 @@ services:
       EMAIL_FROM_NAME: "${EMAIL_FROM_NAME:-Finance Ready}"
       FRONTEND_URL: "${FRONTEND_URL:-http://localhost:5173}"
       ADMIN_SETUP_TOKEN: "${ADMIN_SETUP_TOKEN:-}"
+      ACCOUNT_DELETION_ENABLED: "${ACCOUNT_DELETION_ENABLED:-false}"
     volumes:
       - ./Backend:/app
     healthcheck:
@@ -59,6 +60,28 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  account-purge:
+    profiles: ["account-deletion"]
+    build:
+      context: ./Backend
+    entrypoint: ["python", "-m", "app.modules.auth.purge_accounts"]
+    command: ["--watch", "--interval-seconds", "3600", "--limit", "100"]
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      APP_ENV: "${APP_ENV:-local}"
+      AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-false}"
+      SECRET_KEY: "${SECRET_KEY:-dev-secret-change-me-in-production}"
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:-finance}:${POSTGRES_PASSWORD:-finance}@postgres:5432/${POSTGRES_DB:-finance_ready}"
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.modules.auth.purge_accounts", "--healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
 
   frontend:
     build:

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     email_from_name: str = "Finance Ready"
     frontend_url: str = "http://localhost:5173"
     admin_setup_token: str = ""
+    account_deletion_enabled: bool = False
 
     @model_validator(mode="after")
     def production_auth_cookie_must_be_secure(self) -> "Settings":

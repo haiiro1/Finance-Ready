@@ -82,6 +82,7 @@ export function RegisterPage() {
                 name="full_name"
                 type="text"
                 autoComplete="name"
+                maxLength={120}
                 placeholder="Tu nombre completo"
               />
             </div>
@@ -102,7 +103,7 @@ export function RegisterPage() {
 
             <div className="mb-3.75">
               <label htmlFor="password" className="mb-1.75 block text-xs font-bold">
-                Contrasena
+                Contraseña
               </label>
               <Input
                 id="password"
@@ -116,7 +117,7 @@ export function RegisterPage() {
 
             <div className="mb-4.5">
               <label htmlFor="password_confirmation" className="mb-1.75 block text-xs font-bold">
-                Confirmar contrasena
+                Confirmar Contraseña
               </label>
               <Input
                 id="password_confirmation"
@@ -124,7 +125,7 @@ export function RegisterPage() {
                 type="password"
                 required
                 autoComplete="new-password"
-                placeholder="Repite tu contrasena"
+                placeholder="Repite tu Contraseña"
               />
             </div>
 

@@ -1,3 +1,5 @@
+import hmac
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -12,17 +14,24 @@ from app.database.models import (
     PasswordRecoveryCode,
     User,
 )
+from app.modules.auth.account_deletion import ACCOUNT_DELETION_GRACE_DAYS
 from app.modules.auth.schemas import (
+    AccountDeletionRequest,
+    AccountDeletionResponse,
     AuthResponse,
     EmailVerificationConfirmRequest,
     EmailVerificationConfirmResponse,
     EmailVerificationResendRequest,
     EmailVerificationResendResponse,
+    PasswordChangeRequest,
+    PasswordChangeResponse,
     PasswordRecoveryRequest,
     PasswordRecoveryRequestResponse,
     PasswordResetConfirmRequest,
     PasswordResetConfirmResponse,
+    ProfileUpdateRequest,
     RegisterResponse,
+    RevokeOtherSessionsResponse,
     UserLoginRequest,
     UserRegisterRequest,
     UserResponse,
@@ -42,6 +51,8 @@ from app.modules.auth.security import (
     verify_password,
     verify_session_token,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class CredentialsError(Exception):
@@ -68,6 +79,28 @@ class InvalidSessionError(Exception):
     pass
 
 
+class InvalidCurrentPasswordError(Exception):
+    pass
+
+
+class LocalPasswordUnavailableError(Exception):
+    pass
+
+
+class InvalidDeletionConfirmationError(Exception):
+    pass
+
+
+class AccountPendingDeletionError(Exception):
+    def __init__(self, deletion_scheduled_for: datetime):
+        super().__init__("Account is pending deletion")
+        self.deletion_scheduled_for = deletion_scheduled_for
+
+
+class AccountDeletionGraceExpiredError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class SessionTokens:
     access_token: str
@@ -86,6 +119,31 @@ def _user_response(user: User) -> UserResponse:
         is_active=user.is_active,
         email_verified=user.email_verified,
     )
+
+
+def update_profile(
+    request: ProfileUpdateRequest,
+    user: User,
+    session: Session,
+) -> UserResponse:
+    locked_user = session.exec(
+        select(User).where(User.id == user.id).with_for_update()
+    ).first()
+    if locked_user is None:
+        raise InvalidSessionError("Invalid session")
+
+    try:
+        locked_user.full_name = request.full_name
+        locked_user.updated_at = datetime.now(timezone.utc)
+        session.add(locked_user)
+        session.commit()
+        session.refresh(locked_user)
+    except Exception:
+        session.rollback()
+        raise
+
+    logger.info("auth.profile_updated user_id=%s", locked_user.id)
+    return _user_response(locked_user)
 
 
 def _create_auth_session(user: User, session: Session) -> SessionTokens:
@@ -221,13 +279,32 @@ def register_user(
     return response, tokens
 
 
-def authenticate_user(email: str, password: str, session: Session) -> User:
+def authenticate_user(
+    email: str,
+    password: str,
+    session: Session,
+    reactivate_account: bool = False,
+) -> User:
     # Keep the password check and session insert in the same reset-safe critical section.
     user = session.exec(
         select(User).where(User.email == email).with_for_update()
+        .execution_options(populate_existing=True)
     ).first()
     if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
         raise CredentialsError("Invalid credentials")
+    if user.deletion_scheduled_for is not None:
+        scheduled_for = _as_utc(user.deletion_scheduled_for)
+        if scheduled_for <= datetime.now(timezone.utc):
+            raise AccountDeletionGraceExpiredError(
+                "Account deletion grace period has expired"
+            )
+        if not reactivate_account:
+            raise AccountPendingDeletionError(scheduled_for)
+        user.deletion_requested_at = None
+        user.deletion_scheduled_for = None
+        user.is_active = True
+        user.updated_at = datetime.now(timezone.utc)
+        session.add(user)
     if not user.is_active:
         raise InactiveUserError("User is inactive")
     if not user.email_verified:
@@ -239,8 +316,15 @@ def login_user(
     request: UserLoginRequest, session: Session
 ) -> tuple[AuthResponse, SessionTokens]:
     email = request.email.strip().lower()
-    user = authenticate_user(email, request.password, session)
+    user = authenticate_user(
+        email,
+        request.password,
+        session,
+        reactivate_account=request.reactivate_account,
+    )
     tokens = _create_auth_session(user, session)
+    if request.reactivate_account:
+        logger.info("auth.account_reactivated user_id=%s", user.id)
     return _auth_response(user, tokens), tokens
 
 
@@ -258,9 +342,12 @@ def request_password_recovery(
     request: PasswordRecoveryRequest, session: Session
 ) -> PasswordRecoveryRequestResponse:
     email = request.email.strip().lower()
-    user = session.exec(select(User).where(User.email == email)).first()
+    user = session.exec(
+        select(User).where(User.email == email).with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
 
-    if not user or not user.is_active:
+    if not _can_recover_password(user):
         return PasswordRecoveryRequestResponse(message=_GENERIC_RECOVERY_MESSAGE)
 
     now = datetime.now(timezone.utc)
@@ -303,9 +390,10 @@ def confirm_password_reset(
     email = request.email.strip().lower()
     user = session.exec(
         select(User).where(User.email == email).with_for_update()
+        .execution_options(populate_existing=True)
     ).first()
 
-    if not user or not user.is_active:
+    if not _can_recover_password(user):
         raise InvalidRecoveryCodeError(_INVALID_CODE_MESSAGE)
 
     code_hash = hash_recovery_code(request.code)
@@ -349,6 +437,175 @@ def confirm_password_reset(
         raise
 
     return PasswordResetConfirmResponse(message="Password updated successfully.")
+
+
+def _revoke_other_auth_sessions(
+    user_id: int,
+    current_session_id: str,
+    now: datetime,
+    session: Session,
+) -> int:
+    other_sessions = session.exec(
+        select(AuthSession).where(
+            AuthSession.user_id == user_id,
+            AuthSession.id != current_session_id,
+            AuthSession.revoked_at.is_(None),  # type: ignore[union-attr]
+            AuthSession.expires_at > now,
+            AuthSession.absolute_expires_at > now,
+        )
+    ).all()
+    for auth_session in other_sessions:
+        auth_session.revoked_at = now
+        session.add(auth_session)
+    return len(other_sessions)
+
+
+def change_password(
+    request: PasswordChangeRequest,
+    user: User,
+    current_auth_session: AuthSession,
+    session: Session,
+) -> PasswordChangeResponse:
+    locked_user = session.exec(
+        select(User).where(User.id == user.id).with_for_update()
+    ).first()
+    if locked_user is None:
+        raise InvalidSessionError("Invalid session")
+    if not locked_user.hashed_password:
+        raise LocalPasswordUnavailableError(
+            "This account has no local password. Use password recovery."
+        )
+    if not verify_password(request.current_password, locked_user.hashed_password):
+        raise InvalidCurrentPasswordError("Current password is incorrect")
+
+    now = datetime.now(timezone.utc)
+    revoked_sessions = _revoke_other_auth_sessions(
+        locked_user.id,
+        current_auth_session.id,
+        now,
+        session,
+    )
+    try:
+        locked_user.hashed_password = hash_password(request.new_password)
+        locked_user.updated_at = now
+        session.add(locked_user)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    logger.info(
+        "auth.password_changed user_id=%s revoked_sessions=%s",
+        locked_user.id,
+        revoked_sessions,
+    )
+    return PasswordChangeResponse(
+        message="Password updated successfully.",
+        revoked_sessions=revoked_sessions,
+    )
+
+
+def revoke_other_auth_sessions(
+    user: User,
+    current_auth_session: AuthSession,
+    session: Session,
+) -> RevokeOtherSessionsResponse:
+    locked_user = session.exec(
+        select(User).where(User.id == user.id).with_for_update()
+    ).first()
+    if locked_user is None:
+        raise InvalidSessionError("Invalid session")
+
+    now = datetime.now(timezone.utc)
+    revoked_sessions = _revoke_other_auth_sessions(
+        locked_user.id,
+        current_auth_session.id,
+        now,
+        session,
+    )
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    logger.info(
+        "auth.other_sessions_revoked user_id=%s revoked_sessions=%s",
+        locked_user.id,
+        revoked_sessions,
+    )
+    return RevokeOtherSessionsResponse(
+        message="Other sessions revoked successfully.",
+        revoked_sessions=revoked_sessions,
+    )
+
+
+def request_account_deletion(
+    request: AccountDeletionRequest,
+    user: User,
+    session: Session,
+) -> AccountDeletionResponse:
+    locked_user = session.exec(
+        select(User).where(User.id == user.id).with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if locked_user is None:
+        raise InvalidSessionError("Invalid session")
+    if not locked_user.hashed_password:
+        raise LocalPasswordUnavailableError(
+            "This account has no local password. Use password recovery first."
+        )
+    if not verify_password(request.current_password, locked_user.hashed_password):
+        raise InvalidCurrentPasswordError("Current password is incorrect")
+
+    expected_confirmation = f"ELIMINAR {locked_user.email}"
+    if not hmac.compare_digest(
+        request.confirmation.strip().encode("utf-8"),
+        expected_confirmation.encode("utf-8"),
+    ):
+        logger.warning("auth.account_deletion_rejected user_id=%s", locked_user.id)
+        raise InvalidDeletionConfirmationError(
+            "Confirmation must exactly match the requested phrase"
+        )
+
+    now = datetime.now(timezone.utc)
+    requested_at = locked_user.deletion_requested_at or now
+    scheduled_for = locked_user.deletion_scheduled_for or (
+        now + timedelta(days=ACCOUNT_DELETION_GRACE_DAYS)
+    )
+    active_sessions = session.exec(
+        select(AuthSession).where(
+            AuthSession.user_id == locked_user.id,
+            AuthSession.revoked_at.is_(None),  # type: ignore[union-attr]
+        )
+    ).all()
+    try:
+        locked_user.is_active = False
+        locked_user.deletion_requested_at = requested_at
+        locked_user.deletion_scheduled_for = scheduled_for
+        locked_user.updated_at = now
+        session.add(locked_user)
+        for auth_session in active_sessions:
+            auth_session.revoked_at = now
+            session.add(auth_session)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    logger.info(
+        "auth.account_deletion_requested user_id=%s scheduled_for=%s revoked_sessions=%s",
+        locked_user.id,
+        scheduled_for.isoformat(),
+        len(active_sessions),
+    )
+    return AccountDeletionResponse(
+        message="Account closed. It can be reactivated during the grace period.",
+        deletion_requested_at=_as_utc(requested_at),
+        deletion_scheduled_for=_as_utc(scheduled_for),
+        grace_period_days=ACCOUNT_DELETION_GRACE_DAYS,
+        revoked_sessions=len(active_sessions),
+    )
 
 
 def confirm_email_verification(
@@ -397,6 +654,14 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+def _can_recover_password(user: User | None) -> bool:
+    if user is None:
+        return False
+    if user.deletion_scheduled_for is not None:
+        return _as_utc(user.deletion_scheduled_for) > datetime.now(timezone.utc)
+    return user.is_active
 
 
 def refresh_auth_session(

@@ -1,4 +1,5 @@
 import hmac
+import json
 from datetime import datetime, timezone
 
 from fastapi import (
@@ -15,38 +16,60 @@ from sqlmodel import Session
 from app.core.config import settings
 from app.database.models import AuthSession, User
 from app.database.session import get_session
+from app.modules.auth.account_deletion import ACCOUNT_DELETION_GRACE_DAYS
+from app.modules.auth.data_export import (
+    InvalidExportConfirmationError,
+    build_personal_data_export,
+)
 from app.modules.auth.dependencies import get_current_auth_session, get_current_user
 from app.modules.auth.schemas import (
+    AccountDeletionRequest,
+    AccountDeletionPolicyResponse,
+    AccountDeletionResponse,
     AuthResponse,
     EmailVerificationConfirmRequest,
     EmailVerificationConfirmResponse,
     EmailVerificationResendRequest,
     EmailVerificationResendResponse,
+    PasswordChangeRequest,
+    PasswordChangeResponse,
     PasswordRecoveryRequest,
     PasswordRecoveryRequestResponse,
     PasswordResetConfirmRequest,
     PasswordResetConfirmResponse,
+    PersonalDataExportRequest,
+    ProfileUpdateRequest,
     RegisterResponse,
+    RevokeOtherSessionsResponse,
     UserLoginRequest,
     UserRegisterRequest,
     UserResponse,
 )
 from app.modules.auth.service import (
+    AccountDeletionGraceExpiredError,
+    AccountPendingDeletionError,
     CredentialsError,
     EmailNotVerifiedError,
     InactiveUserError,
+    InvalidCurrentPasswordError,
+    InvalidDeletionConfirmationError,
     InvalidRecoveryCodeError,
     InvalidSessionError,
     InvalidVerificationCodeError,
+    LocalPasswordUnavailableError,
     SessionTokens,
+    change_password,
     confirm_email_verification,
     confirm_password_reset,
     login_user,
     refresh_auth_session,
     register_user,
+    request_account_deletion,
     request_password_recovery,
     resend_email_verification,
     revoke_auth_session,
+    revoke_other_auth_sessions,
+    update_profile,
 )
 
 router = APIRouter()
@@ -142,6 +165,23 @@ def login(
         return result
     except CredentialsError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
+    except AccountPendingDeletionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "account_pending_deletion",
+                "message": "Account is pending deletion. Confirm reactivation to continue.",
+                "deletion_scheduled_for": exc.deletion_scheduled_for.isoformat(),
+            },
+        ) from exc
+    except AccountDeletionGraceExpiredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail={
+                "code": "account_deletion_grace_expired",
+                "message": str(exc),
+            },
+        ) from exc
     except (InactiveUserError, EmailNotVerifiedError) as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
 
@@ -155,6 +195,96 @@ def me(current_user: User = Depends(get_current_user)) -> UserResponse:
         is_active=current_user.is_active,
         email_verified=current_user.email_verified,
     )
+
+
+@router.patch("/me", response_model=UserResponse)
+def update_me(
+    request: ProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> UserResponse:
+    return update_profile(request, current_user, session)
+
+
+@router.post("/data-export", response_class=Response)
+def export_personal_data(
+    request: PersonalDataExportRequest,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> Response:
+    try:
+        payload = build_personal_data_export(
+            current_user,
+            request.confirmation,
+            session,
+        )
+    except InvalidExportConfirmationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_export_confirmation",
+                "message": str(exc),
+                "field": "confirmation",
+            },
+        ) from exc
+
+    content = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    export_date = str(payload["generated_at"])[:10]
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "Content-Disposition": (
+                f'attachment; filename="finance-ready-personal-data-{export_date}.json"'
+            ),
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/account-deletion", response_model=AccountDeletionPolicyResponse)
+def account_deletion_policy(response: Response) -> AccountDeletionPolicyResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return AccountDeletionPolicyResponse(
+        enabled=settings.account_deletion_enabled,
+        grace_period_days=ACCOUNT_DELETION_GRACE_DAYS,
+    )
+
+
+@router.post(
+    "/account-deletion",
+    response_model=AccountDeletionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def close_account(
+    request: AccountDeletionRequest,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> AccountDeletionResponse:
+    if not settings.account_deletion_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Account deletion is currently disabled",
+        )
+    try:
+        result = request_account_deletion(request, current_user, session)
+    except InvalidSessionError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    except (InvalidCurrentPasswordError, InvalidDeletionConfirmationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LocalPasswordUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    _clear_auth_cookies(response)
+    return result
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -213,6 +343,36 @@ def password_recovery_confirm(
         return confirm_password_reset(request, session)
     except InvalidRecoveryCodeError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post("/password/change", response_model=PasswordChangeResponse)
+def password_change(
+    request: PasswordChangeRequest,
+    current_auth: tuple[User, AuthSession] = Depends(get_current_auth_session),
+    session: Session = Depends(get_session),
+) -> PasswordChangeResponse:
+    user, auth_session = current_auth
+    try:
+        return change_password(request, user, auth_session, session)
+    except InvalidCurrentPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LocalPasswordUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post("/sessions/revoke-others", response_model=RevokeOtherSessionsResponse)
+def revoke_other_sessions(
+    current_auth: tuple[User, AuthSession] = Depends(get_current_auth_session),
+    session: Session = Depends(get_session),
+) -> RevokeOtherSessionsResponse:
+    user, auth_session = current_auth
+    return revoke_other_auth_sessions(user, auth_session, session)
 
 
 @router.post(

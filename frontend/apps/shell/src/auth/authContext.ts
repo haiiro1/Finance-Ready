@@ -6,8 +6,9 @@ export type AuthContextType = {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, reactivateAccount?: boolean) => Promise<void>;
   logout: () => void;
+  updateUser: (user: AuthUser) => void;
 };
 
 export const AuthContext = createContext<AuthContextType | null>(null);

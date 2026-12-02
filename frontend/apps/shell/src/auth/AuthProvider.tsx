@@ -144,8 +144,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clearSession, refreshCurrentSession, user]);
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const response = await apiLogin({ email, password });
+    async (email: string, password: string, reactivateAccount = false) => {
+      const response = await apiLogin({
+        email,
+        password,
+        reactivate_account: reactivateAccount,
+      });
       applyAuthResponse(response);
     },
     [applyAuthResponse],
@@ -157,6 +161,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearSession();
     if (currentToken) void apiLogout(currentToken).catch(() => undefined);
   }, [clearSession, token]);
+
+  const updateUser = useCallback((nextUser: AuthUser) => {
+    setUser(nextUser);
+  }, []);
 
   const continueSession = useCallback(() => {
     void refreshCurrentSession().catch(clearSession);
@@ -171,6 +179,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         login,
         logout,
+        updateUser,
       }}
     >
       {children}

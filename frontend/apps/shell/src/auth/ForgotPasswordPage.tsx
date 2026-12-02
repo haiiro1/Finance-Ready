@@ -81,7 +81,7 @@ export function ForgotPasswordPage() {
               to="/reset-password"
               className="flex h-11 w-full items-center justify-center rounded-[10px] bg-primary text-sm font-bold text-primary-foreground transition-colors hover:opacity-90 active:translate-y-px"
             >
-              Ir a restablecer contrasena
+              Ir a restablecer Contraseña
             </Link>
 
             <p className="mt-5 text-center text-xs text-muted-foreground">
@@ -96,7 +96,7 @@ export function ForgotPasswordPage() {
         ) : (
           <form onSubmit={handleSubmit}>
             <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">
-              Recuperar contrasena
+              Recuperar Contraseña
             </h2>
             <p className="m-0 mb-6 leading-relaxed text-muted-foreground">
               Ingresa tu email y te enviaremos las instrucciones para recuperar tu acceso.

@@ -3,8 +3,18 @@
 // Datos de cuenta obtenidos de useAuth() — unicos datos reales disponibles.
 
 import { useRef } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { AccountDeletionPolicy } from '@finance-ready/shared-types';
+import { useNavigate } from 'react-router-dom';
 import { Card } from '@finance-ready/ui-kit';
+import {
+  changePassword,
+  closeAccount,
+  downloadPersonalData,
+  getAccountDeletionPolicy,
+  revokeOtherSessions,
+  updateProfile,
+} from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { FinancialCategoriesPanel } from './FinancialCategoriesPanel';
 
@@ -154,11 +164,10 @@ function SettingsNav({
             }}
             onClick={() => onChange(id)}
             onKeyDown={(e) => handleKeyDown(e, id)}
-            className={`h-9 shrink-0 rounded-lg px-3 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              active === id
+            className={`h-9 shrink-0 rounded-lg px-3 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id
                 ? 'bg-primary/10 text-primary'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
+              }`}
           >
             {label}
           </button>
@@ -181,11 +190,10 @@ function SettingsNav({
             }}
             onClick={() => onChange(id)}
             onKeyDown={(e) => handleKeyDown(e, id)}
-            className={`flex h-10 w-full items-center rounded-lg px-3 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              active === id
+            className={`flex h-10 w-full items-center rounded-lg px-3 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id
                 ? 'bg-primary/10 text-primary'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
+              }`}
           >
             {id === 'riesgo' ? (
               <span className="flex w-full items-center gap-2">
@@ -205,7 +213,78 @@ function SettingsNav({
 // ── Cuenta panel ──
 
 function CuentaPanel() {
-  const { user } = useAuth();
+  const { user, token, isLoading, updateUser } = useAuth();
+  const [fullName, setFullName] = React.useState(user?.full_name ?? '');
+  const [profileSubmitting, setProfileSubmitting] = React.useState(false);
+  const [profileError, setProfileError] = React.useState<string | null>(null);
+  const [profileSuccess, setProfileSuccess] = React.useState<string | null>(null);
+  const [showExportForm, setShowExportForm] = React.useState(false);
+  const [exportConfirmation, setExportConfirmation] = React.useState('');
+  const [exportSubmitting, setExportSubmitting] = React.useState(false);
+  const [exportError, setExportError] = React.useState<string | null>(null);
+  const [exportSuccess, setExportSuccess] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setFullName(user?.full_name ?? '');
+  }, [user?.full_name]);
+
+  async function handleProfileUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setProfileError(null);
+    setProfileSuccess(null);
+    if (!token) {
+      setProfileError('La sesion ya no es valida. Inicia sesion nuevamente.');
+      return;
+    }
+
+    setProfileSubmitting(true);
+    try {
+      const confirmedUser = await updateProfile(token, {
+        full_name: fullName.trim() || null,
+      });
+      updateUser(confirmedUser);
+      setFullName(confirmedUser.full_name ?? '');
+      setProfileSuccess(
+        confirmedUser.full_name ? 'Nombre actualizado correctamente.' : 'Nombre visible eliminado.',
+      );
+    } catch (error) {
+      setFullName(user?.full_name ?? '');
+      setProfileError(error instanceof Error ? error.message : 'No se pudo actualizar el perfil.');
+    } finally {
+      setProfileSubmitting(false);
+    }
+  }
+
+  async function handlePersonalDataExport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setExportError(null);
+    setExportSuccess(null);
+    if (!token) {
+      setExportError('La sesion ya no es valida. Inicia sesion nuevamente.');
+      return;
+    }
+
+    setExportSubmitting(true);
+    try {
+      await downloadPersonalData(token, { confirmation: exportConfirmation });
+      setExportConfirmation('');
+      setExportSuccess('Exportacion generada y descargada correctamente.');
+    } catch (error) {
+      setExportError(
+        error instanceof Error ? error.message : 'No se pudo generar la exportacion.',
+      );
+    } finally {
+      setExportSubmitting(false);
+    }
+  }
+
+  if (isLoading) {
+    return (
+      <Card className="p-4 lg:p-5" role="status">
+        Cargando perfil...
+      </Card>
+    );
+  }
 
   const displayName = user?.full_name?.trim() || 'Usuario';
   const email = user?.email ?? '';
@@ -222,7 +301,7 @@ function CuentaPanel() {
       <Card className="p-4 lg:p-5">
         <CardHeader
           title="Informacion de la cuenta"
-          description="Datos de tu perfil. Modificaciones requieren endpoint disponible."
+          description="Actualiza tu nombre visible. El correo y la identidad no se modifican."
         />
 
         {/* Avatar + name */}
@@ -245,9 +324,36 @@ function CuentaPanel() {
           </div>
         </div>
 
-        {/* Read-only fields */}
+        {/* Profile fields */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <ReadField label="Nombre completo" value={displayName} />
+          <form onSubmit={handleProfileUpdate} className="flex flex-col gap-1.5">
+            <label htmlFor="profile-full-name" className="text-xs font-bold text-foreground">
+              Nombre completo
+            </label>
+            <input
+              id="profile-full-name"
+              name="full_name"
+              type="text"
+              value={fullName}
+              onChange={(event) => setFullName(event.target.value)}
+              maxLength={120}
+              autoComplete="name"
+              aria-describedby="profile-full-name-help"
+              className="h-10 w-full rounded-lg border bg-background px-3 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <p id="profile-full-name-help" className="text-xs text-muted-foreground/70">
+                Opcional, maximo 120 caracteres.
+              </p>
+              <button
+                type="submit"
+                disabled={profileSubmitting}
+                className="h-8 shrink-0 rounded-lg bg-teal-600 px-3 text-xs font-bold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {profileSubmitting ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          </form>
           <ReadField label="Correo electronico" value={email} />
           <div className="flex flex-col gap-1.5">
             <label htmlFor="zona-horaria" className="text-xs font-bold text-foreground">
@@ -276,6 +382,16 @@ function CuentaPanel() {
             <p className="text-xs text-muted-foreground/70">Disponible con persistencia backend.</p>
           </div>
         </div>
+        {profileError && (
+          <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+            {profileError}
+          </p>
+        )}
+        {profileSuccess && (
+          <p role="status" className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+            {profileSuccess}
+          </p>
+        )}
       </Card>
 
       {/* Administracion de datos — neutral, fuera de zona de riesgo */}
@@ -286,17 +402,63 @@ function CuentaPanel() {
         />
         <SettingsRow
           label="Exportar todos mis datos"
-          description="Descarga un respaldo de tu informacion. Formato, alcance y autorizacion se definen con backend."
+          description="Descarga un JSON versionado con tus datos persistidos. No incluye secretos, sesiones ni auditoria interna."
         >
           <button
             type="button"
-            disabled
-            title="Proximamente"
-            className="h-9 shrink-0 rounded-lg border px-3 text-sm font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => {
+              setShowExportForm((visible) => !visible);
+              setExportError(null);
+              setExportSuccess(null);
+              setExportConfirmation('');
+            }}
+            aria-expanded={showExportForm}
+            className="h-9 shrink-0 rounded-lg border px-3 text-sm font-semibold text-foreground hover:bg-muted"
           >
-            Exportar
+            {showExportForm ? 'Cancelar' : 'Exportar'}
           </button>
         </SettingsRow>
+
+        {showExportForm && (
+          <form onSubmit={handlePersonalDataExport} className="rounded-lg border bg-muted/20 p-4">
+            <label htmlFor="export-confirmation" className="text-xs font-bold text-foreground">
+              Confirma tu correo para continuar
+            </label>
+            <p id="export-confirmation-help" className="mt-1 text-xs text-muted-foreground">
+              Escribe exactamente <span className="font-semibold text-foreground">{email}</span>.
+              El archivo se genera en el momento y no se almacena en el servidor.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input
+                id="export-confirmation"
+                type="email"
+                required
+                value={exportConfirmation}
+                onChange={(event) => setExportConfirmation(event.target.value)}
+                autoComplete="email"
+                aria-describedby="export-confirmation-help"
+                className="h-10 min-w-0 flex-1 rounded-lg border bg-background px-3 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              />
+              <button
+                type="submit"
+                disabled={exportSubmitting}
+                className="h-10 shrink-0 rounded-lg bg-teal-600 px-4 text-sm font-bold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {exportSubmitting ? 'Generando...' : 'Confirmar y descargar'}
+              </button>
+            </div>
+            {exportError && (
+              <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                {exportError}
+              </p>
+            )}
+            {exportSuccess && (
+              <p role="status" className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                {exportSuccess}
+              </p>
+            )}
+          </form>
+        )}
       </Card>
     </div>
   );
@@ -413,29 +575,158 @@ function CategoriasPanel() {
 // ── Seguridad panel ──
 
 function SeguridadPanel() {
-  const { user } = useAuth();
+  const { user, token, logout } = useAuth();
+  const navigate = useNavigate();
   const emailVerified = user?.email_verified ?? false;
+  const [showPasswordForm, setShowPasswordForm] = React.useState(false);
+  const [passwordSubmitting, setPasswordSubmitting] = React.useState(false);
+  const [passwordError, setPasswordError] = React.useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = React.useState<string | null>(null);
+
+  async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const currentPassword = (
+      form.elements.namedItem('current_password') as HTMLInputElement
+    ).value;
+    const newPassword = (form.elements.namedItem('new_password') as HTMLInputElement).value;
+    const newPasswordConfirmation = (
+      form.elements.namedItem('new_password_confirmation') as HTMLInputElement
+    ).value;
+
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    if (!token) {
+      setPasswordError('La sesion ya no es valida. Inicia sesion nuevamente.');
+      return;
+    }
+    if (newPassword !== newPasswordConfirmation) {
+      setPasswordError('Las Contraseñas nuevas no coinciden.');
+      return;
+    }
+
+    setPasswordSubmitting(true);
+    try {
+      const result = await changePassword(token, {
+        current_password: currentPassword,
+        new_password: newPassword,
+        new_password_confirmation: newPasswordConfirmation,
+      });
+      form.reset();
+      setPasswordSuccess(
+        result.revoked_sessions === 0
+          ? 'Contraseña actualizada. No habia otras sesiones activas.'
+          : `Contraseña actualizada. Se cerraron ${result.revoked_sessions} sesiones adicionales.`,
+      );
+    } catch (error) {
+      setPasswordError(
+        error instanceof Error ? error.message : 'No se pudo cambiar la Contraseña.',
+      );
+    } finally {
+      setPasswordSubmitting(false);
+    }
+  }
+
+  function recoverPassword() {
+    logout();
+    navigate('/forgot-password');
+  }
 
   return (
     <Card className="p-4 lg:p-5">
       <CardHeader
         title="Seguridad"
-        description="Capacidades de proteccion disponibles. Las acciones pendientes requieren endpoint y reautenticacion."
+        description="Actualiza tus credenciales y revisa las opciones de proteccion de la cuenta."
       />
 
       <SettingsRow
-        label="Contrasena"
-        description="El cambio de contrasena requiere reautenticacion y endpoint disponible. No se muestra fecha de ultimo cambio sin fuente real."
+        label="Contraseña"
+        description="Confirma tu Contraseña actual. La sesion actual se conserva y las demas se cierran."
       >
         <button
           type="button"
-          disabled
-          title="Proximamente"
-          className="h-9 shrink-0 rounded-lg border px-3 text-sm font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={() => {
+            setShowPasswordForm((visible) => !visible);
+            setPasswordError(null);
+            setPasswordSuccess(null);
+          }}
+          aria-expanded={showPasswordForm}
+          className="h-9 shrink-0 rounded-lg border px-3 text-sm font-semibold text-foreground hover:bg-muted"
         >
-          Cambiar
+          {showPasswordForm ? 'Cancelar' : 'Cambiar'}
         </button>
       </SettingsRow>
+
+      {showPasswordForm && (
+        <form
+          onSubmit={handlePasswordChange}
+          className="mb-4 rounded-lg border bg-muted/20 p-4"
+        >
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-xs font-bold text-foreground">
+              Contraseña actual
+              <input
+                name="current_password"
+                type="password"
+                required
+                autoComplete="current-password"
+                className="mt-1 h-10 w-full rounded-lg border bg-background px-3 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              />
+            </label>
+            <label className="text-xs font-bold text-foreground">
+              Nueva Contraseña
+              <input
+                name="new_password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                className="mt-1 h-10 w-full rounded-lg border bg-background px-3 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              />
+            </label>
+            <label className="text-xs font-bold text-foreground">
+              Confirmar Contraseña
+              <input
+                name="new_password_confirmation"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                className="mt-1 h-10 w-full rounded-lg border bg-background px-3 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+              />
+            </label>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Minimo 8 caracteres, una letra y un numero.
+          </p>
+          {passwordError && (
+            <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+              {passwordError}
+            </p>
+          )}
+          {passwordSuccess && (
+            <p role="status" className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+              {passwordSuccess}
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={passwordSubmitting}
+              className="h-9 rounded-lg bg-teal-600 px-4 text-sm font-bold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {passwordSubmitting ? 'Guardando...' : 'Guardar Contraseña'}
+            </button>
+            <button
+              type="button"
+              onClick={recoverPassword}
+              className="text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400"
+            >
+              No tengo una Contraseña local
+            </button>
+          </div>
+        </form>
+      )}
 
       <SettingsRow
         label="Verificacion de email"
@@ -469,10 +760,10 @@ function SeguridadPanel() {
 
       <SettingsRow
         label="Sesiones activas"
-        description="La gestion de sesiones requiere registro de dispositivos y endpoints de revocacion."
+        description="Puedes cerrar las demas sesiones desde Zona de riesgo. No se muestran dispositivos ni actividad sin datos reales."
       >
         <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-          Proximamente
+          Accion disponible
         </span>
       </SettingsRow>
 
@@ -542,6 +833,98 @@ function UmbralesPanel() {
 // ── Zona de riesgo panel ──
 
 function ZonaRiesgoPanel() {
+  const navigate = useNavigate();
+  const { user, token, logout } = useAuth();
+  const [sessionsSubmitting, setSessionsSubmitting] = React.useState(false);
+  const [sessionsError, setSessionsError] = React.useState<string | null>(null);
+  const [sessionsSuccess, setSessionsSuccess] = React.useState<string | null>(null);
+  const [showDeletionForm, setShowDeletionForm] = React.useState(false);
+  const [deletionPassword, setDeletionPassword] = React.useState('');
+  const [deletionConfirmation, setDeletionConfirmation] = React.useState('');
+  const [deletionSubmitting, setDeletionSubmitting] = React.useState(false);
+  const [deletionError, setDeletionError] = React.useState<string | null>(null);
+  const deletionPhrase = user ? `ELIMINAR ${user.email}` : '';
+  const [deletionPolicy, setDeletionPolicy] = React.useState<AccountDeletionPolicy | null>(null);
+  const [policyError, setPolicyError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    getAccountDeletionPolicy()
+      .then((policy) => { if (!cancelled) setDeletionPolicy(policy); })
+      .catch((error: unknown) => {
+        if (!cancelled) setPolicyError(error instanceof Error ? error.message : 'Cierre no disponible');
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function handleRevokeOtherSessions() {
+    if (
+      !window.confirm(
+        'Se cerraran todas las demas sesiones activas. Esta sesion permanecera abierta. Deseas continuar?',
+      )
+    ) {
+      return;
+    }
+    if (!token) {
+      setSessionsError('La sesion ya no es valida. Inicia sesion nuevamente.');
+      return;
+    }
+
+    setSessionsSubmitting(true);
+    setSessionsError(null);
+    setSessionsSuccess(null);
+    try {
+      const result = await revokeOtherSessions(token);
+      setSessionsSuccess(
+        result.revoked_sessions === 0
+          ? 'No habia otras sesiones activas.'
+          : `Se cerraron ${result.revoked_sessions} sesiones adicionales.`,
+      );
+    } catch (error) {
+      setSessionsError(
+        error instanceof Error ? error.message : 'No se pudieron cerrar las demas sesiones.',
+      );
+    } finally {
+      setSessionsSubmitting(false);
+    }
+  }
+
+  async function handleCloseAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!deletionPolicy?.enabled || deletionSubmitting) return;
+    if (!token || !user) {
+      setDeletionError('La sesion ya no es valida. Inicia sesion nuevamente.');
+      return;
+    }
+    if (
+      !window.confirm(
+        'Tu acceso se bloqueara ahora y todas tus sesiones se cerraran. Tendras 14 dias para reactivar la cuenta. Deseas continuar?',
+      )
+    ) {
+      return;
+    }
+
+    setDeletionSubmitting(true);
+    setDeletionError(null);
+    try {
+      const result = await closeAccount(token, {
+        current_password: deletionPassword,
+        confirmation: deletionConfirmation,
+      });
+      logout();
+      navigate('/login', {
+        replace: true,
+        state: { accountDeletionScheduledFor: result.deletion_scheduled_for },
+      });
+    } catch (error) {
+      setDeletionError(
+        error instanceof Error ? error.message : 'No se pudo cerrar la cuenta.',
+      );
+    } finally {
+      setDeletionSubmitting(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <Card className="border-rose-200 p-4 dark:border-rose-900/60 lg:p-5">
@@ -552,39 +935,111 @@ function ZonaRiesgoPanel() {
         />
 
         <SettingsRow
-          label="Cerrar todas las sesiones"
-          description="Invalida todos los tokens activos excepto la sesion actual. Requiere endpoint de revocacion masiva y confirmacion explicita."
+          label="Cerrar las demas sesiones"
+          description="Invalida las otras sesiones activas de tu cuenta y conserva esta sesion."
         >
           <button
             type="button"
-            disabled
-            title="Proximamente"
-            className="h-9 shrink-0 rounded-lg border px-3 text-sm font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={handleRevokeOtherSessions}
+            disabled={sessionsSubmitting}
+            className="h-9 shrink-0 rounded-lg border px-3 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Cerrar sesiones
+            {sessionsSubmitting ? 'Cerrando...' : 'Cerrar sesiones'}
           </button>
         </SettingsRow>
 
+        {sessionsError && (
+          <p role="alert" className="py-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+            {sessionsError}
+          </p>
+        )}
+        {sessionsSuccess && (
+          <p role="status" className="py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+            {sessionsSuccess}
+          </p>
+        )}
+
         <SettingsRow
           label="Eliminar cuenta"
-          description="Esta accion es irreversible. Requiere reautenticacion, confirmacion por escrito, cascada de datos, retension definida y auditoria."
+          description="Cierra el acceso de inmediato. Puedes reactivar la cuenta durante 14 dias; al vencer el plazo comienza la eliminacion definitiva."
           isLast
           labelClass="text-rose-600 dark:text-rose-400"
         >
           <button
             type="button"
-            disabled
-            title="No disponible — requiere backend, reautenticacion y politica de eliminacion"
-            className="h-9 shrink-0 rounded-lg bg-rose-600 px-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={() => {
+              setShowDeletionForm((visible) => !visible);
+              setDeletionPassword('');
+              setDeletionConfirmation('');
+              setDeletionError(null);
+            }}
+            aria-expanded={showDeletionForm}
+            disabled={!deletionPolicy?.enabled || deletionSubmitting}
+            className="h-9 shrink-0 rounded-lg bg-rose-600 px-3 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Eliminar cuenta
+            {showDeletionForm ? 'Cancelar' : 'Eliminar cuenta'}
           </button>
         </SettingsRow>
+
+        {(!deletionPolicy?.enabled || policyError) && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {policyError ?? (deletionPolicy ? 'El cierre de cuentas aun no esta habilitado.' : 'Consultando disponibilidad...')}
+          </p>
+        )}
+        {showDeletionForm && deletionPolicy?.enabled && (
+          <form onSubmit={handleCloseAccount} className="rounded-lg border border-rose-200 bg-rose-50/50 p-4 dark:border-rose-900/60 dark:bg-rose-950/20">
+            <p className="m-0 text-sm font-semibold text-rose-700 dark:text-rose-300">
+              Se cerraran todas las sesiones ahora. Los datos se conservaran sin acceso durante 14
+              dias. Al vencer el plazo ya no podras recuperarlos y se eliminaran definitivamente.
+            </p>
+            <label htmlFor="deletion-password" className="mt-4 block text-xs font-bold text-foreground">
+              Contraseña actual
+            </label>
+            <input
+              id="deletion-password"
+              type="password"
+              required
+              value={deletionPassword}
+              onChange={(event) => setDeletionPassword(event.target.value)}
+              autoComplete="current-password"
+              className="mt-1 h-10 w-full rounded-lg border bg-background px-3 text-sm outline-none focus:border-rose-600 focus:ring-2 focus:ring-rose-600/20"
+            />
+            <label htmlFor="deletion-confirmation" className="mt-4 block text-xs font-bold text-foreground">
+              Confirmacion escrita
+            </label>
+            <p id="deletion-confirmation-help" className="mt-1 text-xs text-muted-foreground">
+              Escribe exactamente{' '}
+              <span className="font-semibold text-foreground">{deletionPhrase}</span>.
+            </p>
+            <input
+              id="deletion-confirmation"
+              type="text"
+              required
+              value={deletionConfirmation}
+              onChange={(event) => setDeletionConfirmation(event.target.value)}
+              aria-describedby="deletion-confirmation-help"
+              autoComplete="off"
+              className="mt-2 h-10 w-full rounded-lg border bg-background px-3 text-sm outline-none focus:border-rose-600 focus:ring-2 focus:ring-rose-600/20"
+            />
+            {deletionError && (
+              <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                {deletionError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={deletionSubmitting || deletionConfirmation !== deletionPhrase}
+              className="mt-4 h-10 rounded-lg bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {deletionSubmitting ? 'Cerrando cuenta...' : 'Cerrar cuenta y comenzar plazo'}
+            </button>
+          </form>
+        )}
       </Card>
 
       <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/25 dark:text-rose-400">
-        Las acciones de esta seccion estan deshabilitadas hasta que existan: reautenticacion,
-        confirmacion explicita de consecuencias, manejo de datos relacionados y auditoria.
+        Durante el periodo de gracia puedes reactivar la cuenta iniciando sesion y confirmando la
+        reactivacion. Una vez vencido y ejecutada la purga, no existe recuperacion automatica.
       </div>
     </div>
   );
@@ -638,9 +1093,8 @@ function SettingsRow({
 }) {
   return (
     <div
-      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${
-        isLast ? '' : 'border-b border-border'
-      }`}
+      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${isLast ? '' : 'border-b border-border'
+        }`}
     >
       <div className="min-w-0 flex-1">
         <p className={`text-sm font-bold ${labelClass || 'text-foreground'}`}>{label}</p>
@@ -668,9 +1122,8 @@ function ThresholdRow({
 }) {
   return (
     <div
-      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${
-        isLast ? '' : 'border-b border-border'
-      }`}
+      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${isLast ? '' : 'border-b border-border'
+        }`}
     >
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold text-foreground">{label}</p>
@@ -703,14 +1156,12 @@ function StaticSwitch({ on }: { on: boolean }) {
       aria-checked={on}
       aria-disabled="true"
       aria-label="No disponible aun"
-      className={`pointer-events-none relative h-6 w-11 rounded-full opacity-50 ${
-        on ? 'bg-primary' : 'bg-muted-foreground/30'
-      }`}
+      className={`pointer-events-none relative h-6 w-11 rounded-full opacity-50 ${on ? 'bg-primary' : 'bg-muted-foreground/30'
+        }`}
     >
       <span
-        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-          on ? 'translate-x-5' : 'translate-x-0.5'
-        }`}
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-0.5'
+          }`}
       />
     </div>
   );

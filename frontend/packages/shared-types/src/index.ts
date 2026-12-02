@@ -559,6 +559,32 @@ export type AuthUser = {
   email_verified: boolean;
 };
 
+export type ProfileUpdateRequest = {
+  full_name: string | null;
+};
+
+export type PersonalDataExportRequest = {
+  confirmation: string;
+};
+
+export type AccountDeletionRequest = {
+  current_password: string;
+  confirmation: string;
+};
+
+export type AccountDeletionPolicy = {
+  enabled: boolean;
+  grace_period_days: number;
+};
+
+export type AccountDeletionResponse = {
+  message: string;
+  deletion_requested_at: string;
+  deletion_scheduled_for: string;
+  grace_period_days: number;
+  revoked_sessions: number;
+};
+
 export type AuthResponse = {
   access_token: string;
   token_type: 'bearer';
@@ -571,6 +597,7 @@ export type AuthResponse = {
 export type LoginRequest = {
   email: string;
   password: string;
+  reactivate_account?: boolean;
 };
 
 export type RegisterRequest = {
@@ -599,6 +626,22 @@ export type PasswordResetConfirmRequest = {
 
 export type PasswordResetConfirmResponse = {
   message: string;
+};
+
+export type PasswordChangeRequest = {
+  current_password: string;
+  new_password: string;
+  new_password_confirmation: string;
+};
+
+export type PasswordChangeResponse = {
+  message: string;
+  revoked_sessions: number;
+};
+
+export type RevokeOtherSessionsResponse = {
+  message: string;
+  revoked_sessions: number;
 };
 
 export type RegisterResponse = {
