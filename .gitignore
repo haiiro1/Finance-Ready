@@ -191,8 +191,8 @@ dist/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
-/docs/hu-numbering.md
-/docs/planificacion/
+# Documentation is maintained locally and is not published to Git.
+/docs/
 .env.dev
 /.agents
 /graphify-out/

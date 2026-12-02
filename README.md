@@ -9,8 +9,9 @@ qué debe, cuándo, a quién y cómo los compromisos futuros afectan su capacida
 
 ## Documentación
 
-- [Arquitectura](docs/architecture.md) — stack, dominios, infraestructura y reglas arquitectónicas.
-- [Setup local](docs/local-setup.md) — guía paso a paso para Docker, backend local y frontend local.
+La carpeta `docs/` se mantiene localmente y está excluida de Git por decisión del proyecto.
+Las copias locales incluyen arquitectura, setup, contratos financieros, planificación,
+exportación de datos y eliminación de cuentas. No se incluyen en nuevos clones.
 
 ## Estado actual
 
@@ -22,6 +23,10 @@ El proyecto tiene una base funcional con:
 - Backend FastAPI modular con healthcheck.
 - Frontend Vite React TypeScript en `apps/shell`.
 - Carpetas preparadas para microfrontends por dominio.
+- Persistencia financiera de instituciones, cuentas, tarjetas, ciclos, movimientos y préstamos.
+- Sesiones revocables, edición de nombre, cambio de contraseña y exportación JSON personal.
+- Cierre de cuenta con 14 días de gracia y purga periódica opcional; deshabilitado por defecto.
+- Dashboard, suscripciones y reportes mantienen datos de demostración.
 
 ## Estructura
 
@@ -41,6 +46,7 @@ Finance-Ready/
 │   │       ├── loans/
 │   │       ├── notifications/
 │   │       ├── reports/
+│   │       ├── settings/
 │   │       ├── subscriptions/
 │   │       └── transactions/
 │   ├── migrations/
@@ -64,7 +70,7 @@ Finance-Ready/
 │   ├── Dockerfile
 │   ├── package.json
 │   └── pnpm-workspace.yaml
-├── docs/
+├── docs/                       # Documentación local ignorada por Git
 │   ├── architecture.md
 │   └── local-setup.md
 └── docker-compose.yml
@@ -97,7 +103,8 @@ Healthcheck:   http://localhost:8000/api/v1/health
 PostgreSQL:    localhost:5432
 ```
 
-Para setup backend local o frontend local, ver [docs/local-setup.md](docs/local-setup.md).
+Para setup backend local o frontend local, consultar la copia local de `docs/local-setup.md`,
+si está disponible.
 
 ## Comandos Make
 
