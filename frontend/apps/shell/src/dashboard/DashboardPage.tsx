@@ -1,225 +1,159 @@
-import type { SVGProps } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import type { CurrencyCode, DashboardNextInstallment, FinancialDashboard } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
 import { usePageTitle } from '../landing/usePageTitle';
-import {
-  DEMO_METRICS,
-  DEMO_DUE_ITEMS,
-  DEMO_TIMELINE,
-  DEMO_BANKS,
-  type PillVariant,
-  type DueDateStatus,
-  type DemoBankItem,
-} from './dashboardDemoData';
+import { formatMoney } from '../transactions/money';
+import { DashboardApiError, getDashboard } from './dashboardApi';
 
 export function DashboardPage() {
-  const { user } = useAuth();
-  const displayName = user?.full_name ?? user?.email?.split('@')[0] ?? 'usuario';
-  usePageTitle("Dashboard • Finance Ready");
+  const { user, token } = useAuth();
+  usePageTitle('Dashboard • Finance Ready');
+  if (!user || !token) return <p role="alert">Inicia sesión para consultar tu resumen.</p>;
+  return <DashboardWorkspace key={user.id} token={token}
+    name={user.full_name ?? user.email.split('@')[0] ?? 'usuario'} />;
+}
 
+function DashboardWorkspace({ token, name }: { token: string; name: string }) {
+  const { logout } = useAuth();
+  const [data, setData] = useState<FinancialDashboard | null>(null);
+  const [error, setError] = useState<DashboardApiError | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const tokenRef = useRef(token);
+  useEffect(() => { tokenRef.current = token; }, [token]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setData(null);
+    setError(null);
+    getDashboard(tokenRef.current, controller.signal)
+      .then((response) => { if (!controller.signal.aborted) setData(response); })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setError(failure instanceof DashboardApiError
+          ? failure : new DashboardApiError('No se pudo cargar el resumen.', null));
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt]);
+
+  const retry = () => setAttempt((value) => value + 1);
   return (
-    <div className="flex flex-col gap-6">
-      {/* Demo banner */}
-      <div
-        role="status"
-        className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
-      >
-        Vista de composicion — Los datos mostrados son de demostracion y no reflejan informacion
-        financiera real.
-      </div>
-
-      {/* Hero */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <div className="flex flex-col gap-6" aria-busy={loading}>
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Hola, {displayName}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Aqui encontraras tu resumen financiero cuando los modulos esten conectados.
-          </p>
+          <h2 className="text-2xl font-bold">Hola, {name}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Resumen de tus datos financieros registrados.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled
-            title="Proximamente"
-            className="flex h-9 items-center rounded-lg border px-3 text-sm font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Agregar banco
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Proximamente"
-            className="flex h-9 items-center rounded-lg border px-3 text-sm font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Registrar ingreso
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Proximamente"
-            className="flex h-9 items-center rounded-lg border border-transparent bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            Crear deuda
-          </button>
+          <Link className="rounded-lg border px-3 py-2 text-sm font-semibold" to="/finanzas">Registrar ingreso o gasto</Link>
+          <Link className="rounded-lg border px-3 py-2 text-sm font-semibold" to="/bancos-tarjetas">Administrar productos</Link>
+          <Link className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground" to="/prestamos-deudas">Crear obligación</Link>
+          <button type="button" disabled={loading} onClick={retry} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">Actualizar resumen</button>
         </div>
-      </div>
-
-      {/* Metrics — 4 cols desktop, 2 tablet, 1 mobile */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        {DEMO_METRICS.map((metric) => (
-          <MetricCard key={metric.label} {...metric} />
-        ))}
-      </div>
-
-      {/* Two-column layout: dues + banks */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.55fr_0.9fr]">
-        {/* Upcoming dues */}
-        <Card className="p-4 lg:p-5">
-          <h3 className="mb-4 text-xs font-extrabold uppercase tracking-[.04em] text-muted-foreground">
-            Proximos vencimientos
-          </h3>
-          <div className="divide-y divide-border">
-            {DEMO_DUE_ITEMS.map((item) => (
-              <DueRow key={item.id} {...item} />
-            ))}
-          </div>
-          {/* Timeline — horizontal scroll local */}
-          <div className="mt-4 flex gap-2.5 overflow-x-auto pb-1" aria-label="Linea temporal">
-            {DEMO_TIMELINE.map((t) => (
-              <TimelineCard key={t.id} {...t} />
-            ))}
-          </div>
+      </header>
+      {loading ? <p role="status">Cargando datos confirmados...</p> : null}
+      {error ? (
+        <Card className="p-4">
+          <p role="alert">{error.message}</p>
+          <button type="button" onClick={retry} className="mt-3 rounded-lg border px-3 py-2 text-sm">Reintentar</button>
+          {error.status === 401 ? <button type="button" onClick={logout} className="ml-3 rounded-lg border px-3 py-2 text-sm">Iniciar sesión</button> : null}
         </Card>
-
-        {/* Banks & products */}
-        <Card className="p-4 lg:p-5">
-          <h3 className="mb-4 text-xs font-extrabold uppercase tracking-[.04em] text-muted-foreground">
-            Bancos y productos
-          </h3>
-          <div className="flex flex-col gap-3">
-            {DEMO_BANKS.map((bank) => (
-              <BankItem key={bank.id} {...bank} />
-            ))}
+      ) : null}
+      {data ? (
+        <>
+          <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+            <p>Período: <time dateTime={data.from_date}>{data.from_date}</time> a <time dateTime={data.to_date}>{data.to_date}</time> · Zona: {data.timezone}</p>
+            <p>Corte de posiciones: {data.cutoff_on}. Generado: {data.generated_at}.</p>
+            <p className="text-xs text-muted-foreground">Posiciones y obligaciones de productos no archivados. El resultado y flujo incluyen el libro del período. Las monedas se mantienen separadas, sin conversión.</p>
           </div>
-        </Card>
-      </div>
+          {Object.keys(data.errors).length > 0 ? (
+            <p role="alert" className="rounded-lg border border-amber-500/40 p-3 text-sm">
+              Resumen parcial: los bloques con error no tienen datos confirmados. Reintentar reemplaza todo el resumen para mantener el mismo corte.
+            </p>
+          ) : null}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Block title="Posición de cuentas" error={data.errors.accounts} onRetry={retry}>
+              {data.accounts?.length ? data.accounts.map((row) => (
+                <div key={row.currency} className="border-b py-3 last:border-0">
+                  <p className="font-semibold">{row.currency}: {formatMoney(row.position, row.currency, data.locale)}</p>
+                  <p className="text-xs text-muted-foreground">{row.account_count} cuentas · apertura más movimientos hasta el corte</p>
+                </div>
+              )) : <Empty to="/bancos-tarjetas">No hay cuentas activas al corte. Administrar cuentas.</Empty>}
+            </Block>
+            <Block title="Resultado y flujo del período" error={data.errors.activity} onRetry={retry}>
+              {data.activity?.groups.some((row) => row.event_count > 0) ? data.activity.groups.map((row) => (
+                <div key={row.currency} className="border-b py-3 last:border-0">
+                  <h4 className="font-semibold">{row.currency}</h4>
+                  <dl className="mt-2 grid gap-1 text-sm">
+                    <Amount label="Ingresos adquiridos" amount={row.income} currency={row.currency} locale={data.locale} />
+                    <Amount label="Gastos adquiridos" amount={row.expense} currency={row.currency} locale={data.locale} />
+                    <Amount label="Resultado neto" amount={row.result_net} currency={row.currency} locale={data.locale} />
+                    <Amount label="Entradas de caja" amount={row.cash_inflow} currency={row.currency} locale={data.locale} />
+                    <Amount label="Salidas de caja" amount={row.cash_outflow} currency={row.currency} locale={data.locale} />
+                    <Amount label="Variación de caja" amount={row.cash_variation} currency={row.currency} locale={data.locale} />
+                  </dl>
+                </div>
+              )) : <Empty to="/finanzas">No hay movimientos registrados en este período. Ir a Finanzas.</Empty>}
+            </Block>
+            <Block title="Obligaciones de tarjetas de crédito" error={data.errors.cards} onRetry={retry}>
+              {data.cards?.length ? data.cards.map((row) => (
+                <div key={row.currency} className="border-b py-3 last:border-0">
+                  <p className="font-semibold">{row.currency}: {formatMoney(row.obligation, row.currency, data.locale)}</p>
+                  <p className="text-xs text-muted-foreground">{row.book_count} libros · obligaciones positivas registradas, sin compensar otras tarjetas</p>
+                  <p className="text-sm">Saldos a favor separados: {formatMoney(row.credit_balance, row.currency, data.locale)}</p>
+                  {row.next_due_on && row.next_due_obligation !== null ? (
+                    <p className="mt-2 text-sm">{row.next_due_on < data.cutoff_on ? 'Vencimiento pendiente atrasado' : 'Próximo vencimiento pendiente'}: {row.next_due_on} · {formatMoney(row.next_due_obligation, row.currency, data.locale)}</p>
+                  ) : <p className="mt-2 text-sm">Sin ciclos con obligación positiva pendiente.</p>}
+                </div>
+              )) : <Empty to="/bancos-tarjetas">No hay libros de crédito activos. Administrar tarjetas.</Empty>}
+              <p className="mt-3 text-xs text-muted-foreground">Incluye el total registrado de compras en cuotas, también en ciclos futuros. No estima cupo disponible ni pago mínimo.</p>
+            </Block>
+            <Block title="Préstamos: capital y próximas cuotas" error={data.errors.loans} onRetry={retry}>
+              {data.loans?.length ? data.loans.map((row) => (
+                <div key={row.currency} className="border-b py-3 last:border-0">
+                  <h4 className="font-semibold">{row.currency}</h4>
+                  <dl className="mt-2 grid gap-1 text-sm">
+                    <Amount label="Capital por pagar" amount={row.payable_principal} currency={row.currency} locale={data.locale} />
+                    <Amount label="Capital por cobrar" amount={row.receivable_principal} currency={row.currency} locale={data.locale} />
+                  </dl>
+                  <NextInstallment title="Próxima cuota por pagar" item={row.next_payable} currency={row.currency} locale={data.locale} />
+                  <NextInstallment title="Próxima cuota por cobrar" item={row.next_receivable} currency={row.currency} locale={data.locale} />
+                </div>
+              )) : <Empty to="/prestamos-deudas">No hay préstamos activos o pagados. Crear una obligación.</Empty>}
+              <p className="mt-3 text-xs text-muted-foreground">Cuotas según los calendarios actuales persistidos. La cuota puede incluir costos; no equivale al capital pendiente.</p>
+            </Block>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
 
-// ── Sub-components ──
-
-function MetricCard({ label, value, pill, pillVariant }: {
-  label: string;
-  value: string;
-  pill: string;
-  pillVariant: PillVariant;
+function Block({ title, error, onRetry, children }: {
+  title: string; error?: string; onRetry: () => void; children: ReactNode;
 }) {
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-xs font-semibold text-muted-foreground">{label}</p>
-        <Pill variant={pillVariant}>{pill}</Pill>
-      </div>
-      <p className="mt-2 text-2xl font-bold tracking-tight text-foreground">{value}</p>
+    <Card className="p-4 lg:p-5">
+      <h3 className="text-base font-bold">{title}</h3>
+      {error ? <div className="mt-3"><p role="alert">{error}</p><button type="button" onClick={onRetry} className="mt-2 rounded-lg border px-3 py-2 text-sm">Reintentar resumen</button></div> : children}
     </Card>
   );
 }
 
-function Pill({ variant, children }: { variant: PillVariant; children: React.ReactNode }) {
-  const styles: Record<PillVariant, string> = {
-    neutral: 'bg-muted text-muted-foreground',
-    success: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
-    warning: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
-    danger: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300',
-  };
-  return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${styles[variant]}`}>
-      {children}
-    </span>
-  );
+function Amount({ label, amount, currency, locale }: { label: string; amount: string; currency: CurrencyCode; locale: string }) {
+  return <div className="flex flex-wrap justify-between gap-2"><dt>{label}</dt><dd className="font-semibold">{formatMoney(amount, currency, locale)}</dd></div>;
 }
 
-function DueRow({ name, context, dueDate, amount, status }: {
-  name: string;
-  context: string;
-  dueDate: string;
-  amount: string;
-  status: DueDateStatus;
+function Empty({ to, children }: { to: string; children: ReactNode }) {
+  return <p className="mt-3 text-sm text-muted-foreground"><Link to={to} className="underline">{children}</Link></p>;
+}
+
+function NextInstallment({ title, item, currency, locale }: {
+  title: string; item: DashboardNextInstallment | null; currency: CurrencyCode; locale: string;
 }) {
-  const amountColor: Record<DueDateStatus, string> = {
-    neutral: 'text-foreground',
-    warning: 'text-amber-600 dark:text-amber-400',
-    danger: 'text-rose-600 dark:text-rose-400',
-  };
-  return (
-    <div className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-3 first:pt-0 last:pb-0">
-      <div className="min-w-0">
-        <p className="truncate text-sm font-semibold text-foreground">{name}</p>
-        <p className="text-xs text-muted-foreground">{context}</p>
-      </div>
-      <p className="shrink-0 text-xs text-muted-foreground">{dueDate}</p>
-      <p className={`shrink-0 text-sm font-bold ${amountColor[status]}`}>{amount}</p>
-    </div>
-  );
-}
-
-function TimelineCard({ dateLabel, name, status }: {
-  dateLabel: string;
-  name: string;
-  status: DueDateStatus;
-}) {
-  const nameColor: Record<DueDateStatus, string> = {
-    neutral: 'text-muted-foreground',
-    warning: 'text-amber-600 dark:text-amber-400',
-    danger: 'text-rose-600 dark:text-rose-400',
-  };
-  return (
-    <div className="min-w-[130px] flex-none rounded-lg border bg-muted/40 p-3">
-      <p className="text-xs font-bold text-foreground">{dateLabel}</p>
-      <p className={`mt-0.5 text-xs ${nameColor[status]}`}>{name}</p>
-    </div>
-  );
-}
-
-function BankItem({ institution, productType, valueLabel, value, usagePct, usageLabel }: DemoBankItem) {
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border p-3">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold text-foreground">{institution}</p>
-        <p className="text-xs text-muted-foreground">{productType}</p>
-        {usagePct !== null && usageLabel !== null && (
-          <div className="mt-2">
-            <p className="mb-1 text-xs text-muted-foreground/70">{usageLabel}</p>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-primary transition-all"
-                style={{ width: `${usagePct}%` }}
-                role="meter"
-                aria-label={`${usagePct}% de ${usageLabel}`}
-                aria-valuenow={usagePct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-      <div className="shrink-0 text-right">
-        <p className="text-xs text-muted-foreground">{valueLabel}</p>
-        <p className="mt-0.5 text-sm font-bold text-foreground">{value}</p>
-      </div>
-    </div>
-  );
-}
-
-// ── Inline icons ──
-
-export function SearchIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.35-4.35" />
-    </svg>
-  );
+  return item ? <p className="mt-2 text-sm">{title}: <Link to="/prestamos-deudas" className="underline">{item.loan_name}</Link> · {item.due_on} · {formatMoney(item.remaining_amount, currency, locale)}{item.overdue ? ' · Vencida' : ''}</p>
+    : <p className="mt-2 text-sm">{title}: sin cuota pendiente conocida.</p>;
 }

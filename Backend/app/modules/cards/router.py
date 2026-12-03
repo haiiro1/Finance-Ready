@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import Session
 
 from app.database.models import User
@@ -48,7 +50,28 @@ from app.modules.transactions.schemas import (
     EventResponse,
 )
 
+from app.modules.transactions import operational
+from app.modules.transactions.read_schemas import CardObligation
+
 router = APIRouter()
+
+
+@router.get("/{card_id}/currency-books/{book_id}/obligation", response_model=CardObligation)
+def get_card_obligation(
+    card_id: int,
+    book_id: int,
+    response: Response,
+    cutoff: date | None = Query(default=None),
+    cycle_id: int | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+) -> CardObligation:
+    response.headers["Cache-Control"] = "no-store"
+    return operational.card_obligation(
+        session, current_user.id, card_id, book_id,
+        operational.resolve_cutoff(session, current_user.id, cutoff), cycle_id, include_archived,
+    )
 
 
 def _domain_error(
