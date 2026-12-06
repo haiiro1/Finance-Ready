@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -25,6 +26,7 @@ from app.modules.transactions.ledger import (
     event_response,
     idempotent_event,
     payload_hash,
+    reverse_event,
 )
 from app.modules.transactions.models import (
     AccountPosting,
@@ -34,12 +36,14 @@ from app.modules.transactions.models import (
     ResultPosting,
 )
 from app.modules.transactions.schemas import (
+    CardCashAdvanceCreate,
     CardPaymentCreate,
     CardPurchaseCreate,
     EventResponse,
     LoanDisbursementCreate,
     LoanPaymentCreate,
     LoanPrepaymentCreate,
+    ReverseRequest,
     validate_scale,
 )
 
@@ -247,6 +251,82 @@ def create_card_purchase(
     if existing is not None:
         return event_response(session, existing)
     book = _owned_active_book(session, user_id, card_id, data.card_currency_book_id)
+    active_category(session, user_id, data.category_id, "expense")
+
+    def add_principal(event: FinancialEvent) -> None:
+        session.add(
+            ResultPosting(
+                user_id=user_id,
+                event_id=event.id,
+                category_id=data.category_id,
+                type="expense",
+                direction="increase",
+                component="purchase",
+                amount=data.billed_amount,
+                currency=book.currency,
+            )
+        )
+
+    return _create_card_charge(
+        session, user_id, book, data, fingerprint,
+        kind="card_purchase", principal=data.billed_amount,
+        principal_field="billed_amount", add_principal=add_principal,
+    )
+
+
+def create_card_cash_advance(
+    session: Session, user_id: int, card_id: int, data: CardCashAdvanceCreate
+) -> EventResponse:
+    """Card debt increases in installments and the cash enters an own account.
+
+    The principal is neither income nor expense; only interest and fees are expenses.
+    """
+    fingerprint = payload_hash({"card_id": card_id, **data.model_dump(mode="json")})
+    existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
+    if existing is not None:
+        return event_response(session, existing)
+    book = _owned_active_book(session, user_id, card_id, data.card_currency_book_id)
+    account = active_account(session, user_id, data.account_id)
+    if account.currency != book.currency:
+        raise InvalidEventValueError(
+            "currency_mismatch",
+            "Account and card book must use the same currency",
+            "account_id",
+        )
+
+    def add_principal(event: FinancialEvent) -> None:
+        session.add(
+            AccountPosting(
+                user_id=user_id,
+                event_id=event.id,
+                account_id=account.id,
+                direction="inflow",
+                amount=data.amount,
+                currency=book.currency,
+            )
+        )
+
+    return _create_card_charge(
+        session, user_id, book, data, fingerprint,
+        kind="card_cash_advance", principal=data.amount,
+        principal_field="amount", add_principal=add_principal,
+    )
+
+
+def _create_card_charge(
+    session: Session,
+    user_id: int,
+    book: CardCurrencyBook,
+    data: CardPurchaseCreate | CardCashAdvanceCreate,
+    fingerprint: str,
+    *,
+    kind: str,
+    principal: Decimal,
+    principal_field: str,
+    add_principal: Callable[[FinancialEvent], None],
+) -> EventResponse:
+    original_amount = getattr(data, "original_amount", None)
+    original_currency = getattr(data, "original_currency", None)
     if book.book_type != "credit":
         raise EventStateError(
             "credit_book_required", "Purchases in installments require a credit book"
@@ -260,22 +340,21 @@ def create_card_purchase(
             "Purchase date cannot be after the first cycle closing date",
             "occurred_on",
         )
-    amounts = [data.billed_amount, data.interest_amount, data.fee_amount]
+    amounts = [principal, data.interest_amount, data.fee_amount]
     try:
         for field, amount in zip(
-            ("billed_amount", "interest_amount", "fee_amount"), amounts, strict=True
+            (principal_field, "interest_amount", "fee_amount"), amounts, strict=True
         ):
             if amount is not None:
                 validate_scale(book.currency, amount, field)
-        if data.original_amount is not None:
-            if data.original_currency not in {"CLP", "USD", "EUR"}:
+        if original_amount is not None:
+            if original_currency not in {"CLP", "USD", "EUR"}:
                 raise ValueError("original_currency must be CLP, USD, or EUR")
-            validate_scale(data.original_currency, data.original_amount, "original_amount")
+            validate_scale(original_currency, original_amount, "original_amount")
     except ValueError as exc:
         raise InvalidEventValueError(
-            "invalid_currency_scale", str(exc), "billed_amount"
+            "invalid_currency_scale", str(exc), principal_field
         ) from None
-    active_category(session, user_id, data.category_id, "expense")
     if data.financial_cost_category_id is not None:
         active_category(session, user_id, data.financial_cost_category_id, "expense")
     cycles = list(
@@ -314,7 +393,7 @@ def create_card_purchase(
             },
         )
         cycles.append(next_cycle)
-    total = data.billed_amount + (data.interest_amount or Decimal("0")) + (
+    total = principal + (data.interest_amount or Decimal("0")) + (
         data.fee_amount or Decimal("0")
     )
     if book.credit_limit is not None and _card_outstanding(
@@ -323,34 +402,23 @@ def create_card_purchase(
         raise EventStateError("credit_limit_exceeded", "Purchase exceeds the credit limit")
     event = FinancialEvent(
         user_id=user_id,
-        kind="card_purchase",
+        kind=kind,
         occurred_on=data.occurred_on,
         posted_on=data.posted_on,
         description=data.description,
-        original_amount=data.original_amount,
-        original_currency=data.original_currency,
-        exchange_rate=data.exchange_rate,
-        rate_source=data.rate_source,
-        rate_observed_at=data.rate_observed_at,
-        converted_at=data.converted_at,
+        original_amount=original_amount,
+        original_currency=original_currency,
+        exchange_rate=getattr(data, "exchange_rate", None),
+        rate_source=getattr(data, "rate_source", None),
+        rate_observed_at=getattr(data, "rate_observed_at", None),
+        converted_at=getattr(data, "converted_at", None),
         idempotency_key=data.idempotency_key,
         payload_hash=fingerprint,
     )
     session.add(event)
     try:
         session.flush()
-        session.add(
-            ResultPosting(
-                user_id=user_id,
-                event_id=event.id,
-                category_id=data.category_id,
-                type="expense",
-                direction="increase",
-                component="purchase",
-                amount=data.billed_amount,
-                currency=book.currency,
-            )
-        )
+        add_principal(event)
         for component, amount in (
             ("interest", data.interest_amount),
             ("fee", data.fee_amount),
@@ -496,11 +564,23 @@ def disburse_loan(
     if existing is not None:
         return event_response(session, existing)
     loan = _active_loan(session, user_id, loan_id)
-    account = active_account(session, user_id, data.account_id)
-    if account.currency != loan.currency:
-        raise InvalidEventValueError(
-            "currency_mismatch", "Account and obligation must use the same currency", "account_id"
-        )
+    account = None
+    if data.account_id is not None:
+        account = active_account(session, user_id, data.account_id)
+        if account.currency != loan.currency:
+            raise InvalidEventValueError(
+                "currency_mismatch",
+                "Account and obligation must use the same currency",
+                "account_id",
+            )
+    else:
+        if loan.direction != "borrowed":
+            raise InvalidEventValueError(
+                "purchase_requires_borrowed",
+                "Only borrowed obligations can finance a purchase",
+                "mode",
+            )
+        active_category(session, user_id, data.category_id, "expense")
     if _loan_outstanding(session, user_id, loan.id) != 0:
         raise EventStateError(
             "loan_already_disbursed", "Obligation already has a disbursement"
@@ -516,16 +596,30 @@ def disburse_loan(
     session.add(event)
     try:
         session.flush()
-        session.add(
-            AccountPosting(
-                user_id=user_id,
-                event_id=event.id,
-                account_id=account.id,
-                direction="inflow" if loan.direction == "borrowed" else "outflow",
-                amount=loan.principal,
-                currency=loan.currency,
+        if account is not None:
+            session.add(
+                AccountPosting(
+                    user_id=user_id,
+                    event_id=event.id,
+                    account_id=account.id,
+                    direction="inflow" if loan.direction == "borrowed" else "outflow",
+                    amount=loan.principal,
+                    currency=loan.currency,
+                )
             )
-        )
+        else:
+            session.add(
+                ResultPosting(
+                    user_id=user_id,
+                    event_id=event.id,
+                    category_id=data.category_id,
+                    type="expense",
+                    direction="increase",
+                    component="purchase",
+                    amount=loan.principal,
+                    currency=loan.currency,
+                )
+            )
         session.add(
             LoanPosting(
                 user_id=user_id,
@@ -940,3 +1034,48 @@ def prepay_loan(
         if session.in_transaction():
             session.rollback()
         raise
+
+
+def reverse_loan_events(session: Session, user_id: int, loan_id: int) -> int:
+    """Reverse every uncorrected money movement of a cancelled obligation.
+
+    Each reversal keeps the original date, so the obligation no longer affects balances,
+    results or due dates in any period. Already corrected events are skipped (idempotent).
+    """
+    corrections = ("reversal", "refund", "adjustment")
+    event_ids = session.exec(
+        select(LoanPosting.event_id)
+        .join(FinancialEvent, FinancialEvent.id == LoanPosting.event_id)
+        .where(
+            LoanPosting.user_id == user_id,
+            LoanPosting.loan_id == loan_id,
+            FinancialEvent.deleted_at.is_(None),
+            FinancialEvent.kind.notin_(corrections),
+        )
+        .distinct()
+    ).all()
+    reversed_count = 0
+    for event_id in sorted(event_ids):
+        corrected = session.exec(
+            select(FinancialEvent.id).where(
+                FinancialEvent.user_id == user_id,
+                FinancialEvent.original_event_id == event_id,
+                FinancialEvent.kind.in_(corrections),
+                FinancialEvent.deleted_at.is_(None),
+            )
+        ).first()
+        if corrected is not None:
+            continue
+        original = session.get(FinancialEvent, event_id)
+        reverse_event(
+            session,
+            user_id,
+            event_id,
+            ReverseRequest(
+                occurred_on=original.occurred_on,
+                description=f"Anulado por cancelación · {original.description}"[:200],
+                idempotency_key=f"loan-cancel-{event_id}",
+            ),
+        )
+        reversed_count += 1
+    return reversed_count

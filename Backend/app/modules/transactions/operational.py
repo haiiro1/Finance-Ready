@@ -219,6 +219,7 @@ def _loan_totals(session: Session, user_id: int, cutoff: date) -> list[LoanCurre
         LoanInstallment.user_id == user_id, LoanInstallment.loan_id.in_(by_id),
         LoanInstallment.status.notin_(["paid", "cancelled"]),
         LoanInstallment.paid_amount < LoanInstallment.total_amount,
+        LoanInstallment.due_on.is_not(None),
     ).order_by(LoanInstallment.due_on, LoanInstallment.sequence, LoanInstallment.id)).all()
     for item in installments:
         loan = by_id[item.loan_id]

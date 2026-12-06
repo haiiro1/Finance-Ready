@@ -1,0 +1,464 @@
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import type {
+  CardBillingCycle,
+  CardCurrencyBook,
+  CurrencyCode,
+  FinancialCard,
+  FinancialCategory,
+  FinancialEvent,
+} from '@finance-ready/shared-types';
+import { useAuth } from '../auth/useAuth';
+import { canonicalMoney, formatMoney, formatMoneyInput, normalizeMoneyInput } from '../transactions/money';
+import {
+  createCardPurchase,
+  getCardObligation,
+  listAllBillingCycles,
+  listAllCards,
+  listCurrencyBooks,
+  type CardsApiError,
+} from './cardsApi';
+
+export type CreditBookOption = {
+  key: string;
+  card: FinancialCard;
+  book: CardCurrencyBook;
+  label: string;
+};
+
+const CURRENCY_SCOPE: Record<CurrencyCode, string> = {
+  CLP: 'Nacional',
+  USD: 'Internacional',
+  EUR: 'Internacional',
+};
+
+export function creditBookLabel(card: FinancialCard, book: CardCurrencyBook): string {
+  return `${card.alias} · ${CURRENCY_SCOPE[book.currency]} (${book.currency})`;
+}
+
+export async function loadCreditBooks(token: string): Promise<CreditBookOption[]> {
+  const cards = (await listAllCards(token)).filter(
+    (card) => card.type === 'credit' && card.archived_at === null,
+  );
+  const pages = await Promise.all(cards.map((card) => listCurrencyBooks(token, card.id, false)));
+  return cards.flatMap((card, index) =>
+    (pages[index]?.items ?? [])
+      .filter((book) => book.book_type === 'credit' && book.archived_at === null)
+      .map((book) => ({
+        key: `${card.id}:${book.id}`,
+        card,
+        book,
+        label: creditBookLabel(card, book),
+      })),
+  );
+}
+
+export function useCreditBooks(token: string | null) {
+  const [books, setBooks] = useState<CreditBookOption[]>([]);
+  const [loading, setLoading] = useState(Boolean(token));
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    setLoading(true);
+    loadCreditBooks(token)
+      .then((items) => { if (!cancelled) setBooks(items); })
+      .catch((caught: CardsApiError) => { if (!cancelled) setError(caught.message ?? 'No se pudieron cargar las tarjetas.'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [token]);
+  return { books, loading, error };
+}
+
+/** First open cycle by closing date: the backend only accepts the current open cycle. */
+export function currentOpenCycle(cycles: CardBillingCycle[]): CardBillingCycle | null {
+  return [...cycles]
+    .filter((cycle) => cycle.status === 'open')
+    .sort((left, right) => left.closing_on.localeCompare(right.closing_on))[0] ?? null;
+}
+
+export type CardSnapshot = { obligation: string; cycle: CardBillingCycle | null };
+
+/** Registered debt and current open cycle per credit book, for choosing a card. */
+export function useCardSnapshots(token: string | null, books: CreditBookOption[]) {
+  const [snapshots, setSnapshots] = useState<Record<string, CardSnapshot>>({});
+  useEffect(() => {
+    if (!token || books.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      books.map(async ({ key, card, book }) => {
+        const [total, cycles] = await Promise.all([
+          getCardObligation(token, card.id, book.id),
+          listAllBillingCycles(token, card.id, book.id),
+        ]);
+        return [key, { obligation: total.obligation, cycle: currentOpenCycle(cycles) }] as const;
+      }),
+    )
+      .then((entries) => { if (!cancelled) setSnapshots(Object.fromEntries(entries)); })
+      .catch(() => { if (!cancelled) setSnapshots({}); });
+    return () => { cancelled = true; };
+  }, [token, books]);
+  return snapshots;
+}
+
+export type CardPurchaseDraft = { amount: string | null; installments: number };
+
+const ERROR_MESSAGES: Record<string, string> = {
+  billing_cycle_locked: 'El ciclo de la tarjeta ya no está abierto. Revisa sus ciclos en Bancos y tarjetas.',
+  purchase_outside_cycle: 'La fecha de compra no puede ser posterior al cierre del ciclo actual.',
+  credit_limit_exceeded: 'La compra supera el cupo disponible de la tarjeta.',
+  credit_book_required: 'Solo se pueden registrar compras en cuotas en tarjetas de crédito.',
+  category_not_found: 'La categoría seleccionada ya no está disponible.',
+  invalid_currency_scale: 'Revisa los decimales permitidos para la moneda de la tarjeta.',
+  idempotency_conflict: 'Esta compra ya se envió con otros datos. Vuelve a intentarlo.',
+};
+
+const fieldClass =
+  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
+
+function localToday(): string {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+}
+
+function formatDate(value: string): string {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1)))
+    .replace('.', '');
+}
+
+export function CardPurchaseForm({
+  books,
+  booksLoading = false,
+  selectedKey,
+  onSelectedKeyChange,
+  hideBookSelect = false,
+  categories,
+  defaultDescription = '',
+  submitLabel = 'Registrar compra',
+  fixedDescription,
+  descriptionLabel = 'Descripción',
+  embedded = false,
+  onDraftChange,
+  onSaved,
+  onCancel,
+}: {
+  books: CreditBookOption[];
+  booksLoading?: boolean;
+  selectedKey: string;
+  onSelectedKeyChange?: (key: string) => void;
+  hideBookSelect?: boolean;
+  categories: FinancialCategory[];
+  defaultDescription?: string;
+  submitLabel?: string;
+  /** When set, the description input is hidden and this text is sent instead. */
+  fixedDescription?: string;
+  /** Renders a <div> instead of a <form>, for use inside another form. */
+  embedded?: boolean;
+  descriptionLabel?: string;
+  /** Receives the canonical amount and installments while typing, for a live summary. */
+  onDraftChange?: (draft: CardPurchaseDraft) => void;
+  onSaved: (event: FinancialEvent) => void;
+  onCancel: () => void;
+}) {
+  const { token, logout } = useAuth();
+  const id = useId();
+  const selected = books.find((item) => item.key === selectedKey) ?? null;
+  const currency = selected?.book.currency ?? 'CLP';
+  const [cycle, setCycle] = useState<CardBillingCycle | null>(null);
+  const [cycleLoading, setCycleLoading] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [installments, setInstallments] = useState('1');
+  const [categoryId, setCategoryId] = useState(0);
+  const [occurredOn, setOccurredOn] = useState(localToday());
+  const [description, setDescription] = useState(defaultDescription);
+  const [interest, setInterest] = useState('');
+  const [fee, setFee] = useState('');
+  const [costCategoryId, setCostCategoryId] = useState(0);
+  const [originalAmount, setOriginalAmount] = useState('');
+  const [originalCurrency, setOriginalCurrency] = useState<CurrencyCode>('CLP');
+  const [exchangeRate, setExchangeRate] = useState('');
+  const [rateSource, setRateSource] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (categories.some((item) => item.id === categoryId)) return;
+    setCategoryId(categories[0]?.id ?? 0);
+  }, [categories, categoryId]);
+
+  useEffect(() => {
+    setCycle(null);
+    if (!token || !selected) return;
+    let cancelled = false;
+    setCycleLoading(true);
+    listAllBillingCycles(token, selected.card.id, selected.book.id)
+      .then((cycles) => { if (!cancelled) setCycle(currentOpenCycle(cycles)); })
+      .catch(() => { if (!cancelled) setCycle(null); })
+      .finally(() => { if (!cancelled) setCycleLoading(false); });
+    return () => { cancelled = true; };
+  }, [token, selected?.card.id, selected?.book.id]);
+
+  const touch = () => setIdempotencyKey(crypto.randomUUID());
+
+  useEffect(() => {
+    onDraftChange?.({
+      amount: amount.trim() ? canonicalMoney(amount, currency).value : null,
+      installments: Number.parseInt(installments, 10) || 0,
+    });
+    // onDraftChange is expected to be a stable state setter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [amount, installments, currency]);
+
+  const submit = async (formEvent?: FormEvent) => {
+    formEvent?.preventDefault();
+    const finalDescription = (fixedDescription ?? description).trim();
+    setError(null);
+    if (!token || !selected) return setError('Selecciona una tarjeta de crédito.');
+    if (!cycle) return setError('La tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.');
+    if (!categoryId) return setError('Selecciona la categoría del gasto.');
+    const billed = canonicalMoney(amount, currency);
+    if (!billed.value) return setError(billed.error);
+    const count = Number.parseInt(installments, 10);
+    if (!Number.isInteger(count) || count < 1 || count > 60) return setError('Las cuotas deben estar entre 1 y 60.');
+    if (!occurredOn || occurredOn > cycle.closing_on) {
+      return setError(`La fecha de compra debe ser anterior o igual al cierre del ciclo (${formatDate(cycle.closing_on)}).`);
+    }
+    if (!finalDescription) return setError(fixedDescription === undefined ? 'Escribe una descripción.' : 'Escribe un nombre para identificarla.');
+    const interestValue = interest.trim() ? canonicalMoney(interest, currency) : null;
+    const feeValue = fee.trim() ? canonicalMoney(fee, currency) : null;
+    if (interestValue && !interestValue.value) return setError(interestValue.error);
+    if (feeValue && !feeValue.value) return setError(feeValue.error);
+    if ((interestValue || feeValue) && !costCategoryId) {
+      return setError('Selecciona la categoría del costo financiero (interés o comisión).');
+    }
+    let conversion = {};
+    if (originalAmount.trim() || exchangeRate.trim() || rateSource.trim()) {
+      const original = canonicalMoney(originalAmount, originalCurrency);
+      if (!original.value) return setError(original.error);
+      if (!/^\d+(?:[.,]\d{1,8})?$/.test(exchangeRate.trim())) {
+        return setError('Escribe el tipo de cambio con hasta 8 decimales.');
+      }
+      if (!rateSource.trim()) return setError('Indica la fuente del tipo de cambio.');
+      const now = new Date().toISOString();
+      conversion = {
+        original_amount: original.value,
+        original_currency: originalCurrency,
+        exchange_rate: exchangeRate.trim().replace(',', '.'),
+        rate_source: rateSource.trim(),
+        rate_observed_at: now,
+        converted_at: now,
+      };
+    }
+    setSubmitting(true);
+    try {
+      const saved = await createCardPurchase(token, selected.card.id, {
+        card_currency_book_id: selected.book.id,
+        billing_cycle_id: cycle.id,
+        category_id: categoryId,
+        financial_cost_category_id: interestValue || feeValue ? costCategoryId : null,
+        billed_amount: billed.value,
+        interest_amount: interestValue?.value ?? null,
+        fee_amount: feeValue?.value ?? null,
+        installments: count,
+        occurred_on: occurredOn,
+        description: finalDescription,
+        idempotency_key: idempotencyKey,
+        ...conversion,
+      });
+      onSaved(saved);
+    } catch (caught) {
+      const apiError = caught as CardsApiError;
+      if (apiError.status === 401) return logout();
+      setError(ERROR_MESSAGES[apiError.code] ?? apiError.message ?? 'No se pudo registrar la compra.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const noBooks = !booksLoading && books.length === 0;
+
+  const body = (
+    <>
+      {error && (
+        <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+          {error}
+        </p>
+      )}
+      {noBooks && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          No tienes tarjetas de crédito activas. Agrega una en Bancos y tarjetas.
+        </p>
+      )}
+      {!hideBookSelect && (
+        <Labeled id={`${id}-book`} label="Tarjeta de crédito" help="Las compras con débito se registran como gasto desde su cuenta.">
+          <select
+            id={`${id}-book`}
+            value={selectedKey}
+            disabled={submitting || booksLoading}
+            onChange={(event) => { onSelectedKeyChange?.(event.target.value); setAmount(''); touch(); }}
+            className={fieldClass}
+          >
+            <option value="">{booksLoading ? 'Cargando tarjetas…' : 'Selecciona una tarjeta'}</option>
+            {books.map((item) => (
+              <option key={item.key} value={item.key}>
+                {item.label}{item.book.credit_limit ? ` · cupo ${formatMoney(item.book.credit_limit, item.book.currency)}` : ''}
+              </option>
+            ))}
+          </select>
+        </Labeled>
+      )}
+      {selected && (
+        <p role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200">
+          {cycleLoading
+            ? 'Buscando el ciclo de facturación actual…'
+            : cycle
+              ? <>Se factura en el ciclo actual: cierra el <strong>{formatDate(cycle.closing_on)}</strong> y se paga hasta el <strong>{formatDate(cycle.due_on)}</strong>.</>
+              : 'Esta tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.'}
+        </p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labeled id={`${id}-amount`} label={`Monto de la compra (${currency})`}>
+          <input
+            id={`${id}-amount`}
+            value={amount}
+            inputMode="decimal"
+            disabled={submitting}
+            onChange={(event) => { setAmount(formatMoneyInput(event.target.value, currency)); touch(); }}
+            onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
+            placeholder={currency === 'CLP' ? '100.000' : '100,00'}
+            className={fieldClass}
+          />
+        </Labeled>
+        <Labeled id={`${id}-installments`} label="Número de cuotas">
+          <input
+            id={`${id}-installments`}
+            type="number"
+            min={1}
+            max={60}
+            value={installments}
+            disabled={submitting}
+            onChange={(event) => { setInstallments(event.target.value); touch(); }}
+            className={fieldClass}
+          />
+        </Labeled>
+        <Labeled id={`${id}-category`} label="Categoría del gasto">
+          <select
+            id={`${id}-category`}
+            value={categoryId || ''}
+            disabled={submitting}
+            onChange={(event) => { setCategoryId(Number(event.target.value)); touch(); }}
+            className={fieldClass}
+          >
+            {categories.length === 0 && <option value="">No hay categorías de gasto</option>}
+            {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </Labeled>
+        <Labeled id={`${id}-date`} label="Fecha de compra">
+          <input
+            id={`${id}-date`}
+            type="date"
+            value={occurredOn}
+            max={cycle?.closing_on}
+            disabled={submitting}
+            onChange={(event) => { setOccurredOn(event.target.value); touch(); }}
+            className={fieldClass}
+          />
+        </Labeled>
+      </div>
+      {fixedDescription === undefined && (
+      <Labeled id={`${id}-description`} label={descriptionLabel}>
+        <input
+          id={`${id}-description`}
+          value={description}
+          maxLength={200}
+          disabled={submitting}
+          onChange={(event) => { setDescription(event.target.value); touch(); }}
+          placeholder="Ej: Teléfono"
+          className={fieldClass}
+        />
+      </Labeled>
+      )}
+      <details className="rounded-lg border border-border px-3 py-2.5 text-sm" open={Boolean(interest || fee) || undefined}>
+        <summary className="cursor-pointer font-semibold text-foreground">
+          Interés y comisión <span className="font-normal text-muted-foreground">· opcional</span>
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Labeled id={`${id}-interest`} label={`Interés total (${currency})`}>
+            <input id={`${id}-interest`} value={interest} inputMode="decimal" disabled={submitting}
+              onChange={(event) => { setInterest(formatMoneyInput(event.target.value, currency)); touch(); }} className={fieldClass} />
+          </Labeled>
+          <Labeled id={`${id}-fee`} label={`Comisión (${currency})`}>
+            <input id={`${id}-fee`} value={fee} inputMode="decimal" disabled={submitting}
+              onChange={(event) => { setFee(formatMoneyInput(event.target.value, currency)); touch(); }} className={fieldClass} />
+          </Labeled>
+          <div className="sm:col-span-2">
+            <Labeled id={`${id}-cost-category`} label="Categoría del costo financiero">
+              <select id={`${id}-cost-category`} value={costCategoryId || ''} disabled={submitting}
+                onChange={(event) => { setCostCategoryId(Number(event.target.value)); touch(); }} className={fieldClass}>
+                <option value="">Selecciona una categoría</option>
+                {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </Labeled>
+          </div>
+        </div>
+      </details>
+      <details className="rounded-lg border border-border px-3 py-2.5 text-sm">
+        <summary className="cursor-pointer font-semibold text-foreground">
+          Compra en otra moneda <span className="font-normal text-muted-foreground">· opcional</span>
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Labeled id={`${id}-original`} label="Monto original">
+            <input id={`${id}-original`} value={originalAmount} inputMode="decimal" disabled={submitting}
+              onChange={(event) => { setOriginalAmount(formatMoneyInput(event.target.value, originalCurrency)); touch(); }} className={fieldClass} />
+          </Labeled>
+          <Labeled id={`${id}-original-currency`} label="Moneda original">
+            <select id={`${id}-original-currency`} value={originalCurrency} disabled={submitting}
+              onChange={(event) => { setOriginalCurrency(event.target.value as CurrencyCode); setOriginalAmount(''); touch(); }} className={fieldClass}>
+              <option>CLP</option><option>USD</option><option>EUR</option>
+            </select>
+          </Labeled>
+          <Labeled id={`${id}-rate`} label={`Tipo de cambio (${currency} por unidad original)`}>
+            <input id={`${id}-rate`} value={exchangeRate} inputMode="decimal" disabled={submitting}
+              onChange={(event) => { setExchangeRate(event.target.value); touch(); }} className={fieldClass} />
+          </Labeled>
+          <Labeled id={`${id}-rate-source`} label="Fuente del tipo de cambio">
+            <input id={`${id}-rate-source`} value={rateSource} maxLength={120} disabled={submitting}
+              onChange={(event) => { setRateSource(event.target.value); touch(); }} placeholder="Ej: estado de cuenta" className={fieldClass} />
+          </Labeled>
+        </div>
+      </details>
+      <p className="text-xs text-muted-foreground">
+        Aumenta la deuda de la tarjeta y se registra como gasto. No mueve tus cuentas hasta que pagues la tarjeta en Bancos y tarjetas.
+      </p>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onCancel} disabled={submitting} className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50">
+          Cancelar
+        </button>
+        <button
+          type={embedded ? 'button' : 'submit'}
+          onClick={embedded ? () => void submit() : undefined}
+          disabled={submitting || !selected || !cycle || categories.length === 0} className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
+          {submitting ? 'Registrando…' : submitLabel}
+        </button>
+      </div>
+    </>
+  );
+
+  return embedded ? (
+    <div className="flex flex-col gap-4">{body}</div>
+  ) : (
+    <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-4">{body}</form>
+  );
+}
+
+function Labeled({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-xs font-bold text-foreground">{label}</label>
+      {children}
+      {help && <p className="text-xs text-muted-foreground">{help}</p>}
+    </div>
+  );
+}

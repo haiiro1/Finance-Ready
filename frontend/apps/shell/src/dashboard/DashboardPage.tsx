@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type SVGProps } from 'react';
 import { Link } from 'react-router-dom';
 import type { CurrencyCode, DashboardNextInstallment, FinancialDashboard } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
@@ -42,118 +42,356 @@ function DashboardWorkspace({ token, name }: { token: string; name: string }) {
   const retry = () => setAttempt((value) => value + 1);
   return (
     <div className="flex flex-col gap-6" aria-busy={loading}>
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold">Hola, {name}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Resumen de tus datos financieros registrados.</p>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-foreground">Hola, {name}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {data
+              ? <>Período <time dateTime={data.from_date}>{formatDate(data.from_date)}</time> – <time dateTime={data.to_date}>{formatDate(data.to_date)}</time> · corte <time dateTime={data.cutoff_on}>{formatDate(data.cutoff_on)}</time></>
+              : 'Resumen de tus datos financieros registrados.'}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link className="rounded-lg border px-3 py-2 text-sm font-semibold" to="/finanzas">Registrar ingreso o gasto</Link>
-          <Link className="rounded-lg border px-3 py-2 text-sm font-semibold" to="/bancos-tarjetas">Administrar productos</Link>
-          <Link className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground" to="/prestamos-deudas">Crear obligación</Link>
-          <button type="button" disabled={loading} onClick={retry} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">Actualizar resumen</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ActionLink to="/bancos-tarjetas">Productos</ActionLink>
+          <ActionLink to="/prestamos-deudas">Crear obligación</ActionLink>
+          <ActionLink to="/finanzas" primary>Registrar movimiento</ActionLink>
+          <button type="button" disabled={loading} onClick={retry} aria-label="Actualizar resumen" title="Actualizar resumen"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+            <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </header>
-      {loading ? <p role="status">Cargando datos confirmados...</p> : null}
+
+      {loading ? <DashboardSkeleton /> : null}
+
       {error ? (
-        <Card className="p-4">
-          <p role="alert">{error.message}</p>
-          <button type="button" onClick={retry} className="mt-3 rounded-lg border px-3 py-2 text-sm">Reintentar</button>
-          {error.status === 401 ? <button type="button" onClick={logout} className="ml-3 rounded-lg border px-3 py-2 text-sm">Iniciar sesión</button> : null}
+        <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <p role="alert" className="text-sm">{error.message}</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={retry} className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted">Reintentar</button>
+            {error.status === 401 ? <button type="button" onClick={logout} className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground">Iniciar sesión</button> : null}
+          </div>
         </Card>
       ) : null}
-      {data ? (
-        <>
-          <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-            <p>Período: <time dateTime={data.from_date}>{data.from_date}</time> a <time dateTime={data.to_date}>{data.to_date}</time> · Zona: {data.timezone}</p>
-            <p>Corte de posiciones: {data.cutoff_on}. Generado: {data.generated_at}.</p>
-            <p className="text-xs text-muted-foreground">Posiciones y obligaciones de productos no archivados. El resultado y flujo incluyen el libro del período. Las monedas se mantienen separadas, sin conversión.</p>
-          </div>
-          {Object.keys(data.errors).length > 0 ? (
-            <p role="alert" className="rounded-lg border border-amber-500/40 p-3 text-sm">
-              Resumen parcial: los bloques con error no tienen datos confirmados. Reintentar reemplaza todo el resumen para mantener el mismo corte.
-            </p>
-          ) : null}
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Block title="Posición de cuentas" error={data.errors.accounts} onRetry={retry}>
-              {data.accounts?.length ? data.accounts.map((row) => (
-                <div key={row.currency} className="border-b py-3 last:border-0">
-                  <p className="font-semibold">{row.currency}: {formatMoney(row.position, row.currency, data.locale)}</p>
-                  <p className="text-xs text-muted-foreground">{row.account_count} cuentas · apertura más movimientos hasta el corte</p>
-                </div>
-              )) : <Empty to="/bancos-tarjetas">No hay cuentas activas al corte. Administrar cuentas.</Empty>}
-            </Block>
-            <Block title="Resultado y flujo del período" error={data.errors.activity} onRetry={retry}>
-              {data.activity?.groups.some((row) => row.event_count > 0) ? data.activity.groups.map((row) => (
-                <div key={row.currency} className="border-b py-3 last:border-0">
-                  <h4 className="font-semibold">{row.currency}</h4>
-                  <dl className="mt-2 grid gap-1 text-sm">
-                    <Amount label="Ingresos adquiridos" amount={row.income} currency={row.currency} locale={data.locale} />
-                    <Amount label="Gastos adquiridos" amount={row.expense} currency={row.currency} locale={data.locale} />
-                    <Amount label="Resultado neto" amount={row.result_net} currency={row.currency} locale={data.locale} />
-                    <Amount label="Entradas de caja" amount={row.cash_inflow} currency={row.currency} locale={data.locale} />
-                    <Amount label="Salidas de caja" amount={row.cash_outflow} currency={row.currency} locale={data.locale} />
-                    <Amount label="Variación de caja" amount={row.cash_variation} currency={row.currency} locale={data.locale} />
-                  </dl>
-                </div>
-              )) : <Empty to="/finanzas">No hay movimientos registrados en este período. Ir a Finanzas.</Empty>}
-            </Block>
-            <Block title="Obligaciones de tarjetas de crédito" error={data.errors.cards} onRetry={retry}>
-              {data.cards?.length ? data.cards.map((row) => (
-                <div key={row.currency} className="border-b py-3 last:border-0">
-                  <p className="font-semibold">{row.currency}: {formatMoney(row.obligation, row.currency, data.locale)}</p>
-                  <p className="text-xs text-muted-foreground">{row.book_count} libros · obligaciones positivas registradas, sin compensar otras tarjetas</p>
-                  <p className="text-sm">Saldos a favor separados: {formatMoney(row.credit_balance, row.currency, data.locale)}</p>
-                  {row.next_due_on && row.next_due_obligation !== null ? (
-                    <p className="mt-2 text-sm">{row.next_due_on < data.cutoff_on ? 'Vencimiento pendiente atrasado' : 'Próximo vencimiento pendiente'}: {row.next_due_on} · {formatMoney(row.next_due_obligation, row.currency, data.locale)}</p>
-                  ) : <p className="mt-2 text-sm">Sin ciclos con obligación positiva pendiente.</p>}
-                </div>
-              )) : <Empty to="/bancos-tarjetas">No hay libros de crédito activos. Administrar tarjetas.</Empty>}
-              <p className="mt-3 text-xs text-muted-foreground">Incluye el total registrado de compras en cuotas, también en ciclos futuros. No estima cupo disponible ni pago mínimo.</p>
-            </Block>
-            <Block title="Préstamos: capital y próximas cuotas" error={data.errors.loans} onRetry={retry}>
-              {data.loans?.length ? data.loans.map((row) => (
-                <div key={row.currency} className="border-b py-3 last:border-0">
-                  <h4 className="font-semibold">{row.currency}</h4>
-                  <dl className="mt-2 grid gap-1 text-sm">
-                    <Amount label="Capital por pagar" amount={row.payable_principal} currency={row.currency} locale={data.locale} />
-                    <Amount label="Capital por cobrar" amount={row.receivable_principal} currency={row.currency} locale={data.locale} />
-                  </dl>
-                  <NextInstallment title="Próxima cuota por pagar" item={row.next_payable} currency={row.currency} locale={data.locale} />
-                  <NextInstallment title="Próxima cuota por cobrar" item={row.next_receivable} currency={row.currency} locale={data.locale} />
-                </div>
-              )) : <Empty to="/prestamos-deudas">No hay préstamos activos o pagados. Crear una obligación.</Empty>}
-              <p className="mt-3 text-xs text-muted-foreground">Cuotas según los calendarios actuales persistidos. La cuota puede incluir costos; no equivale al capital pendiente.</p>
-            </Block>
-          </div>
-        </>
-      ) : null}
+
+      {data ? <DashboardContent data={data} onRetry={retry} /> : null}
     </div>
   );
 }
 
-function Block({ title, error, onRetry, children }: {
-  title: string; error?: string; onRetry: () => void; children: ReactNode;
-}) {
+
+function DashboardContent({ data, onRetry }: { data: FinancialDashboard; onRetry: () => void }) {
+  const money = (amount: string, currency: CurrencyCode) => formatMoney(amount, currency, data.locale);
+  const accounts = [...(data.accounts ?? [])].sort((a, b) =>
+    Number(b.currency === data.default_currency) - Number(a.currency === data.default_currency));
+  const [mainAccount, ...otherAccounts] = accounts;
+  const activityGroups = data.activity?.groups.filter((row) => row.event_count > 0) ?? [];
+  const dues = collectDues(data);
+  const overdueCount = dues.filter((due) => due.overdue).length;
+
   return (
-    <Card className="p-4 lg:p-5">
-      <h3 className="text-base font-bold">{title}</h3>
-      {error ? <div className="mt-3"><p role="alert">{error}</p><button type="button" onClick={onRetry} className="mt-2 rounded-lg border px-3 py-2 text-sm">Reintentar resumen</button></div> : children}
-    </Card>
+    <>
+      {Object.keys(data.errors).length > 0 ? (
+        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          Resumen parcial: los bloques con error no tienen datos confirmados. Reintentar reemplaza todo el resumen para mantener el mismo corte.
+        </p>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card className="flex flex-col gap-4 p-5 lg:p-6">
+          <PanelHeader title="Posición en cuentas" to="/bancos-tarjetas" link="Ver cuentas" />
+          {data.errors.accounts ? <BlockError message={data.errors.accounts} onRetry={onRetry} />
+            : mainAccount ? (
+              <>
+                <div>
+                  <p className={`text-4xl font-bold tabular-nums tracking-tight ${toneClass(signTone(mainAccount.position)) || 'text-foreground'}`}>
+                    {money(mainAccount.position, mainAccount.currency)}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {mainAccount.account_count} {mainAccount.account_count === 1 ? 'cuenta' : 'cuentas'} {mainAccount.currency} · al corte {formatDate(data.cutoff_on)}
+                  </p>
+                </div>
+                {otherAccounts.length ? (
+                  <div className="flex flex-wrap gap-2">
+                    {otherAccounts.map((row) => (
+                      <span key={row.currency} className="rounded-full bg-muted/60 px-2.5 py-1 text-xs font-semibold tabular-nums text-foreground">
+                        {money(row.position, row.currency)} · {row.account_count} {row.account_count === 1 ? 'cuenta' : 'cuentas'}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            ) : <EmptyLink to="/bancos-tarjetas">No hay cuentas activas al corte. Administrar cuentas.</EmptyLink>}
+        </Card>
+
+        <Card className="flex flex-col gap-4 p-5 lg:p-6">
+          <PanelHeader title="Resultado del período" to="/finanzas" link="Ver movimientos" />
+          {data.errors.activity ? <BlockError message={data.errors.activity} onRetry={onRetry} />
+            : activityGroups.length ? activityGroups.map((row) => {
+              const scale = Math.max(Math.abs(Number(row.income)), Math.abs(Number(row.expense))) || 1;
+              return (
+                <div key={row.currency} className="flex flex-col gap-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-xs font-semibold text-muted-foreground">Resultado neto{activityGroups.length > 1 ? ` · ${row.currency}` : ''}</span>
+                    <span className={`text-2xl font-bold tabular-nums ${toneClass(signTone(row.result_net)) || 'text-emerald-700 dark:text-emerald-400'}`}>
+                      {money(row.result_net, row.currency)}
+                    </span>
+                  </div>
+                  <Bar label="Ingresos" value={money(row.income, row.currency)} percent={Math.abs(Number(row.income)) / scale * 100} className="bg-primary" />
+                  <Bar label="Gastos" value={money(row.expense, row.currency)} percent={Math.abs(Number(row.expense)) / scale * 100} className="bg-slate-400 dark:bg-slate-500" />
+                  <dl className="grid grid-cols-3 gap-2 border-t pt-3 text-xs">
+                    <Stat label="Entradas de caja" value={money(row.cash_inflow, row.currency)} />
+                    <Stat label="Salidas de caja" value={money(row.cash_outflow, row.currency)} />
+                    <Stat label="Variación de caja" value={money(row.cash_variation, row.currency)} className={toneClass(signTone(row.cash_variation))} />
+                  </dl>
+                </div>
+              );
+            }) : <EmptyLink to="/finanzas">No hay movimientos registrados en este período. Ir a Finanzas.</EmptyLink>}
+        </Card>
+      </div>
+
+      <Card className="p-4 lg:p-5">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <SectionTitle>Próximos vencimientos</SectionTitle>
+          {dues.length ? (
+            <span className="text-xs text-muted-foreground">
+              {dues.length} {dues.length === 1 ? 'pago' : 'pagos'}{overdueCount ? ` · ${overdueCount} ${overdueCount === 1 ? 'vencido' : 'vencidos'}` : ''}
+            </span>
+          ) : null}
+        </div>
+        {data.errors.cards || data.errors.loans ? (
+          <p className="mb-3 text-xs text-muted-foreground">Faltan datos de {[data.errors.cards && 'tarjetas', data.errors.loans && 'préstamos'].filter(Boolean).join(' y ')}.</p>
+        ) : null}
+        {dues.length ? (
+          <ul className="flex gap-2.5 overflow-x-auto pb-1" aria-label="Próximos vencimientos ordenados por fecha">
+            {dues.map((due) => {
+              const tone = dueTone(due, data.cutoff_on);
+              return (
+                <li key={due.key} className="flex-none">
+                  <Link to={due.to} className={`flex w-52 flex-col gap-1.5 rounded-lg border p-3.5 no-underline transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${dueStyles[tone].card}`}>
+                    <span className={`text-[11px] font-bold uppercase tracking-[.04em] ${dueStyles[tone].label}`}>
+                      {dueLabel(tone, due, data.cutoff_on)} · <time dateTime={due.on}>{formatDate(due.on)}</time>
+                    </span>
+                    <span className="truncate text-sm font-semibold text-foreground">{due.title}</span>
+                    <span className="text-xs text-muted-foreground">{due.context}</span>
+                    <span className={`text-base font-bold tabular-nums ${tone === 'overdue' ? dueStyles.overdue.label : 'text-foreground'}`}>
+                      {money(due.amount, due.currency)}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="text-sm text-muted-foreground">No hay cuotas ni ciclos de tarjeta pendientes.</p>}
+      </Card>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card className="flex flex-col gap-3 p-4 lg:p-5">
+          <PanelHeader title="Tarjetas de crédito" to="/bancos-tarjetas" link="Administrar" />
+          {data.errors.cards ? <BlockError message={data.errors.cards} onRetry={onRetry} />
+            : data.cards?.length ? (
+              <dl className="flex flex-col gap-2.5 text-sm">
+                {data.cards.map((row) => (
+                  <div key={row.currency} className="flex flex-col gap-2.5">
+                    <Row label={`Deuda registrada ${row.currency}`} value={money(row.obligation, row.currency)} strong />
+                    {isZero(row.credit_balance) ? null
+                      : <Row label={`Saldo a favor ${row.currency}`} value={money(row.credit_balance, row.currency)} className="text-emerald-700 dark:text-emerald-400" />}
+                  </div>
+                ))}
+              </dl>
+            ) : <EmptyLink to="/bancos-tarjetas">No hay libros de crédito activos. Administrar tarjetas.</EmptyLink>}
+          <p className="text-xs text-muted-foreground">Incluye compras en cuotas de ciclos futuros. No estima cupo disponible ni pago mínimo.</p>
+        </Card>
+
+        <Card className="flex flex-col gap-3 p-4 lg:p-5">
+          <PanelHeader title="Préstamos" to="/prestamos-deudas" link="Administrar" />
+          {data.errors.loans ? <BlockError message={data.errors.loans} onRetry={onRetry} />
+            : data.loans?.length ? (
+              <dl className="flex flex-col gap-2.5 text-sm">
+                {data.loans.map((row) => (
+                  <div key={row.currency} className="flex flex-col gap-2.5">
+                    <Row label={`Capital por pagar ${row.currency}`} value={money(row.payable_principal, row.currency)} strong />
+                    <Row label={`Capital por cobrar ${row.currency}`} value={money(row.receivable_principal, row.currency)} strong />
+                  </div>
+                ))}
+              </dl>
+            ) : <EmptyLink to="/prestamos-deudas">No hay préstamos activos o pagados. Crear una obligación.</EmptyLink>}
+          <p className="text-xs text-muted-foreground">La cuota puede incluir costos; no equivale al capital pendiente.</p>
+        </Card>
+      </div>
+
+      <details className="rounded-lg border bg-card px-4 py-3 text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none font-semibold text-foreground/80">Cómo se calcula este resumen</summary>
+        <ul className="mt-2 flex list-disc flex-col gap-1 pl-4">
+          <li>Posiciones y obligaciones de productos no archivados al corte {data.cutoff_on} ({data.timezone}). Generado {data.generated_at}.</li>
+          <li>Resultado y flujo incluyen el libro del período. Las monedas se mantienen separadas, sin conversión.</li>
+          <li>Deuda en tarjetas: obligaciones positivas registradas, sin compensar otras tarjetas.</li>
+          <li>Cuotas según los calendarios actuales persistidos.</li>
+        </ul>
+      </details>
+    </>
   );
 }
 
-function Amount({ label, amount, currency, locale }: { label: string; amount: string; currency: CurrencyCode; locale: string }) {
-  return <div className="flex flex-wrap justify-between gap-2"><dt>{label}</dt><dd className="font-semibold">{formatMoney(amount, currency, locale)}</dd></div>;
+type DueKind = 'card' | 'payable' | 'receivable';
+type Due = { key: string; kind: DueKind; title: string; context: string; on: string; overdue: boolean; amount: string; currency: CurrencyCode; to: string };
+type DueTone = 'overdue' | 'soon' | 'receivable' | 'neutral';
+
+const dueStyles: Record<DueTone, { card: string; label: string }> = {
+  overdue: { card: 'border-rose-200 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30', label: 'text-rose-700 dark:text-rose-300' },
+  soon: { card: 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30', label: 'text-amber-800 dark:text-amber-300' },
+  receivable: { card: 'bg-card', label: 'text-emerald-700 dark:text-emerald-400' },
+  neutral: { card: 'bg-card', label: 'text-muted-foreground' },
+};
+
+function collectDues(data: FinancialDashboard): Due[] {
+  const dues: Due[] = [];
+  for (const row of data.cards ?? []) {
+    if (row.next_due_on && row.next_due_obligation !== null) {
+      dues.push({ key: `card-${row.currency}`, kind: 'card', title: 'Tarjetas de crédito', context: `Pago de ciclo · ${row.currency}`,
+        on: row.next_due_on, overdue: row.next_due_on < data.cutoff_on, amount: row.next_due_obligation, currency: row.currency, to: '/bancos-tarjetas' });
+    }
+  }
+  const pushLoan = (item: DashboardNextInstallment | null, currency: CurrencyCode, kind: DueKind, context: string) => {
+    if (item) dues.push({ key: `loan-${item.installment_id}`, kind, title: item.loan_name, context: `${context} · ${currency}`,
+      on: item.due_on, overdue: item.overdue, amount: item.remaining_amount, currency, to: '/prestamos-deudas' });
+  };
+  for (const row of data.loans ?? []) {
+    pushLoan(row.next_payable, row.currency, 'payable', 'Cuota por pagar');
+    pushLoan(row.next_receivable, row.currency, 'receivable', 'Cuota por cobrar');
+  }
+  return dues.sort((a, b) => a.on.localeCompare(b.on));
 }
 
-function Empty({ to, children }: { to: string; children: ReactNode }) {
-  return <p className="mt-3 text-sm text-muted-foreground"><Link to={to} className="underline">{children}</Link></p>;
+function dueTone(due: Due, cutoff: string): DueTone {
+  if (due.overdue) return 'overdue';
+  if (due.kind === 'receivable') return 'receivable';
+  return daysBetween(cutoff, due.on) <= 7 ? 'soon' : 'neutral';
 }
 
-function NextInstallment({ title, item, currency, locale }: {
-  title: string; item: DashboardNextInstallment | null; currency: CurrencyCode; locale: string;
-}) {
-  return item ? <p className="mt-2 text-sm">{title}: <Link to="/prestamos-deudas" className="underline">{item.loan_name}</Link> · {item.due_on} · {formatMoney(item.remaining_amount, currency, locale)}{item.overdue ? ' · Vencida' : ''}</p>
-    : <p className="mt-2 text-sm">{title}: sin cuota pendiente conocida.</p>;
+function dueLabel(tone: DueTone, due: Due, cutoff: string): string {
+  if (tone === 'overdue') return 'Vencida';
+  if (tone === 'receivable') return 'Por cobrar';
+  const days = daysBetween(cutoff, due.on);
+  return days === 0 ? 'Hoy' : days === 1 ? 'Mañana' : `En ${days} días`;
+}
+
+function daysBetween(from: string, to: string): number {
+  const toUtc = (value: string) => { const [y, m, d] = value.split('-').map(Number); return Date.UTC(y ?? 0, (m ?? 1) - 1, d ?? 1); };
+  return Math.round((toUtc(to) - toUtc(from)) / 86_400_000);
+}
+
+function PanelHeader({ title, to, link }: { title: string; to: string; link: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <SectionTitle>{title}</SectionTitle>
+      <Link to={to} className="text-xs font-semibold text-primary hover:underline">{link}</Link>
+    </div>
+  );
+}
+
+function Bar({ label, value, percent, className }: { label: string; value: string; percent: number; className: string }) {
+  const width = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
+  return (
+    <div className="text-sm">
+      <div className="mb-1 flex justify-between gap-2">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-semibold tabular-nums text-foreground">{value}</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-muted/60" aria-hidden="true">
+        <div className={`h-full rounded-full ${className}`} style={{ width: `${width}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, className = '' }: { label: string; value: string; className?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="truncate text-muted-foreground">{label}</dt>
+      <dd className={`truncate font-semibold tabular-nums ${className || 'text-foreground'}`} title={value}>{value}</dd>
+    </div>
+  );
+}
+
+type Tone = 'neutral' | 'negative';
+
+function Row({ label, value, strong, className = '' }: { label: string; value: string; strong?: boolean; className?: string }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className={`tabular-nums ${strong ? 'font-bold' : 'font-semibold'} ${className || 'text-foreground'}`}>{value}</dd>
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: ReactNode }) {
+  return <h3 className="text-xs font-extrabold uppercase tracking-[.04em] text-muted-foreground">{children}</h3>;
+}
+
+function BlockError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="text-sm">
+      <p role="alert" className="text-rose-600 dark:text-rose-400">{message}</p>
+      <button type="button" onClick={onRetry} className="mt-1 text-xs font-semibold text-primary hover:underline">Reintentar resumen</button>
+    </div>
+  );
+}
+
+function EmptyLink({ to, children }: { to: string; children: ReactNode }) {
+  return <Link to={to} className="text-sm text-muted-foreground underline-offset-2 hover:text-primary hover:underline">{children}</Link>;
+}
+
+function ActionLink({ to, primary, children }: { to: string; primary?: boolean; children: ReactNode }) {
+  return (
+    <Link to={to} className={`flex h-9 items-center rounded-lg px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${primary
+      ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'border text-foreground hover:bg-muted'}`}>
+      {children}
+    </Link>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div role="status" aria-label="Cargando datos confirmados" className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="h-44 animate-pulse rounded-lg border bg-muted/40" />
+        <div className="h-44 animate-pulse rounded-lg border bg-muted/40" />
+      </div>
+      <div className="h-36 animate-pulse rounded-lg border bg-muted/40" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="h-32 animate-pulse rounded-lg border bg-muted/40" />
+        <div className="h-32 animate-pulse rounded-lg border bg-muted/40" />
+      </div>
+    </div>
+  );
+}
+
+function signTone(amount: string): Tone {
+  return amount.trim().startsWith('-') ? 'negative' : 'neutral';
+}
+
+function toneClass(tone: Tone): string {
+  return tone === 'negative' ? 'text-rose-600 dark:text-rose-400' : '';
+}
+
+function isZero(amount: string): boolean {
+  return !/[1-9]/.test(amount);
+}
+
+function formatDate(value: string): string {
+  const [year, month, day] = value.split('-');
+  if (!year || !month || !day) return value;
+  return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))))
+    .replace('.', '');
+}
+
+function RefreshIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <path d="M21 3v6h-6" />
+    </svg>
+  );
 }

@@ -46,6 +46,7 @@ from app.modules.transactions.ledger import (
 )
 from app.modules.transactions.schemas import (
     CardPaymentCreate,
+    CardCashAdvanceCreate,
     CardPurchaseCreate,
     EventResponse,
 )
@@ -450,6 +451,29 @@ def create_purchase(
 ) -> EventResponse:
     try:
         return transaction_operations.create_card_purchase(
+            session, current_user.id, card_id, data
+        )
+    except (
+        InvalidEventValueError,
+        EventStateError,
+        IdempotencyConflictError,
+    ) as exc:
+        _raise_transaction_error(exc)
+
+
+@router.post(
+    "/{card_id}/cash-advances",
+    response_model=EventResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_cash_advance(
+    card_id: int,
+    data: CardCashAdvanceCreate,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+) -> EventResponse:
+    try:
+        return transaction_operations.create_card_cash_advance(
             session, current_user.id, card_id, data
         )
     except (

@@ -184,7 +184,9 @@ def _loan_response(
         else None
     )
     is_overdue = bool(
-        next_item is not None and next_item.due_on < effective_today
+        next_item is not None
+        and next_item.due_on is not None
+        and next_item.due_on < effective_today
     )
     next_installment = None
     if next_item is not None:
@@ -245,11 +247,15 @@ def _today(session: Session, user_id: int) -> date:
 
 
 def _derived_installment_status(
-    status: str, paid_amount: Decimal, total_amount: Decimal, due_on: date, today: date
+    status: str,
+    paid_amount: Decimal,
+    total_amount: Decimal,
+    due_on: date | None,
+    today: date | None,
 ) -> str:
     if status in {"paid", "cancelled"}:
         return status
-    if due_on < today:
+    if due_on is not None and today is not None and due_on < today:
         return "overdue"
     if paid_amount > 0 and paid_amount < total_amount:
         return "partially_paid"
@@ -831,7 +837,11 @@ def _merged_loan_data(loan: LoanObligation, data: LoanUpdate) -> LoanCreate:
             else loan.installment_count
         ),
         "started_on": data.started_on or loan.started_on,
-        "first_due_on": data.first_due_on or loan.first_due_on,
+        "first_due_on": (
+            data.first_due_on
+            if "first_due_on" in data.model_fields_set
+            else loan.first_due_on
+        ),
         "insurance_amount": _decimal_string(
             data.insurance_amount
             if data.insurance_amount is not None
@@ -1044,6 +1054,11 @@ def preview_prepayment(
     if loan.status != "active":
         raise LoanStateError(
             "loan_not_active", "Prepayment preview requires an active obligation"
+        )
+    if loan.first_due_on is None:
+        raise LoanStateError(
+            "loan_without_schedule",
+            "Obligations without a payment date accept regular payments, not prepayments",
         )
     try:
         validate_money_scale(loan.currency, data.prepayment_amount, "prepayment_amount")

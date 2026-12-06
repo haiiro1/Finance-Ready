@@ -20,6 +20,7 @@ import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards, listCurrencyBooks } from '../cards/cardsApi';
+import { CardPurchaseForm, useCreditBooks } from '../cards/CardPurchaseForm';
 import { listAllLoans } from '../loans/loansApi';
 import { listFinancialCategories } from '../transactions/categoriesApi';
 import {
@@ -87,6 +88,7 @@ const KIND_LABELS: Record<FinancialEventKind, string> = {
   manual_expense: 'Gasto manual',
   account_transfer: 'Transferencia',
   card_purchase: 'Compra con tarjeta',
+  card_cash_advance: 'Avance de tarjeta',
   card_payment: 'Pago de tarjeta',
   loan_disbursement: 'Desembolso de préstamo',
   loan_payment: 'Pago de préstamo',
@@ -639,6 +641,10 @@ export function FinanzasPage() {
           }}
           onCheckDuplicate={hasPotentialDuplicate}
           onSave={saveManualEvent}
+          onCardPurchaseSaved={() => {
+            setEditor(null);
+            refreshAfterMutation('Compra con tarjeta registrada. Aumenta la deuda de la tarjeta.');
+          }}
         />
       )}
 
@@ -1346,13 +1352,21 @@ function ManualEventDialog({
   onClose,
   onCheckDuplicate,
   onSave,
+  onCardPurchaseSaved,
 }: {
   event: FinancialEvent | null;
   references: References;
   onClose: () => void;
   onCheckDuplicate: (data: ManualFinancialEventCreateRequest, excludedEventId: number | null) => Promise<boolean>;
   onSave: (data: ManualFinancialEventCreateRequest | ManualFinancialEventUpdateRequest, eventId: number | null) => Promise<FinancialEvent>;
+  onCardPurchaseSaved: () => void;
 }) {
+  const { token } = useAuth();
+  const [entry, setEntry] = useState<'account' | 'card'>('account');
+  const isCard = entry === 'card';
+  const creditBooks = useCreditBooks(isCard ? token : null);
+  const [bookKey, setBookKey] = useState('');
+  const expenseCategories = references.categories.filter((category) => category.deleted_at === null && category.type === 'expense');
   const initialKind = event?.kind === 'manual_expense' ? 'manual_expense' : 'manual_income';
   const initialAccountId = event?.account_postings[0]?.account_id ?? references.accounts.find((account) => account.archived_at === null)?.id ?? 0;
   const initialCurrency = references.accounts.find((account) => account.id === initialAccountId)?.currency ?? 'CLP';
@@ -1376,6 +1390,10 @@ function ManualEventDialog({
   useEffect(() => {
     firstFieldRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (!bookKey && creditBooks.books[0]) setBookKey(creditBooks.books[0].key);
+  }, [bookKey, creditBooks.books]);
 
   useEffect(() => {
     if (categories.some((category) => category.id === categoryId)) return;
@@ -1457,37 +1475,37 @@ function ManualEventDialog({
   };
 
   const isIncome = kind === 'manual_income';
-  const actionName = isIncome ? 'ingreso' : 'gasto';
+  const actionName = isCard ? 'compra con tarjeta' : isIncome ? 'ingreso' : 'gasto';
+  const optionClass = (active: boolean) =>
+    `rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed ${
+      active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+    }`;
 
   return (
     <DialogShell
       title={event ? `Editar ${actionName}` : `Registrar ${actionName}`}
       description={
-        isIncome
-          ? 'Guarda el dinero que recibiste y señala dónde quedó.'
-          : 'Guarda el dinero que pagaste y señala desde dónde salió.'
+        isCard
+          ? 'Guarda una compra hecha con tarjeta de crédito, en una o más cuotas.'
+          : isIncome
+            ? 'Guarda el dinero que recibiste y señala dónde quedó.'
+            : 'Guarda el dinero que pagaste y señala desde dónde salió.'
       }
       onClose={onClose}
       closeDisabled={submitting}
     >
-      <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-5">
-        {error && (
-          <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
-            {error}
-          </p>
-        )}
-
+      <div className="flex flex-col gap-5">
         <fieldset>
           <legend className="mb-2 text-xs font-semibold text-foreground">¿Qué quieres registrar?</legend>
-          <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/60 p-1">
+          <div className={`grid gap-2 rounded-lg bg-muted/60 p-1 ${event ? 'grid-cols-2' : 'grid-cols-3'}`}>
             <button
               ref={firstFieldRef}
               type="button"
-              onClick={() => setKind('manual_income')}
+              onClick={() => { setEntry('account'); setKind('manual_income'); }}
               disabled={Boolean(event) || submitting}
-              aria-pressed={isIncome}
+              aria-pressed={!isCard && isIncome}
               className={`rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed ${
-                isIncome
+                !isCard && isIncome
                   ? 'bg-background text-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
@@ -1497,20 +1515,49 @@ function ManualEventDialog({
             </button>
             <button
               type="button"
-              onClick={() => setKind('manual_expense')}
+              onClick={() => { setEntry('account'); setKind('manual_expense'); }}
               disabled={Boolean(event) || submitting}
-              aria-pressed={!isIncome}
-              className={`rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed ${
-                !isIncome
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
+              aria-pressed={!isCard && !isIncome}
+              className={optionClass(!isCard && !isIncome)}
             >
               <span className="block text-sm font-bold">Gasto</span>
-              <span className="mt-0.5 block text-[11px]">Dinero que pagaste</span>
+              <span className="mt-0.5 block text-[11px]">Pagado desde una cuenta</span>
             </button>
+            {!event && (
+              <button
+                type="button"
+                onClick={() => setEntry('card')}
+                disabled={submitting}
+                aria-pressed={isCard}
+                className={optionClass(isCard)}
+              >
+                <span className="block text-sm font-bold">Compra con tarjeta</span>
+                <span className="mt-0.5 block text-[11px]">Crédito, en cuotas</span>
+              </button>
+            )}
           </div>
         </fieldset>
+
+        {isCard ? (
+          <>
+            {creditBooks.error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{creditBooks.error}</p>}
+            <CardPurchaseForm
+              books={creditBooks.books}
+              booksLoading={creditBooks.loading}
+              selectedKey={bookKey}
+              onSelectedKeyChange={setBookKey}
+              categories={expenseCategories}
+              onSaved={onCardPurchaseSaved}
+              onCancel={onClose}
+            />
+          </>
+        ) : (
+      <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-5">
+        {error && (
+          <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+            {error}
+          </p>
+        )}
 
         <FormField label="Monto" htmlFor="event-amount">
           <div className="relative">
@@ -1617,6 +1664,8 @@ function ManualEventDialog({
           </button>
         </div>
       </form>
+        )}
+      </div>
     </DialogShell>
   );
 }
@@ -1983,8 +2032,11 @@ function categoryLabel(event: FinancialEvent, references: References): string {
 
 function impactLabel(event: FinancialEvent): string {
   if (event.kind === 'card_payment') return 'Caja y obligación; no es gasto';
-  if (event.kind === 'loan_disbursement') return 'Caja y principal; no es ingreso';
+  if (event.kind === 'loan_disbursement') {
+    return event.result_postings.length ? 'Gasto financiado con deuda' : 'Caja y principal; no es ingreso';
+  }
   if (event.kind === 'loan_payment') return 'Caja, principal y costos';
+  if (event.kind === 'card_cash_advance') return 'Caja y deuda de tarjeta; no es ingreso';
   if (event.kind === 'account_transfer') return 'Transferencia entre cuentas';
   if (event.kind === 'refund' || event.kind === 'reversal' || event.kind === 'adjustment') return 'Corrección trazable';
   return event.result_postings[0]?.type === 'income' ? 'Resultado: ingreso' : 'Resultado: gasto';

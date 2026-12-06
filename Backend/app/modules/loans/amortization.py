@@ -12,7 +12,7 @@ class ScheduleTerms:
     rate: Decimal
     rate_period: str | None
     installment_count: int
-    first_due_on: date
+    first_due_on: date | None
     insurance_amount: Decimal
     fee_amount: Decimal
     other_cost_amount: Decimal
@@ -21,7 +21,7 @@ class ScheduleTerms:
 @dataclass(frozen=True)
 class CalculatedInstallment:
     sequence: int
-    due_on: date
+    due_on: date | None
     principal_amount: Decimal
     interest_amount: Decimal
     insurance_amount: Decimal
@@ -52,7 +52,9 @@ def monthly_rate(rate: Decimal, rate_period: str | None) -> Decimal:
     raise ValueError("rate_period is required for a positive rate")
 
 
-def due_date(first_due_on: date, offset: int) -> date:
+def due_date(first_due_on: date | None, offset: int) -> date | None:
+    if first_due_on is None:
+        return None
     month_index = first_due_on.year * 12 + first_due_on.month - 1 + offset
     year, zero_based_month = divmod(month_index, 12)
     month = zero_based_month + 1

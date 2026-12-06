@@ -59,8 +59,8 @@ class FinancialEvent(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint(
             "kind IN ('manual_income', 'manual_expense', 'account_transfer', "
-            "'card_purchase', 'card_payment', 'loan_disbursement', 'loan_payment', "
-            "'refund', 'reversal', 'adjustment')",
+            "'card_purchase', 'card_cash_advance', 'card_payment', 'loan_disbursement', "
+            "'loan_payment', 'refund', 'reversal', 'adjustment')",
             name="ck_financial_events_kind",
         ),
         CheckConstraint(

@@ -271,7 +271,7 @@ export type LoanObligation = {
   cae: string | null;
   installment_count: number;
   started_on: string;
-  first_due_on: string;
+  first_due_on: string | null;
   insurance_amount: string;
   fee_amount: string;
   other_cost_amount: string;
@@ -283,7 +283,7 @@ export type LoanObligation = {
   next_installment: {
     id: number;
     sequence: number;
-    due_on: string;
+    due_on: string | null;
     remaining_amount: string;
     status: Extract<LoanInstallmentStatus, 'scheduled' | 'partially_paid' | 'overdue'>;
   } | null;
@@ -305,7 +305,7 @@ export type LoanCreateRequest = {
   cae: string | null;
   installment_count: number;
   started_on: string;
-  first_due_on: string;
+  first_due_on: string | null;
   insurance_amount: string;
   fee_amount: string;
   other_cost_amount: string;
@@ -320,7 +320,7 @@ export type LoanListResponse = {
 export type LoanInstallment = {
   id: number | null;
   sequence: number;
-  due_on: string;
+  due_on: string | null;
   principal_amount: string;
   interest_amount: string;
   insurance_amount: string;
@@ -388,8 +388,12 @@ export type LoanPaymentRequest = {
   idempotency_key: string;
 };
 
+export type LoanDisbursementMode = 'cash' | 'purchase';
+
 export type LoanDisbursementRequest = {
-  account_id: number;
+  mode?: LoanDisbursementMode;
+  account_id: number | null;
+  category_id?: number | null;
   occurred_on: string;
   description: string;
   idempotency_key: string;
@@ -415,6 +419,7 @@ export type FinancialEventKind =
   | 'manual_expense'
   | 'account_transfer'
   | 'card_purchase'
+  | 'card_cash_advance'
   | 'card_payment'
   | 'loan_disbursement'
   | 'loan_payment'
@@ -538,6 +543,40 @@ export type AccountPosition = {
   variation: string;
   position: string;
   source: string;
+};
+
+export type CardPurchaseRequest = {
+  card_currency_book_id: number;
+  billing_cycle_id: number;
+  category_id: number;
+  financial_cost_category_id?: number | null;
+  billed_amount: string;
+  interest_amount?: string | null;
+  fee_amount?: string | null;
+  installments: number;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
+  original_amount?: string | null;
+  original_currency?: CurrencyCode | null;
+  exchange_rate?: string | null;
+  rate_source?: string | null;
+  rate_observed_at?: string | null;
+  converted_at?: string | null;
+};
+
+export type CardCashAdvanceRequest = {
+  card_currency_book_id: number;
+  billing_cycle_id: number;
+  account_id: number;
+  amount: string;
+  interest_amount?: string | null;
+  fee_amount?: string | null;
+  financial_cost_category_id?: number | null;
+  installments: number;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
 };
 
 export type CardObligation = {
