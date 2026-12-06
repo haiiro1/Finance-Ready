@@ -26,7 +26,8 @@ El proyecto tiene una base funcional con:
 - Persistencia financiera de instituciones, cuentas, tarjetas, ciclos, movimientos y préstamos.
 - Sesiones revocables, edición de nombre, cambio de contraseña y exportación JSON personal.
 - Cierre de cuenta con 14 días de gracia y purga periódica opcional; deshabilitado por defecto.
-- Dashboard, suscripciones y reportes mantienen datos de demostración.
+- Dashboard con posición, resultado, flujo y obligaciones reales por moneda; suscripciones y
+  reportes mantienen datos de demostración.
 
 ## Estructura
 

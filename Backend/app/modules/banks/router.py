@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import Session
 
 from app.database.models import User
@@ -32,8 +34,26 @@ from app.modules.banks.service import (
 )
 from app.modules.settings.dependencies import get_financial_user
 from app.modules.settings.schemas import CurrencyCode
+from app.modules.transactions import operational
+from app.modules.transactions.read_schemas import AccountPosition
 
 router = APIRouter()
+
+
+@router.get("/accounts/{account_id}/position", response_model=AccountPosition)
+def get_account_position(
+    account_id: int,
+    response: Response,
+    cutoff: date | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+) -> AccountPosition:
+    response.headers["Cache-Control"] = "no-store"
+    return operational.account_position(
+        session, current_user.id, account_id,
+        operational.resolve_cutoff(session, current_user.id, cutoff), include_archived,
+    )
 
 
 def _domain_error(

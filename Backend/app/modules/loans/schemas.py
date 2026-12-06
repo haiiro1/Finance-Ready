@@ -120,7 +120,7 @@ class LoanWriteBase(SQLModel):
     cae: Decimal | None = None
     installment_count: int
     started_on: date
-    first_due_on: date
+    first_due_on: date | None = None
     insurance_amount: Decimal = Decimal("0")
     fee_amount: Decimal = Decimal("0")
     other_cost_amount: Decimal = Decimal("0")
@@ -161,7 +161,24 @@ class LoanWriteBase(SQLModel):
             validate_money_scale(self.currency, getattr(self, field), field)
         if not 1 <= self.installment_count <= 600:
             raise ValueError("installment_count must be between 1 and 600")
-        if self.first_due_on < self.started_on:
+        if self.first_due_on is None:
+            if (
+                self.amortization_method != AmortizationMethod.none
+                or self.installment_count != 1
+                or any(
+                    amount != 0
+                    for amount in (
+                        self.insurance_amount,
+                        self.fee_amount,
+                        self.other_cost_amount,
+                    )
+                )
+            ):
+                raise ValueError(
+                    "obligations without first_due_on must be interest-free, "
+                    "single-installment and without costs"
+                )
+        elif self.first_due_on < self.started_on:
             raise ValueError("first_due_on cannot be before started_on")
         if self.direction == LoanDirection.lent:
             if self.counterparty_id is None or self.institution_id is not None:
@@ -225,7 +242,7 @@ class LoanUpdate(SQLModel):
     def at_least_one(self) -> "LoanUpdate":
         if not self.model_fields_set:
             raise ValueError("at least one field must be provided")
-        nullable = {"counterparty_id", "institution_id", "rate_period", "cae"}
+        nullable = {"counterparty_id", "institution_id", "rate_period", "cae", "first_due_on"}
         for field in self.model_fields_set - nullable:
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
@@ -235,7 +252,7 @@ class LoanUpdate(SQLModel):
 class NextInstallmentResponse(SQLModel):
     id: int
     sequence: int
-    due_on: date
+    due_on: date | None
     remaining_amount: str
     status: InstallmentStatus
 
@@ -254,7 +271,7 @@ class LoanResponse(SQLModel):
     cae: str | None
     installment_count: int
     started_on: date
-    first_due_on: date
+    first_due_on: date | None
     insurance_amount: str
     fee_amount: str
     other_cost_amount: str
@@ -278,7 +295,7 @@ class LoanListResponse(SQLModel):
 class InstallmentResponse(SQLModel):
     id: int | None = None
     sequence: int
-    due_on: date
+    due_on: date | None
     principal_amount: str
     interest_amount: str
     insurance_amount: str

@@ -1,6 +1,6 @@
 // Ubicacion temporal: frontend/apps/shell/src/configuracion/
 // Deuda arquitectonica: mover a frontend/apps/configuracion/ cuando exista scaffold real de microfrontend.
-// Datos de cuenta obtenidos de useAuth() — unicos datos reales disponibles.
+// Cuenta, seguridad, categorias y preferencias consumen sus contratos persistentes.
 
 import { useRef } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -17,6 +17,7 @@ import {
 } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { FinancialCategoriesPanel } from './FinancialCategoriesPanel';
+import { FinancialPreferencesPanel } from './FinancialPreferencesPanel';
 
 // ── Section definitions ──
 
@@ -25,7 +26,6 @@ type SectionId =
   | 'preferencias'
   | 'categorias'
   | 'seguridad'
-  | 'umbrales'
   | 'riesgo';
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
@@ -33,7 +33,6 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: 'preferencias', label: 'Preferencias financieras' },
   { id: 'categorias', label: 'Categorias' },
   { id: 'seguridad', label: 'Seguridad' },
-  { id: 'umbrales', label: 'Umbrales financieros' },
   { id: 'riesgo', label: 'Zona de riesgo' },
 ];
 
@@ -44,7 +43,7 @@ export function ConfiguracionPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Hero — no Guardar/Descartar mientras no exista persistencia */}
+      {/* Cada panel confirma sus propias mutaciones con el servidor. */}
       <div>
         <span className="inline-flex items-center gap-2 rounded-md border bg-secondary px-2.5 py-1 text-xs font-bold text-muted-foreground">
           <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
@@ -77,7 +76,7 @@ export function ConfiguracionPage() {
             aria-labelledby="nav-preferencias"
             hidden={activeSection !== 'preferencias'}
           >
-            <PreferenciasPanel />
+            {activeSection === 'preferencias' ? <PreferenciasPanel /> : null}
           </div>
           <div
             id="panel-categorias"
@@ -94,14 +93,6 @@ export function ConfiguracionPage() {
             hidden={activeSection !== 'seguridad'}
           >
             <SeguridadPanel />
-          </div>
-          <div
-            id="panel-umbrales"
-            role="tabpanel"
-            aria-labelledby="nav-umbrales"
-            hidden={activeSection !== 'umbrales'}
-          >
-            <UmbralesPanel />
           </div>
           <div
             id="panel-riesgo"
@@ -149,63 +140,20 @@ function SettingsNav({
 
   return (
     <nav aria-label="Secciones de configuracion">
-      {/* Mobile: horizontal overflow */}
-      <div className="flex overflow-x-auto rounded-xl border bg-card p-1.5 lg:hidden">
+      <div role="tablist" aria-label="Secciones de configuracion"
+        className="flex overflow-x-auto rounded-xl border bg-card p-1.5 lg:sticky lg:top-20 lg:flex-col">
         {SECTIONS.map(({ id, label }) => (
-          <button
-            key={id}
-            id={`nav-${id}`}
-            role="tab"
-            aria-selected={active === id}
-            aria-controls={`panel-${id}`}
+          <button key={id} id={`nav-${id}`} role="tab"
+            aria-selected={active === id} aria-controls={`panel-${id}`}
             tabIndex={active === id ? 0 : -1}
-            ref={(el) => {
-              btnRefs.current[id] = el ?? undefined;
-            }}
+            ref={(element) => { btnRefs.current[id] = element ?? undefined; }}
             onClick={() => onChange(id)}
-            onKeyDown={(e) => handleKeyDown(e, id)}
-            className={`h-9 shrink-0 rounded-lg px-3 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id
-                ? 'bg-primary/10 text-primary'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-          >
+            onKeyDown={(event) => handleKeyDown(event, id)}
+            className={`h-10 shrink-0 rounded-lg px-3 text-left text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
             {label}
           </button>
         ))}
       </div>
-
-      {/* Desktop: sticky vertical sidebar */}
-      <Card className="hidden p-1.5 lg:sticky lg:top-20 lg:flex lg:flex-col">
-        {SECTIONS.map(({ id, label }) => (
-          <button
-            key={id}
-            id={`nav-${id}`}
-            role="tab"
-            aria-selected={active === id}
-            aria-controls={`panel-${id}`}
-            tabIndex={active === id ? 0 : -1}
-            ref={(el) => {
-              // merge ref with mobile refs (same element on mobile, different on desktop)
-              if (el) btnRefs.current[id] = el;
-            }}
-            onClick={() => onChange(id)}
-            onKeyDown={(e) => handleKeyDown(e, id)}
-            className={`flex h-10 w-full items-center rounded-lg px-3 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id
-                ? 'bg-primary/10 text-primary'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-          >
-            {id === 'riesgo' ? (
-              <span className="flex w-full items-center gap-2">
-                <span className="text-rose-500" aria-hidden="true">⚠</span>
-                {label}
-              </span>
-            ) : (
-              label
-            )}
-          </button>
-        ))}
-      </Card>
     </nav>
   );
 }
@@ -355,32 +303,9 @@ function CuentaPanel() {
             </div>
           </form>
           <ReadField label="Correo electronico" value={email} />
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="zona-horaria" className="text-xs font-bold text-foreground">
-              Zona horaria
-            </label>
-            <select
-              id="zona-horaria"
-              disabled
-              className="h-10 w-full rounded-lg border bg-secondary px-3 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <option>GMT-04:00 Santiago</option>
-            </select>
-            <p className="text-xs text-muted-foreground/70">Disponible con persistencia backend.</p>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="idioma" className="text-xs font-bold text-foreground">
-              Idioma
-            </label>
-            <select
-              id="idioma"
-              disabled
-              className="h-10 w-full rounded-lg border bg-secondary px-3 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <option>Español</option>
-            </select>
-            <p className="text-xs text-muted-foreground/70">Disponible con persistencia backend.</p>
-          </div>
+          <p className="text-xs text-muted-foreground">
+            La zona horaria y el formato regional se editan en Preferencias financieras.
+          </p>
         </div>
         {profileError && (
           <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
@@ -467,101 +392,9 @@ function CuentaPanel() {
 // ── Preferencias financieras panel ──
 
 function PreferenciasPanel() {
-  return (
-    <Card className="p-4 lg:p-5">
-      <CardHeader
-        title="Preferencias financieras"
-        description="Como se calculan y presentan tus datos financieros. Requieren persistencia backend."
-      />
-
-      <SettingsRow
-        label="Moneda base"
-        description="Afecta agregaciones y reportes. Cambiarla requiere estrategia de conversion y migracion de datos existentes."
-      >
-        <div className="flex items-center gap-2">
-          <select
-            disabled
-            className="h-9 rounded-lg border bg-secondary px-2.5 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option>Peso chileno (CLP)</option>
-            <option>Dolar (USD)</option>
-            <option>Euro (EUR)</option>
-          </select>
-          <ProximamenteTag />
-        </div>
-      </SettingsRow>
-
-      <SettingsRow
-        label="Año fiscal"
-        description="Define los rangos usados en reportes anuales. No modifica fechas originales de movimientos."
-      >
-        <div className="flex items-center gap-2">
-          <select
-            disabled
-            className="h-9 rounded-lg border bg-secondary px-2.5 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option>Enero – Diciembre</option>
-            <option>Abril – Marzo</option>
-          </select>
-          <ProximamenteTag />
-        </div>
-      </SettingsRow>
-
-      <SettingsRow
-        label="Formato de numeros"
-        description="Separadores de miles y decimales en la presentacion de montos."
-      >
-        <div className="flex items-center gap-2">
-          <select
-            disabled
-            className="h-9 rounded-lg border bg-secondary px-2.5 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option>1.234.567,89</option>
-            <option>1,234,567.89</option>
-          </select>
-          <ProximamenteTag />
-        </div>
-      </SettingsRow>
-
-      <SettingsRow
-        label="Inicio del mes financiero"
-        description="Dia del mes desde el que se calculan ciclos y periodos mensuales."
-      >
-        <div className="flex items-center gap-2">
-          <select
-            disabled
-            className="h-9 rounded-lg border bg-secondary px-2.5 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option>Dia 1</option>
-            <option>Dia 15</option>
-            <option>Dia 21</option>
-          </select>
-          <ProximamenteTag />
-        </div>
-      </SettingsRow>
-
-      <SettingsRow
-        label="Recordatorios de vencimientos"
-        description="Alertas antes de fechas de pago y renovaciones. Requiere configuracion de canal y consentimiento."
-      >
-        <div className="flex items-center gap-2">
-          <StaticSwitch on={false} />
-          <ProximamenteTag />
-        </div>
-      </SettingsRow>
-
-      <SettingsRow
-        label="Reportes por correo"
-        description="Resumen semanal y mensual enviado al email registrado. Requiere consentimiento y configuracion backend."
-        isLast
-      >
-        <div className="flex items-center gap-2">
-          <StaticSwitch on={false} />
-          <ProximamenteTag />
-        </div>
-      </SettingsRow>
-    </Card>
-  );
+  const { user, token } = useAuth();
+  if (!user || !token) return <p role="alert">Inicia sesion para consultar tus preferencias.</p>;
+  return <FinancialPreferencesPanel key={user.id} token={token} />;
 }
 
 // ── Categorias panel ──
@@ -747,88 +580,21 @@ function SeguridadPanel() {
         )}
       </SettingsRow>
 
-      <SettingsRow
-        label="Autenticacion de dos factores"
-        description="No disponible aun. Requiere implementacion de MFA, enrollment y codigos de recuperacion."
-      >
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-            No disponible
-          </span>
-        </div>
-      </SettingsRow>
 
       <SettingsRow
         label="Sesiones activas"
         description="Puedes cerrar las demas sesiones desde Zona de riesgo. No se muestran dispositivos ni actividad sin datos reales."
+        isLast
       >
         <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
           Accion disponible
         </span>
       </SettingsRow>
 
-      <SettingsRow
-        label="Actividad reciente"
-        description="El historial de accesos requiere registro de eventos y politica de retencion definida."
-        isLast
-      >
-        <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-          Proximamente
-        </span>
-      </SettingsRow>
     </Card>
   );
 }
 
-// ── Umbrales financieros panel ──
-
-function UmbralesPanel() {
-  return (
-    <div className="flex flex-col gap-4">
-      <Card className="p-4 lg:p-5">
-        <CardHeader
-          title="Umbrales financieros"
-          description="Preferencias para alertas y analisis. No cambian el estado de obligaciones sin reglas de dominio definidas."
-        />
-
-        <ThresholdRow
-          label="Nivel maximo de endeudamiento"
-          description="Porcentaje maximo recomendado de ingresos destinado a deudas."
-          value="40"
-          unit="%"
-          range="Rango: 10 – 80%"
-        />
-        <ThresholdRow
-          label="Meses objetivo de fondo de emergencia"
-          description="Cuantos meses de gastos cubre tu fondo de emergencia objetivo."
-          value="6"
-          unit="meses"
-          range="Rango: 1 – 24 meses"
-        />
-        <ThresholdRow
-          label="Anticipacion de vencimientos"
-          description="Dias de anticipacion con los que se generan alertas antes de un vencimiento."
-          value="7"
-          unit="dias"
-          range="Rango: 1 – 30 dias"
-        />
-        <ThresholdRow
-          label="Tolerancia de atraso"
-          description="Dias de gracia antes de que una obligacion se marque como vencida en alertas."
-          value="3"
-          unit="dias"
-          range="Rango: 0 – 30 dias"
-          isLast
-        />
-      </Card>
-
-      <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/25 dark:text-sky-300">
-        Estos valores son preferencias para alertas visuales. Un umbral no cambia automaticamente
-        el estado de una obligacion sin reglas de dominio y persistencia disponibles.
-      </div>
-    </div>
-  );
-}
 
 // ── Zona de riesgo panel ──
 
@@ -1073,7 +839,7 @@ function ReadField({ label, value }: { label: string; value: string }) {
       <div className="flex h-10 items-center rounded-lg border bg-muted/30 px-3 text-sm text-foreground">
         {value}
       </div>
-      <p className="text-xs text-muted-foreground/70">Solo lectura — modificacion requiere endpoint.</p>
+      <p className="text-xs text-muted-foreground/70">Correo de la cuenta. No se modifica desde esta pantalla.</p>
     </div>
   );
 }
@@ -1105,75 +871,6 @@ function SettingsRow({
   );
 }
 
-function ThresholdRow({
-  label,
-  description,
-  value,
-  unit,
-  range,
-  isLast = false,
-}: {
-  label: string;
-  description: string;
-  value: string;
-  unit: string;
-  range: string;
-  isLast?: boolean;
-}) {
-  return (
-    <div
-      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${isLast ? '' : 'border-b border-border'
-        }`}
-    >
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-bold text-foreground">{label}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
-        <p className="mt-1 text-xs text-muted-foreground/60">{range}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <div className="flex h-9 items-center rounded-lg border bg-muted/30 px-3 text-sm font-bold text-foreground">
-          {value}{' '}
-          <span className="ml-1 text-xs font-normal text-muted-foreground">{unit}</span>
-        </div>
-        <button
-          type="button"
-          disabled
-          title="Proximamente"
-          className="h-9 rounded-lg border px-3 text-xs font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Editar
-        </button>
-      </div>
-    </div>
-  );
-}
-
-
-function StaticSwitch({ on }: { on: boolean }) {
-  return (
-    <div
-      role="switch"
-      aria-checked={on}
-      aria-disabled="true"
-      aria-label="No disponible aun"
-      className={`pointer-events-none relative h-6 w-11 rounded-full opacity-50 ${on ? 'bg-primary' : 'bg-muted-foreground/30'
-        }`}
-    >
-      <span
-        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-0.5'
-          }`}
-      />
-    </div>
-  );
-}
-
-function ProximamenteTag() {
-  return (
-    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">
-      Proximamente
-    </span>
-  );
-}
 
 // ── React import (needed for useState) ──
 import React from 'react';

@@ -1,5 +1,6 @@
 import { cloneElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
+  CardBillingCycle,
   CurrencyCode,
   FinancialAccount,
   FinancialCategory,
@@ -12,12 +13,28 @@ import type {
   LoanObligation,
   LoanPrepaymentPreview,
   LoanPrepaymentStrategy,
+  LoanDisbursementMode,
   LoanRatePeriod,
   LoanSchedule,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts, listAllInstitutions } from '../banks/banksApi';
+import {
+  CardPurchaseForm,
+  currentOpenCycle,
+  useCardSnapshots,
+  useCreditBooks,
+  type CardPurchaseDraft,
+  type CreditBookOption,
+} from '../cards/CardPurchaseForm';
+import {
+  createCardCashAdvance,
+  getCardObligation,
+  listAllBillingCycles,
+  type CardsApiError,
+} from '../cards/cardsApi';
 import { listFinancialCategories } from '../transactions/categoriesApi';
 import {
   canonicalMoney,
@@ -65,12 +82,21 @@ type LoanFormState = {
   cae: string;
   installmentCount: string;
   startedOn: string;
+  noDueDate: boolean;
   firstDueOn: string;
   insuranceAmount: string;
   feeAmount: string;
   otherCostAmount: string;
+  disbursementMode: LoanDisbursementMode;
   disbursementAccountId: string;
+  disbursementCategoryId: string;
   disbursementKey: string;
+  /** Lent money that came from a credit card cash advance: credit book key, '' when it came from the account. */
+  advanceCardKey: string;
+  advanceInstallments: string;
+  advanceInterest: string;
+  advanceFee: string;
+  advanceCostCategoryId: string;
   submitting: boolean;
   error: string | null;
 };
@@ -95,7 +121,9 @@ type PaymentFormState = {
 type DisbursementFormState = {
   loanId: number | null;
   idempotencyKey: string;
+  mode: LoanDisbursementMode;
   accountId: string;
+  categoryId: string;
   occurredOn: string;
   submitting: boolean;
   error: string | null;
@@ -156,16 +184,28 @@ function emptyLoanForm(direction: LoanDirection = 'borrowed'): LoanFormState {
     cae: '',
     installmentCount: '1',
     startedOn: localToday(),
+    noDueDate: false,
     firstDueOn: nextMonth(),
     insuranceAmount: '0',
     feeAmount: '0',
     otherCostAmount: '0',
+    disbursementMode: 'cash',
     disbursementAccountId: '',
+    disbursementCategoryId: '',
     disbursementKey: crypto.randomUUID(),
+    ...EMPTY_ADVANCE,
     submitting: false,
     error: null,
   };
 }
+
+const EMPTY_ADVANCE = {
+  advanceCardKey: '',
+  advanceInstallments: '1',
+  advanceInterest: '',
+  advanceFee: '',
+  advanceCostCategoryId: '',
+};
 
 const EMPTY_PAYMENT: PaymentFormState = {
   loanId: null,
@@ -187,7 +227,9 @@ const EMPTY_PAYMENT: PaymentFormState = {
 const EMPTY_DISBURSEMENT: DisbursementFormState = {
   loanId: null,
   idempotencyKey: '',
+  mode: 'cash',
   accountId: '',
+  categoryId: '',
   occurredOn: localToday(),
   submitting: false,
   error: null,
@@ -216,7 +258,8 @@ function formatAmount(value: string, currency: CurrencyCode): string {
   return `${symbol} ${grouped}${decimals}`;
 }
 
-function formatDate(value: string): string {
+function formatDate(value: string | null): string {
+  if (value === null) return 'Sin fecha';
   const [year, month, day] = value.split('-');
   if (!year || !month || !day) return value;
   return new Intl.DateTimeFormat('es-CL', {
@@ -306,6 +349,11 @@ function errorMessage(error: LoansApiError): string {
     incomplete_installment_breakdown: 'Para completar la cuota debes incluir todo el interés y los cobros pendientes.',
     loan_already_disbursed: 'La entrega inicial de dinero ya fue registrada.',
     invalid_prepayment_position: 'El prepago debe hacerse antes de la última cuota.',
+    purchase_outside_cycle: 'La fecha del avance no puede ser posterior al cierre del ciclo actual de la tarjeta.',
+    credit_limit_exceeded: 'El avance supera el cupo disponible de la tarjeta.',
+    billing_cycle_locked: 'El ciclo de la tarjeta ya no está abierto. Revísalo en Bancos y tarjetas.',
+    credit_book_required: 'Los avances solo se pueden registrar en tarjetas de crédito.',
+    loan_without_schedule: 'Una deuda sin fecha de pago se abona con pagos normales, sin prepago.',
     prepayment_boundary_unsettled: 'Primero paga las cuotas anteriores al punto del prepago.',
     prepayment_boundary_locked: 'Elige un punto posterior a las cuotas que ya tienen pagos.',
     prepayment_schedule_has_later_payments: 'Primero revierte los pagos posteriores a este prepago.',
@@ -339,6 +387,9 @@ export function LoansWorkspace() {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const creditBooks = useCreditBooks(token);
+  const [formCardKey, setFormCardKey] = useState('');
+  const [cardReloadKey, setCardReloadKey] = useState(0);
 
   const reload = useCallback(
     async (showLoading = true) => {
@@ -415,9 +466,9 @@ export function LoansWorkspace() {
   const currentBorrowed = borrowedLoans.filter((loan) => loan.status === 'active');
   const currentLent = lentLoans.filter((loan) => loan.status === 'active');
   const nextLoan = [...currentBorrowed, ...currentLent]
-    .filter((loan) => loan.next_installment !== null)
+    .filter((loan) => loan.next_installment?.due_on)
     .sort((left, right) => {
-      const dateOrder = left.next_installment!.due_on.localeCompare(right.next_installment!.due_on);
+      const dateOrder = left.next_installment!.due_on!.localeCompare(right.next_installment!.due_on!);
       return dateOrder || left.next_installment!.sequence - right.next_installment!.sequence;
     })[0] ?? null;
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
@@ -446,6 +497,7 @@ export function LoansWorkspace() {
 
   function openCreate(direction: LoanDirection) {
     clearMessages();
+    setFormCardKey('');
     setSelectedLoanId(null);
     setInstallments([]);
     setSchedulePreview(null);
@@ -463,10 +515,21 @@ export function LoansWorkspace() {
   }
 
   function updateForm(patch: Partial<LoanFormState>) {
-    const changesTerms = !('disbursementAccountId' in patch);
+    const disbursementOnly = [
+      'disbursementMode',
+      'disbursementAccountId',
+      'disbursementCategoryId',
+      'advanceCardKey',
+      'advanceInstallments',
+      'advanceInterest',
+      'advanceFee',
+      'advanceCostCategoryId',
+    ].some((key) => key in patch);
+    const changesTerms = !disbursementOnly;
     if (changesTerms) setSchedulePreview(null);
     setLoanForm((current) => {
       const next = { ...current, ...patch, error: null };
+      if (next.direction === 'lent') next.disbursementMode = 'cash';
       if ('currency' in patch) {
         next.principal = reformatMoneyInput(
           current.principal,
@@ -496,7 +559,7 @@ export function LoansWorkspace() {
         );
         next.disbursementAccountId = account ? String(account.id) : '';
         next.disbursementKey = crypto.randomUUID();
-      } else if ('disbursementAccountId' in patch) {
+      } else if (disbursementOnly) {
         next.disbursementKey = crypto.randomUUID();
       } else if (changesTerms) {
         next.disbursementKey = crypto.randomUUID();
@@ -528,12 +591,16 @@ export function LoansWorkspace() {
       cae: loan.cae ?? '',
       installmentCount: String(loan.installment_count),
       startedOn: loan.started_on,
-      firstDueOn: loan.first_due_on,
+      noDueDate: loan.first_due_on === null,
+      firstDueOn: loan.first_due_on ?? nextMonth(),
       insuranceAmount: formatCanonicalMoneyInput(loan.insurance_amount, loan.currency),
       feeAmount: formatCanonicalMoneyInput(loan.fee_amount, loan.currency),
       otherCostAmount: formatCanonicalMoneyInput(loan.other_cost_amount, loan.currency),
+      disbursementMode: 'cash',
       disbursementAccountId: firstAccountId(loan.currency),
+      disbursementCategoryId: '',
       disbursementKey: crypto.randomUUID(),
+      ...EMPTY_ADVANCE,
       submitting: false,
       error: null,
     });
@@ -549,13 +616,17 @@ export function LoansWorkspace() {
         ? 'CLP no admite decimales.'
         : `${loanForm.currency} admite como máximo dos decimales.`;
     }
-    const count = Number.parseInt(loanForm.installmentCount, 10);
-    if (!Number.isInteger(count) || count < 1 || count > 600) {
-      return 'La cantidad de cuotas debe estar entre 1 y 600.';
-    }
-    if (!loanForm.startedOn || !loanForm.firstDueOn) return 'Completa las dos fechas.';
-    if (loanForm.firstDueOn < loanForm.startedOn) {
-      return 'La primera cuota no puede vencer antes del inicio.';
+    if (loanForm.noDueDate) {
+      if (!loanForm.startedOn) return 'Completa la fecha de inicio.';
+    } else {
+      const count = Number.parseInt(loanForm.installmentCount, 10);
+      if (!Number.isInteger(count) || count < 1 || count > 600) {
+        return 'La cantidad de cuotas debe estar entre 1 y 600.';
+      }
+      if (!loanForm.startedOn || !loanForm.firstDueOn) return 'Completa las dos fechas.';
+      if (loanForm.firstDueOn < loanForm.startedOn) {
+        return 'La primera cuota no puede vencer antes del inicio.';
+      }
     }
     if (
       loanForm.direction === 'borrowed' &&
@@ -570,6 +641,7 @@ export function LoansWorkspace() {
     ) {
       return 'Escribe un alias para la persona. No ingreses RUT ni datos de contacto.';
     }
+    if (loanForm.noDueDate) return null;
     if (
       loanForm.amortizationMethod === 'fixed_payment' &&
       !isZeroOrPositiveDecimal(loanForm.rate)
@@ -622,20 +694,33 @@ export function LoansWorkspace() {
         name: loanForm.name.trim(),
         currency: loanForm.currency,
         principal: canonicalMoney(loanForm.principal, loanForm.currency).value!,
-        amortization_method: loanForm.amortizationMethod,
-        rate: loanForm.amortizationMethod === 'none' ? '0' : loanForm.rate.trim(),
-        rate_period: loanForm.amortizationMethod === 'none' ? null : loanForm.ratePeriod,
-        cae: loanForm.cae.trim() || null,
-        installment_count: Number.parseInt(loanForm.installmentCount, 10),
+        ...(loanForm.noDueDate
+          ? {
+              amortization_method: 'none' as const,
+              rate: '0',
+              rate_period: null,
+              cae: null,
+              installment_count: 1,
+              first_due_on: null,
+            }
+          : {
+              amortization_method: loanForm.amortizationMethod,
+              rate: loanForm.amortizationMethod === 'none' ? '0' : loanForm.rate.trim(),
+              rate_period: loanForm.amortizationMethod === 'none' ? null : loanForm.ratePeriod,
+              cae: loanForm.cae.trim() || null,
+              installment_count: Number.parseInt(loanForm.installmentCount, 10),
+              first_due_on: loanForm.firstDueOn,
+            }),
         started_on: loanForm.startedOn,
-        first_due_on: loanForm.firstDueOn,
-        insurance_amount: canonicalMoney(
+        insurance_amount: loanForm.noDueDate ? '0' : canonicalMoney(
           loanForm.insuranceAmount,
           loanForm.currency,
           true,
         ).value!,
-        fee_amount: canonicalMoney(loanForm.feeAmount, loanForm.currency, true).value!,
-        other_cost_amount: canonicalMoney(
+        fee_amount: loanForm.noDueDate
+          ? '0'
+          : canonicalMoney(loanForm.feeAmount, loanForm.currency, true).value!,
+        other_cost_amount: loanForm.noDueDate ? '0' : canonicalMoney(
           loanForm.otherCostAmount,
           loanForm.currency,
           true,
@@ -666,21 +751,79 @@ export function LoansWorkspace() {
 
   async function activateDraft() {
     if (!token || !loanForm.draftId || !schedulePreview) return;
-    if (!loanForm.disbursementAccountId) {
+    const purchase = loanForm.direction === 'borrowed' && loanForm.disbursementMode === 'purchase';
+    if (purchase ? !loanForm.disbursementCategoryId : !loanForm.disbursementAccountId) {
       setLoanForm((current) => ({
         ...current,
-        error: `Crea o selecciona una cuenta activa en ${loanForm.currency} para registrar la entrega del dinero.`,
+        error: purchase
+          ? 'Selecciona la categoría de gasto de lo que compraste con esta deuda.'
+          : `Crea o selecciona una cuenta activa en ${loanForm.currency} para registrar la entrega del dinero.`,
       }));
       return;
     }
+    const advanceBook =
+      loanForm.direction === 'lent' && loanForm.advanceCardKey
+        ? creditBooks.books.find((item) => item.key === loanForm.advanceCardKey) ?? null
+        : null;
+    if (loanForm.direction === 'lent' && loanForm.advanceCardKey) {
+      const installmentCount = Number.parseInt(loanForm.advanceInstallments, 10);
+      const advanceError = !advanceBook
+        ? 'Selecciona la tarjeta de crédito del avance.'
+        : advanceBook.book.currency !== loanForm.currency
+          ? `La tarjeta del avance debe estar en ${loanForm.currency}.`
+          : !Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 60
+            ? 'Las cuotas del avance deben estar entre 1 y 60.'
+            : (loanForm.advanceInterest.trim() || loanForm.advanceFee.trim()) && !loanForm.advanceCostCategoryId
+              ? 'Selecciona la categoría del interés o la comisión del avance.'
+              : null;
+      if (advanceError) {
+        setLoanForm((current) => ({ ...current, error: advanceError }));
+        return;
+      }
+    }
     setLoanForm((current) => ({ ...current, submitting: true, error: null }));
     try {
+      if (advanceBook) {
+        const cycle = currentOpenCycle(
+          await listAllBillingCycles(token, advanceBook.card.id, advanceBook.book.id),
+        );
+        if (!cycle) {
+          setLoanForm((current) => ({
+            ...current,
+            submitting: false,
+            error: 'La tarjeta del avance no tiene un ciclo abierto. Revísalo en Bancos y tarjetas.',
+          }));
+          return;
+        }
+        const hasCost = Boolean(loanForm.advanceInterest.trim() || loanForm.advanceFee.trim());
+        await createCardCashAdvance(token, advanceBook.card.id, {
+          card_currency_book_id: advanceBook.book.id,
+          billing_cycle_id: cycle.id,
+          account_id: Number.parseInt(loanForm.disbursementAccountId, 10),
+          amount: canonicalMoney(loanForm.principal, loanForm.currency).value!,
+          interest_amount: optionalMoney(loanForm.advanceInterest, loanForm.currency) ?? null,
+          fee_amount: optionalMoney(loanForm.advanceFee, loanForm.currency) ?? null,
+          financial_cost_category_id: hasCost ? Number.parseInt(loanForm.advanceCostCategoryId, 10) : null,
+          installments: Number.parseInt(loanForm.advanceInstallments, 10),
+          occurred_on: loanForm.startedOn,
+          description: `Avance de tarjeta · ${loanForm.name.trim()}`,
+          idempotency_key: `advance-${loanForm.disbursementKey}`,
+        });
+        setCardReloadKey((value) => value + 1);
+      }
       const activated = await activateLoan(token, loanForm.draftId);
       await disburseLoan(token, activated.id, {
-        account_id: Number.parseInt(loanForm.disbursementAccountId, 10),
+        ...(purchase
+          ? {
+              mode: 'purchase' as const,
+              account_id: null,
+              category_id: Number.parseInt(loanForm.disbursementCategoryId, 10),
+            }
+          : { account_id: Number.parseInt(loanForm.disbursementAccountId, 10) }),
         occurred_on: loanForm.startedOn,
-        description:
-          loanForm.direction === 'borrowed'
+        description: purchase
+          ? `Compra financiada · ${loanForm.name.trim()}`
+          : loanForm.direction === 'borrowed'
             ? `Dinero recibido · ${loanForm.name.trim()}`
             : `Dinero entregado · ${loanForm.name.trim()}`,
         idempotency_key: loanForm.disbursementKey,
@@ -689,7 +832,13 @@ export function LoansWorkspace() {
       setSchedulePreview(null);
       await reload(false);
       await openDetail(activated);
-      setSuccess('Obligación activada y dinero registrado en la cuenta seleccionada.');
+      setSuccess(
+        purchase
+          ? 'Obligación activada y compra registrada como gasto, sin movimiento de cuenta.'
+          : advanceBook
+            ? 'Avance registrado en la tarjeta y préstamo activado: el dinero entró y salió de la cuenta.'
+            : 'Obligación activada y dinero registrado en la cuenta seleccionada.',
+      );
     } catch (caught) {
       const error = caught as LoansApiError;
       if (error.status === 401) return logout();
@@ -749,20 +898,30 @@ export function LoansWorkspace() {
   async function submitDisbursement(event: React.FormEvent) {
     event.preventDefault();
     if (!token || !selectedLoan || disbursementForm.loanId !== selectedLoan.id) return;
-    if (!disbursementForm.accountId) {
+    const purchase = selectedLoan.direction === 'borrowed' && disbursementForm.mode === 'purchase';
+    if (purchase ? !disbursementForm.categoryId : !disbursementForm.accountId) {
       setDisbursementForm((current) => ({
         ...current,
-        error: 'Selecciona la cuenta donde se recibió o desde donde se entregó el dinero.',
+        error: purchase
+          ? 'Selecciona la categoría de gasto de lo que compraste con esta deuda.'
+          : 'Selecciona la cuenta donde se recibió o desde donde se entregó el dinero.',
       }));
       return;
     }
     setDisbursementForm((current) => ({ ...current, submitting: true, error: null }));
     try {
       await disburseLoan(token, selectedLoan.id, {
-        account_id: Number.parseInt(disbursementForm.accountId, 10),
+        ...(purchase
+          ? {
+              mode: 'purchase' as const,
+              account_id: null,
+              category_id: Number.parseInt(disbursementForm.categoryId, 10),
+            }
+          : { account_id: Number.parseInt(disbursementForm.accountId, 10) }),
         occurred_on: disbursementForm.occurredOn,
-        description:
-          selectedLoan.direction === 'borrowed'
+        description: purchase
+          ? `Compra financiada · ${selectedLoan.name}`
+          : selectedLoan.direction === 'borrowed'
             ? `Dinero recibido · ${selectedLoan.name}`
             : `Dinero entregado · ${selectedLoan.name}`,
         idempotency_key: disbursementForm.idempotencyKey,
@@ -770,7 +929,7 @@ export function LoansWorkspace() {
       setDisbursementForm(EMPTY_DISBURSEMENT);
       await reload(false);
       setSelectedLoanId(null);
-      setSuccess('Entrega del dinero registrada correctamente.');
+      setSuccess(purchase ? 'Compra financiada registrada como gasto.' : 'Entrega del dinero registrada correctamente.');
     } catch (caught) {
       const error = caught as LoansApiError;
       if (error.status === 401) return logout();
@@ -1136,11 +1295,24 @@ export function LoansWorkspace() {
           accounts={accounts.filter(
             (account) => account.archived_at === null && account.currency === loanForm.currency,
           )}
+          categories={categories.filter(
+            (category) => category.deleted_at === null && category.type === 'expense',
+          )}
+          creditBooks={creditBooks.books}
+          initialCardKey={formCardKey}
+          onCardPurchaseSaved={() => {
+            setLoanForm(emptyLoanForm());
+            setSchedulePreview(null);
+            setFormCardKey('');
+            setCardReloadKey((value) => value + 1);
+            setSuccess('Compra registrada en la tarjeta. Suma a su deuda y se paga desde Bancos y tarjetas.');
+          }}
           nameRef={nameRef}
           onChange={updateForm}
           onCancel={() => {
             setLoanForm(emptyLoanForm());
             setSchedulePreview(null);
+            setFormCardKey('');
           }}
           onSubmit={reviewSchedule}
           onActivate={() => void activateDraft()}
@@ -1157,10 +1329,31 @@ export function LoansWorkspace() {
         />
       )}
 
+      {!focusedView && activeTab === 'borrowed' && creditBooks.books.length > 0 && (
+        <>
+          <CreditCardDebts
+            books={creditBooks.books}
+            reloadKey={cardReloadKey}
+            onRegister={(key) => {
+              openCreate('borrowed');
+              setFormCardKey(key);
+            }}
+          />
+          <h2 className="mt-2 text-xs font-extrabold uppercase tracking-wide text-muted-foreground">
+            Personas y bancos
+          </h2>
+        </>
+      )}
+
       {!focusedView && (
         <LoanList
           tab={activeTab}
           loans={visibleLoans}
+          history={activeTab === 'borrowed'
+            ? borrowedLoans.filter((loan) => loan.status === 'paid' || loan.status === 'cancelled')
+            : activeTab === 'lent'
+              ? lentLoans.filter((loan) => loan.status === 'paid' || loan.status === 'cancelled')
+              : []}
           institutionById={institutionById}
           counterpartyById={counterpartyById}
           onCreate={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
@@ -1220,7 +1413,7 @@ export function LoansWorkspace() {
             void mutateLoan(
               `cancel-${selectedLoan.id}`,
               () => cancelLoan(token!, selectedLoan.id),
-              'Obligación cancelada.',
+              'Obligación cancelada y sus movimientos anulados: ya no cuenta en saldos ni vencimientos.',
             )
           }
           onArchive={() =>
@@ -1280,6 +1473,10 @@ function LoanForm({
   preview,
   institutions,
   accounts,
+  categories,
+  creditBooks,
+  initialCardKey,
+  onCardPurchaseSaved,
   nameRef,
   onChange,
   onCancel,
@@ -1290,13 +1487,51 @@ function LoanForm({
   preview: LoanSchedule | null;
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
+  categories: FinancialCategory[];
+  creditBooks: CreditBookOption[];
+  initialCardKey: string;
+  onCardPurchaseSaved: () => void;
   nameRef: React.RefObject<HTMLInputElement | null>;
   onChange: (patch: Partial<LoanFormState>) => void;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
   onActivate: () => void;
 }) {
-  const isPerson = form.direction === 'lent' || form.originType === 'person';
+  const { token } = useAuth();
+  const [cardOrigin, setCardOrigin] = useState(Boolean(initialCardKey));
+  const [cardKey, setCardKey] = useState(initialCardKey || creditBooks[0]?.key || '');
+  const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({ amount: null, installments: 1 });
+  const canUseCard = form.mode === 'create' && form.direction === 'borrowed' && creditBooks.length > 0;
+  // A debt on a credit card is a card purchase: it follows the card cycles, not a loan schedule.
+  const cardMode = canUseCard && cardOrigin && Boolean(cardKey);
+  // Lent money can come from an account or from a credit card cash advance deposited in it.
+  // Drafts (including the one created by "Revisar calendario") have not moved money yet.
+  const showSource = form.mode !== 'closed' && form.direction === 'lent' && creditBooks.length > 0;
+  const advanceMode = showSource && Boolean(form.advanceCardKey);
+  const advanceBooks = creditBooks.filter((item) => item.book.currency === form.currency);
+  const cardSnapshots = useCardSnapshots(cardMode || advanceMode ? token : null, creditBooks);
+  const selectedCard = creditBooks.find((item) => item.key === cardKey) ?? null;
+  const isPerson = form.direction === 'lent' || (!cardMode && form.originType === 'person');
+  const origin = cardMode ? 'card' : form.originType === 'person' ? 'person' : 'institution';
+  const step = (value: number) =>
+    value === 2
+      ? form.direction === 'borrowed' ? 3 : 2
+      : value + (form.direction === 'borrowed' || showSource ? 1 : 0);
+  const chooseOrigin = (next: 'institution' | 'person' | 'card') => {
+    setCardOrigin(next === 'card');
+    if (next === 'card') {
+      if (!creditBooks.some((item) => item.key === cardKey)) setCardKey(creditBooks[0]?.key ?? '');
+      return;
+    }
+    onChange(
+      next === 'person'
+        ? { originType: 'person', institutionId: '' }
+        : {
+            originType: 'institution',
+            institutionId: form.institutionId || (institutions[0] ? String(institutions[0].id) : ''),
+          },
+    );
+  };
   const hasOptionalDetails =
     Boolean(form.cae.trim()) ||
     [form.insuranceAmount, form.feeAmount, form.otherCostAmount].some((value) =>
@@ -1330,7 +1565,7 @@ function LoanForm({
       }}
     >
       <form
-        onSubmit={onSubmit}
+        onSubmit={cardMode ? (event) => event.preventDefault() : onSubmit}
         aria-describedby={form.error ? 'loan-form-error' : undefined}
         className="max-h-[calc(100vh-2rem)] w-full max-w-[1040px] overflow-y-auto rounded-[14px] border border-border bg-popover p-5 text-popover-foreground shadow-2xl shadow-black/30"
       >
@@ -1372,8 +1607,101 @@ function LoanForm({
             ))}
           </div>
         </fieldset>
+        {form.direction === 'borrowed' && (
+          <fieldset className="mt-6 border-0 p-0">
+            <legend className="text-sm font-semibold text-foreground">2. ¿De dónde viene la deuda? *</legend>
+            <div role="radiogroup" aria-label="Origen de la deuda" className={`mt-3 grid gap-2.5 ${canUseCard ? 'min-[821px]:grid-cols-3' : 'min-[821px]:grid-cols-2'}`}>
+              {([
+                ['institution', 'Banco o institución', 'Crédito con tasa y calendario de cuotas', 'B', 'bg-muted text-slate-700 dark:text-slate-200'],
+                ['person', 'Persona', 'Familia o amigos, con o sin fecha de pago', 'P', 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'],
+                ...(canUseCard
+                  ? [['card', 'Tarjeta de crédito', 'Compra en cuotas que sigue los ciclos de la tarjeta', 'T', 'bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300'] as const]
+                  : []),
+              ] as const).map(([value, title, detail, initial, tone]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={origin === value}
+                  onClick={() => chooseOrigin(value)}
+                  className={`relative rounded-xl border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    origin === value
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                      : 'border-border bg-background hover:bg-muted/50'
+                  }`}
+                >
+                  <span aria-hidden="true" className={`inline-flex h-[30px] w-[30px] items-center justify-center rounded-lg text-[13px] font-bold ${tone}`}>
+                    {initial}
+                  </span>
+                  <span className="mt-2 block text-sm font-bold text-foreground">{title}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{detail}</span>
+                </button>
+              ))}
+            </div>
+            {cardMode && (
+              <>
+                <p className="mb-2 mt-4 text-xs font-semibold text-foreground">¿Con qué tarjeta? *</p>
+                <div role="radiogroup" aria-label="Tarjeta de crédito" className="grid gap-2.5 min-[821px]:grid-cols-2">
+                  {creditBooks.map((item) => {
+                    const snapshot = cardSnapshots[item.key];
+                    const limit = item.book.credit_limit;
+                    const currency = item.book.currency;
+                    const used = snapshot ? amountUnits(snapshot.obligation, currency) : 0n;
+                    const limitUnits = limit ? amountUnits(limit, currency) : 0n;
+                    const percent = limitUnits > 0n ? Math.max(0, Math.min(100, Number((used * 100n) / limitUnits))) : 0;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={cardKey === item.key}
+                        onClick={() => setCardKey(item.key)}
+                        className={`rounded-xl border bg-background p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          cardKey === item.key ? 'border-primary ring-1 ring-primary' : 'border-border hover:bg-muted/50'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <span aria-hidden="true" className={`flex h-7 w-10 shrink-0 items-center justify-center rounded-md text-[10px] font-bold text-white ${currency === 'CLP' ? 'bg-teal-700' : 'bg-blue-900'}`}>
+                            {currency}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-bold text-foreground">{item.label}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {[item.card.network, item.card.last_four ? `•${item.card.last_four}` : null].filter(Boolean).join(' ') || 'Tarjeta de crédito'}
+                            </span>
+                          </span>
+                        </span>
+                        {limit && (
+                          <span aria-hidden="true" className="mt-2.5 block h-[5px] overflow-hidden rounded-full bg-muted">
+                            <span className={`block h-full rounded-full ${percent >= 80 ? 'bg-amber-500' : 'bg-primary'}`} style={{ width: `${percent}%` }} />
+                          </span>
+                        )}
+                        <span className="mt-1.5 flex justify-between gap-2 text-xs text-muted-foreground">
+                          <span>
+                            {!snapshot
+                              ? 'Cargando cupo…'
+                              : limit
+                                ? <>Disponible <strong className="text-foreground">{formatAmount(unitsToAmount(limitUnits - used, currency), currency)}</strong> de {formatAmount(limit, currency)}</>
+                                : <>Deuda <strong className="text-foreground">{formatAmount(snapshot.obligation, currency)}</strong> · sin cupo registrado</>}
+                          </span>
+                          {snapshot && (
+                            <span>{snapshot.cycle ? `Cierra ${formatDate(snapshot.cycle.closing_on)}` : 'Sin ciclo abierto'}</span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Solo aparecen tarjetas de crédito activas. Las de débito se registran como gasto desde su cuenta.
+                </p>
+              </>
+            )}
+          </fieldset>
+        )}
+        {!cardMode && (
         <fieldset className="mt-6 border-0 p-0">
-          <legend className="text-sm font-semibold text-foreground">2. Detalles</legend>
+          <legend className="text-sm font-semibold text-foreground">{step(2)}. Detalles</legend>
           <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
         <Field
           {...validationProps}
@@ -1390,33 +1718,27 @@ function LoanForm({
           />
         </Field>
         {form.direction === 'borrowed' ? (
-          <Field
-            {...validationProps}
-            label="¿Quién te prestó?"
-            help="Selecciona el banco o institución. Si fue una persona, elige Persona y escribe un alias."
-            required
-          >
-            <select
-              value={form.originType === 'person' ? 'person' : `institution:${form.institutionId}`}
-              onChange={(event) => {
-                const value = event.target.value;
-                onChange(
-                  value === 'person'
-                    ? { originType: 'person', institutionId: '' }
-                    : { originType: 'institution', institutionId: value.replace('institution:', '') },
-                );
-              }}
-              className={inputClass}
+          !isPerson && (
+            <Field
+              {...validationProps}
+              label="Banco o institución"
+              help="Selecciona el banco o la institución que te prestó."
+              required
             >
-              <option value="institution:">Selecciona quién te prestó</option>
-              {institutions.map((item) => (
-                <option key={item.id} value={`institution:${item.id}`}>
-                  {item.alias || item.name}
-                </option>
-              ))}
-              <option value="person">Persona</option>
-            </select>
-          </Field>
+              <select
+                value={form.institutionId}
+                onChange={(event) => onChange({ originType: 'institution', institutionId: event.target.value })}
+                className={inputClass}
+              >
+                <option value="">Selecciona quién te prestó</option>
+                {institutions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.alias || item.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )
         ) : (
           <Field
             {...validationProps}
@@ -1447,7 +1769,48 @@ function LoanForm({
             />
           </Field>
         )}
+        {!cardMode && !showSource && (
         <div className="min-[821px]:col-span-2">
+          {form.direction === 'borrowed' && (
+            <Field
+              {...validationProps}
+              label="¿Cómo recibiste esta deuda?"
+              help="Si no recibiste dinero sino un bien (por ejemplo, alguien te pagó un teléfono), elige “Financió una compra”: se registra como gasto y no cambia el saldo de tus cuentas."
+              required
+            >
+              <select
+                value={form.disbursementMode}
+                onChange={(event) =>
+                  onChange({ disbursementMode: event.target.value as LoanDisbursementMode })
+                }
+                className={inputClass}
+              >
+                <option value="cash">Recibí dinero en una cuenta</option>
+                <option value="purchase">Financió una compra o un bien</option>
+              </select>
+            </Field>
+          )}
+          {form.direction === 'borrowed' && form.disbursementMode === 'purchase' ? (
+            <Field
+              {...validationProps}
+              label="Categoría del gasto"
+              help="El monto inicial se registrará como gasto en esta categoría al activar la deuda."
+              required
+            >
+              <select
+                value={form.disbursementCategoryId}
+                onChange={(event) => onChange({ disbursementCategoryId: event.target.value })}
+                className={inputClass}
+              >
+                <option value="">Selecciona una categoría de gasto</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
           <Field
             {...validationProps}
             label={
@@ -1475,11 +1838,203 @@ function LoanForm({
               ))}
             </select>
           </Field>
+          )}
         </div>
+        )}
           </div>
         </fieldset>
+        )}
+        {showSource && (
+          <fieldset className="mt-6 border-0 p-0">
+            <legend className="text-sm font-semibold text-foreground">3. ¿De dónde salió el dinero? *</legend>
+            <div role="radiogroup" aria-label="Origen del dinero prestado" className="mt-3 grid gap-2.5 min-[821px]:grid-cols-2">
+              {([
+                ['account', 'De mi cuenta', 'Ya tenía el dinero y se lo transferí'],
+                ['advance', 'Saqué un avance de mi tarjeta', 'El avance llegó a mi cuenta y de ahí se lo transferí'],
+              ] as const).map(([value, title, detail]) => {
+                const active = value === 'advance' ? advanceMode : !advanceMode;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() =>
+                      onChange({
+                        advanceCardKey: value === 'advance' ? advanceBooks[0]?.key ?? creditBooks[0].key : '',
+                      })
+                    }
+                    className={`rounded-xl border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      active ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-background hover:bg-muted/50'
+                    }`}
+                  >
+                    <span className="block text-sm font-bold text-foreground">{title}</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">{detail}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {advanceMode && (
+              <>
+                <p className="mb-2 mt-4 text-xs font-semibold text-foreground">Tarjeta del avance *</p>
+                {advanceBooks.length === 0 ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                    No tienes tarjetas de crédito en {form.currency}. Cambia la moneda del préstamo o elige “De mi cuenta”.
+                  </p>
+                ) : (
+                  <div role="radiogroup" aria-label="Tarjeta del avance" className="grid gap-2.5 min-[821px]:grid-cols-2">
+                    {advanceBooks.map((item) => {
+                      const snapshot = cardSnapshots[item.key];
+                      const limit = item.book.credit_limit;
+                      const available =
+                        limit && snapshot
+                          ? amountUnits(limit, item.book.currency) - amountUnits(snapshot.obligation, item.book.currency)
+                          : null;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="radio"
+                          aria-checked={form.advanceCardKey === item.key}
+                          onClick={() => onChange({ advanceCardKey: item.key })}
+                          className={`rounded-xl border bg-background p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                            form.advanceCardKey === item.key ? 'border-primary ring-1 ring-primary' : 'border-border hover:bg-muted/50'
+                          }`}
+                        >
+                          <span className="block text-sm font-bold text-foreground">{item.label}</span>
+                          <span className="mt-1 flex justify-between gap-2 text-xs text-muted-foreground">
+                            <span>
+                              {!snapshot
+                                ? 'Cargando cupo…'
+                                : available !== null && limit
+                                  ? <>Disponible <strong className="text-foreground">{formatAmount(unitsToAmount(available, item.book.currency), item.book.currency)}</strong> de {formatAmount(limit, item.book.currency)}</>
+                                  : 'Sin cupo registrado'}
+                            </span>
+                            {snapshot && <span>{snapshot.cycle ? `Cierra ${formatDate(snapshot.cycle.closing_on)}` : 'Sin ciclo abierto'}</span>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+            <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
+              <Field
+                {...validationProps}
+                label={advanceMode ? 'Cuenta donde llegó el avance' : 'Cuenta desde donde lo entregaste'}
+                help={
+                  advanceMode
+                    ? 'El avance entra a esta cuenta y el préstamo sale de ella: su saldo queda igual.'
+                    : 'Al activar el préstamo registraremos el dinero entregado como salida desde esta cuenta.'
+                }
+                required
+              >
+                <select
+                  value={form.disbursementAccountId}
+                  onChange={(event) => onChange({ disbursementAccountId: event.target.value })}
+                  className={inputClass}
+                >
+                  <option value="">Selecciona una cuenta en {form.currency}</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {account.currency}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {advanceMode && (
+                <Field
+                  {...validationProps}
+                  label="Cuotas del avance en la tarjeta"
+                  help="En cuántos ciclos de facturación lo pagarás a la tarjeta (1 a 60)."
+                  required
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={form.advanceInstallments}
+                    onChange={(event) => onChange({ advanceInstallments: event.target.value })}
+                    className={inputClass}
+                  />
+                </Field>
+              )}
+            </div>
+            {advanceMode && (
+              <details
+                className="mt-3 rounded-lg border border-border/70 bg-muted/15"
+                open={Boolean(form.advanceInterest || form.advanceFee) || undefined}
+              >
+                <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium text-foreground">
+                  Interés y comisión del avance
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">opcional, los pagas tú</span>
+                </summary>
+                <div className="grid gap-3 border-t border-border/70 p-3 min-[821px]:grid-cols-3">
+                  <MoneyField
+                    {...validationProps}
+                    label="Interés total"
+                    help="Se registra como gasto financiero tuyo."
+                    currency={form.currency}
+                    value={form.advanceInterest}
+                    onChange={(value) => onChange({ advanceInterest: value })}
+                  />
+                  <MoneyField
+                    {...validationProps}
+                    label="Comisión"
+                    help="Cobro del banco por el avance, si lo hubo."
+                    currency={form.currency}
+                    value={form.advanceFee}
+                    onChange={(value) => onChange({ advanceFee: value })}
+                  />
+                  <Field {...validationProps} label="Categoría del costo" help="Categoría de gasto para el interés y la comisión.">
+                    <select
+                      value={form.advanceCostCategoryId}
+                      onChange={(event) => onChange({ advanceCostCategoryId: event.target.value })}
+                      className={inputClass}
+                    >
+                      <option value="">Selecciona una categoría</option>
+                      {categories.map((category) => (
+                        <option key={category.id} value={category.id}>
+                          {category.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+              </details>
+            )}
+            {advanceMode && (
+              <p className="mt-3 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200">
+                Al guardar se registran dos movimientos: el <strong>avance</strong> (sube la deuda de la tarjeta y entra a tu cuenta) y el <strong>préstamo</strong> (sale de tu cuenta y te deben). El monto prestado no es gasto ni ingreso; solo el interés y la comisión cuentan como gasto tuyo.
+              </p>
+            )}
+          </fieldset>
+        )}
+        {cardMode ? (
+          <fieldset className="mt-6 border-0 p-0">
+            <legend className="text-sm font-semibold text-foreground">3. Compra y cuotas</legend>
+            <div className="mt-3">
+              <CardPurchaseForm
+                key={cardKey}
+                embedded
+                books={creditBooks}
+                selectedKey={cardKey}
+                hideBookSelect
+                categories={categories}
+                defaultDescription={form.name}
+                descriptionLabel="¿Qué compraste?"
+                submitLabel="Registrar compra en la tarjeta"
+                onDraftChange={setCardDraft}
+                onSaved={onCardPurchaseSaved}
+                onCancel={onCancel}
+              />
+            </div>
+          </fieldset>
+        ) : (
+        <>
         <fieldset className="mt-6 border-0 p-0">
-          <legend className="text-sm font-semibold text-foreground">3. Monto y cuotas</legend>
+          <legend className="text-sm font-semibold text-foreground">{step(3)}. Monto y cuotas</legend>
           <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
         <Field
           {...validationProps}
@@ -1516,6 +2071,7 @@ function LoanForm({
             ))}
           </select>
         </Field>
+        {!form.noDueDate && (<>
         <Field
           {...validationProps}
           label="Número de cuotas"
@@ -1581,10 +2137,11 @@ function LoanForm({
             </Field>
           </>
         )}
+        </>)}
           </div>
         </fieldset>
         <fieldset className="mt-6 border-0 p-0">
-          <legend className="text-sm font-semibold text-foreground">4. Fechas</legend>
+          <legend className="text-sm font-semibold text-foreground">{step(4)}. Fechas</legend>
           <div className="mt-3 grid gap-3 min-[821px]:grid-cols-2">
         <Field
           {...validationProps}
@@ -1607,6 +2164,22 @@ function LoanForm({
             className={inputClass}
           />
         </Field>
+        <label className="flex min-h-11 items-start gap-2.5 rounded-lg border border-border/70 px-3 py-2.5 text-sm min-[821px]:col-span-2">
+          <input
+            type="checkbox"
+            checked={form.noDueDate}
+            onChange={(e) => onChange({ noDueDate: e.target.checked })}
+            className="mt-0.5 h-4 w-4 accent-primary"
+          />
+          <span>
+            <span className="font-medium text-foreground">Sin fecha de pago definida</span>
+            <span className="block text-xs text-muted-foreground">
+              Para acuerdos como “págame cuando puedas”: sin cuotas, interés ni costos. Puedes
+              abonar en cualquier momento y nunca aparecerá como vencida.
+            </span>
+          </span>
+        </label>
+        {!form.noDueDate && (
         <Field
           {...validationProps}
           label="Vencimiento de la primera cuota"
@@ -1620,8 +2193,10 @@ function LoanForm({
             className={inputClass}
           />
         </Field>
+        )}
           </div>
         </fieldset>
+        {!form.noDueDate && (
         <details
           className="mt-5 rounded-lg border border-border/70 bg-muted/15"
           open={hasOptionalDetails || undefined}
@@ -1674,6 +2249,7 @@ function LoanForm({
             />
           </div>
         </details>
+        )}
         {form.error && (
           <p
             id="loan-form-error"
@@ -1702,12 +2278,20 @@ function LoanForm({
                 : 'Revisar calendario'}
           </Button>
         </div>
+        </>
+        )}
           </div>
       <aside
         aria-live="polite"
         className="rounded-[14px] border border-border/70 bg-card p-[22px] min-[821px]:sticky min-[821px]:top-0"
       >
-          {preview ? (
+          {cardMode && selectedCard ? (
+            <CardPurchaseSummary
+              option={selectedCard}
+              snapshot={cardSnapshots[selectedCard.key]}
+              draft={cardDraft}
+            />
+          ) : preview ? (
             <SchedulePreview schedule={preview} />
           ) : (
             <div>
@@ -1884,9 +2468,204 @@ function MoneyMetric({
   );
 }
 
+type LoanGroupMode = 'party' | 'none';
+
+type LoanGroup = {
+  key: string;
+  name: string;
+  kind: string;
+  loans: LoanObligation[];
+  totals: Array<[CurrencyCode, string]>;
+  overdueCount: number;
+};
+
+function unitsToAmount(units: bigint, currency: CurrencyCode): string {
+  if (currency === 'CLP') return units.toString();
+  const negative = units < 0n;
+  const absolute = negative ? -units : units;
+  return `${negative ? '-' : ''}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
+}
+
+function CardPurchaseSummary({
+  option,
+  snapshot,
+  draft,
+}: {
+  option: CreditBookOption;
+  snapshot: { obligation: string; cycle: CardBillingCycle | null } | undefined;
+  draft: CardPurchaseDraft;
+}) {
+  const { book } = option;
+  const currency = book.currency;
+  const limit = book.credit_limit;
+  const remaining =
+    limit && snapshot && draft.amount
+      ? amountUnits(limit, currency) - amountUnits(snapshot.obligation, currency) - amountUnits(draft.amount, currency)
+      : null;
+  return (
+    <div className="flex flex-col gap-3.5">
+      <h3 className="text-sm font-semibold text-foreground">Resumen de la compra</h3>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2.5 text-[13px]">
+        <dt className="text-muted-foreground">Tarjeta</dt>
+        <dd className="text-right font-semibold text-foreground">{option.card.alias} · {currency}</dd>
+        <dt className="text-muted-foreground">Total en la tarjeta</dt>
+        <dd className="text-right font-semibold tabular-nums text-foreground">
+          {draft.amount ? formatAmount(draft.amount, currency) : '—'}
+        </dd>
+        <dt className="text-muted-foreground">Cuotas</dt>
+        <dd className="text-right font-semibold text-foreground">
+          {draft.installments >= 1 ? `${draft.installments} ${draft.installments === 1 ? 'ciclo' : 'ciclos'}` : '—'}
+        </dd>
+        <dt className="text-muted-foreground">Primera cuota</dt>
+        <dd className="text-right font-semibold text-foreground">
+          {snapshot?.cycle ? `Pagar hasta ${formatDate(snapshot.cycle.due_on)}` : 'Sin ciclo abierto'}
+        </dd>
+        {limit && (
+          <>
+            <dt className="text-muted-foreground">Cupo después</dt>
+            <dd className={`text-right font-semibold tabular-nums ${remaining !== null && remaining < 0n ? 'text-destructive' : 'text-foreground'}`}>
+              {remaining !== null ? formatAmount(unitsToAmount(remaining, currency), currency) : '—'}
+            </dd>
+          </>
+        )}
+      </dl>
+      <p className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2.5 text-xs leading-relaxed text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200">
+        Se registra como <strong>compra con tarjeta</strong>, no como préstamo: suma a la deuda de la tarjeta y cuenta como gasto. Tus cuentas no cambian hasta que pagues la tarjeta en Bancos y tarjetas.
+      </p>
+    </div>
+  );
+}
+
+type CardDebt = {
+  option: CreditBookOption;
+  obligation: string;
+  nextCycle: CardBillingCycle | null;
+  nextAmount: string | null;
+};
+
+function CreditCardDebts({
+  books,
+  reloadKey,
+  onRegister,
+}: {
+  books: CreditBookOption[];
+  reloadKey: number;
+  onRegister: (key: string) => void;
+}) {
+  const { token } = useAuth();
+  const [debts, setDebts] = useState<CardDebt[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    Promise.all(
+      books.map(async (option) => {
+        const { card, book } = option;
+        const [total, cycles] = await Promise.all([
+          getCardObligation(token, card.id, book.id),
+          listAllBillingCycles(token, card.id, book.id),
+        ]);
+        const nextCycle =
+          [...cycles]
+            .filter((cycle) => cycle.status !== 'paid')
+            .sort((left, right) => left.due_on.localeCompare(right.due_on))[0] ?? null;
+        const next = nextCycle ? await getCardObligation(token, card.id, book.id, nextCycle.id) : null;
+        return { option, obligation: total.obligation, nextCycle, nextAmount: next?.obligation ?? null };
+      }),
+    )
+      .then((items) => {
+        if (cancelled) return;
+        setDebts(items);
+        setError(null);
+      })
+      .catch((caught: CardsApiError) => {
+        if (!cancelled) setError(caught.message ?? 'No se pudo cargar la deuda de las tarjetas.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, books, reloadKey]);
+
+  return (
+    <section aria-labelledby="card-debts-title" className="flex flex-col gap-3">
+      <h2 id="card-debts-title" className="text-xs font-extrabold uppercase tracking-wide text-muted-foreground">
+        Tarjetas de crédito
+      </h2>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {!debts && !error && <p className="text-sm text-muted-foreground">Cargando deuda de tarjetas…</p>}
+      {debts?.map(({ option, obligation, nextCycle, nextAmount }) => {
+        const { card, book } = option;
+        const limit = book.credit_limit;
+        const used = amountUnits(obligation, book.currency);
+        const limitUnits = limit ? amountUnits(limit, book.currency) : 0n;
+        const percent = limitUnits > 0n ? Math.min(100, Number((used * 100n) / limitUnits)) : 0;
+        const hasNext = nextCycle && nextAmount && amountUnits(nextAmount, book.currency) > 0n;
+        return (
+          <article key={option.key} className="overflow-hidden rounded-[14px] border border-border bg-card">
+            <header className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3.5 border-b border-border bg-muted/30 px-5 py-4">
+              <span aria-hidden="true" className="flex h-7 w-10 items-center justify-center rounded-md bg-teal-700 text-[10px] font-bold text-white">
+                {book.currency}
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-bold text-foreground">{option.label}</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {[card.network, card.last_four ? `•${card.last_four}` : null].filter(Boolean).join(' ')}
+                  {limit ? ` · usado ${formatAmount(obligation, book.currency)} de ${formatAmount(limit, book.currency)}` : ''}
+                </p>
+                {limit && (
+                  <div
+                    role="meter"
+                    aria-label="Cupo usado"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent}
+                    className="mt-1.5 h-1.5 max-w-[280px] overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className={`h-full rounded-full ${percent >= 80 ? 'bg-amber-500' : 'bg-teal-600'}`}
+                      style={{ width: `${percent}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="text-right">
+                <p className="text-lg font-bold tabular-nums text-foreground">{formatAmount(obligation, book.currency)}</p>
+                <p className="text-xs text-muted-foreground">deuda registrada</p>
+              </div>
+            </header>
+            {hasNext && nextCycle && nextAmount && (
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 border-b border-border/60 py-3.5 pl-[74px] pr-5">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Próximo pago de la tarjeta</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Ciclo que cierra {formatDate(nextCycle.closing_on)}</p>
+                </div>
+                <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">Pagar hasta {formatDate(nextCycle.due_on)}</p>
+                <p className="text-right text-sm font-semibold tabular-nums text-foreground">{formatAmount(nextAmount, book.currency)}</p>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3 pl-[74px] pr-5 text-[13px]">
+              <span className="text-muted-foreground">Incluye cuotas futuras ya registradas. No estima pago mínimo.</span>
+              <span className="flex gap-3 font-semibold">
+                <button type="button" onClick={() => onRegister(option.key)} className="text-primary hover:underline">
+                  Registrar compra
+                </button>
+                <Link to="/bancos-tarjetas" className="text-primary hover:underline">
+                  Pagar en Bancos y tarjetas
+                </Link>
+              </span>
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
 function LoanList({
   tab,
   loans,
+  history,
   institutionById,
   counterpartyById,
   onCreate,
@@ -1894,11 +2673,14 @@ function LoanList({
 }: {
   tab: TabId;
   loans: LoanObligation[];
+  history: LoanObligation[];
   institutionById: Map<number, FinancialInstitution>;
   counterpartyById: Map<number, FinancialCounterparty>;
   onCreate: () => void;
   onOpen: (loan: LoanObligation) => void;
 }) {
+  const [groupMode, setGroupMode] = useState<LoanGroupMode>('party');
+  const groupable = tab === 'borrowed' || tab === 'lent';
   const empty =
     tab === 'borrowed'
       ? {
@@ -1920,9 +2702,11 @@ function LoanList({
             description: 'Agrega una deuda o un préstamo y verás aquí cuánto queda por pagar y cuándo vence cada cuota.',
             action: 'Agregar el primero',
           };
-  return (
-    <Card className="overflow-hidden rounded-[14px] p-0">
-      {loans.length === 0 ? (
+  const rowProps = { institutionById, counterpartyById, onOpen };
+
+  if (loans.length === 0 && history.length === 0) {
+    return (
+      <Card className="overflow-hidden rounded-[14px] p-0">
         <div className="px-5 py-12 text-center">
           <div aria-hidden="true" className="text-[34px]">{empty.icon}</div>
           <h2 className="mt-2 text-base font-semibold text-foreground">{empty.title}</h2>
@@ -1931,83 +2715,268 @@ function LoanList({
             {empty.action}
           </Button>
         </div>
-      ) : (
-        <div className="divide-y">
-          {loans.map((loan) => {
-            const source = loan.institution_id
-              ? institutionById.get(loan.institution_id)?.name
-              : loan.counterparty_id
-                ? counterpartyById.get(loan.counterparty_id)?.alias
-                : null;
-            const progress = Math.min(
-              100,
-              Math.round((loan.paid_installment_count / loan.installment_count) * 100),
-            );
-            return (
-              <article
-                key={loan.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onOpen(loan)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onOpen(loan);
-                  }
-                }}
-                className="grid cursor-pointer grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-4 px-5 py-4 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring min-[821px]:grid-cols-[2.5rem_minmax(0,1fr)_11.875rem_auto]"
+      </Card>
+    );
+  }
+
+  const groups = groupable && groupMode === 'party'
+    ? groupLoansByParty(loans, institutionById, counterpartyById)
+    : null;
+  const partyNoun = tab === 'borrowed'
+    ? groups?.length === 1 ? 'acreedor' : 'acreedores'
+    : groups?.length === 1 ? 'deudor' : 'deudores';
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      {groupable && loans.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span id="loan-group-label">Agrupar por</span>
+          <div role="group" aria-labelledby="loan-group-label" className="flex gap-1.5">
+            {([['party', 'Persona o institución'], ['none', 'Sin agrupar']] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={groupMode === mode}
+                onClick={() => setGroupMode(mode)}
+                className={`min-h-8 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${groupMode === mode ? 'border-transparent bg-primary/10 text-primary' : 'bg-card text-muted-foreground hover:text-foreground'}`}
               >
-                <div
-                  aria-hidden="true"
-                  className={`grid h-10 w-10 place-items-center rounded-full text-lg font-semibold ${loan.direction === 'borrowed' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-primary/10 text-primary'}`}
-                >
-                  {loan.direction === 'borrowed' ? '↓' : '↑'}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-foreground">{loan.name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {loan.direction === 'borrowed' ? 'Le debes a' : 'Te debe'}{' '}
-                    {source || 'Sin contraparte'}
-                  </p>
-                </div>
-                <div className="col-span-2 min-[821px]:col-span-1">
-                    <p className="text-xs tabular-nums text-muted-foreground">
-                      Cuota {loan.paid_installment_count} de {loan.installment_count}
-                    </p>
-                    <div
-                      role="progressbar"
-                      aria-label={`Progreso de ${loan.name}`}
-                      aria-valuemin={0}
-                      aria-valuemax={loan.installment_count}
-                      aria-valuenow={loan.paid_installment_count}
-                      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
-                    >
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} />
-                    </div>
-                    <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                      {loan.next_installment
-                        ? `Próxima: ${formatDate(loan.next_installment.due_on)}`
-                        : 'Sin cuotas pendientes'}
-                    </p>
-                </div>
-                <div className="col-span-2 text-left tabular-nums min-[821px]:col-span-1 min-[821px]:text-right">
-                  <p className="text-sm font-semibold text-foreground">
-                    {formatAmount(
-                      loan.status === 'active' ? loan.outstanding_principal : loan.principal,
-                      loan.currency,
-                    )}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    por {loan.direction === 'borrowed' ? 'pagar' : 'cobrar'}
-                  </p>
-                </div>
-              </article>
-            );
-          })}
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="ml-auto tabular-nums">
+            {groups ? `${groups.length} ${partyNoun} · ` : ''}
+            {loans.length} {loans.length === 1 ? 'activa' : 'activas'}
+          </span>
         </div>
       )}
-    </Card>
+
+      {loans.length === 0 ? (
+        <Card className="rounded-[14px] px-5 py-8 text-center text-sm text-muted-foreground">
+          No hay obligaciones activas en esta vista.
+        </Card>
+      ) : groups ? (
+        groups.map((group) => (
+          <Card key={group.key} className="overflow-hidden rounded-[14px] p-0">
+            <section aria-labelledby={`loan-group-${group.key}`}>
+              <header className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3.5 border-b bg-muted/30 px-5 py-4">
+                <div
+                  aria-hidden="true"
+                  className={`grid h-10 w-10 place-items-center rounded-full font-semibold ${tab === 'borrowed' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-primary/10 text-primary'}`}
+                >
+                  {group.name.charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <h2 id={`loan-group-${group.key}`} className="truncate text-[15px] font-semibold text-foreground">
+                    {group.name}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {group.kind} · {group.loans.length} {tab === 'borrowed'
+                      ? group.loans.length === 1 ? 'deuda' : 'deudas'
+                      : group.loans.length === 1 ? 'préstamo' : 'préstamos'}
+                    {group.overdueCount > 0 && (
+                      <span className="font-semibold text-rose-700 dark:text-rose-300">
+                        {' '}· {group.overdueCount} con cuota vencida
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="text-right tabular-nums">
+                  {group.totals.map(([currency, amount]) => (
+                    <p key={currency} className="text-lg font-semibold leading-tight text-foreground">
+                      {formatAmount(amount, currency)}
+                    </p>
+                  ))}
+                  <p className="text-xs text-muted-foreground">
+                    por {tab === 'borrowed' ? 'pagar' : 'cobrar'}
+                  </p>
+                </div>
+              </header>
+              <div className="divide-y">
+                {group.loans.map((loan) => (
+                  <LoanRow key={loan.id} loan={loan} nested {...rowProps} />
+                ))}
+              </div>
+            </section>
+          </Card>
+        ))
+      ) : (
+        <Card className="overflow-hidden rounded-[14px] p-0">
+          <div className="divide-y">
+            {loans.map((loan) => (
+              <LoanRow key={loan.id} loan={loan} {...rowProps} />
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {history.length > 0 && (
+        <details className="rounded-[14px] border bg-card">
+          <summary className="cursor-pointer px-5 py-3.5 text-sm font-semibold text-foreground">
+            Pagadas y cerradas ({history.length})
+          </summary>
+          <div className="divide-y border-t">
+            {history.map((loan) => (
+              <LoanRow key={loan.id} loan={loan} {...rowProps} />
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
   );
+}
+
+function groupLoansByParty(
+  loans: LoanObligation[],
+  institutionById: Map<number, FinancialInstitution>,
+  counterpartyById: Map<number, FinancialCounterparty>,
+): LoanGroup[] {
+  const groups = new Map<string, LoanGroup>();
+  for (const loan of loans) {
+    const key = loan.institution_id
+      ? `institution-${loan.institution_id}`
+      : loan.counterparty_id
+        ? `person-${loan.counterparty_id}`
+        : 'none';
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        name: loan.institution_id
+          ? institutionById.get(loan.institution_id)?.name ?? 'Institución'
+          : loan.counterparty_id
+            ? counterpartyById.get(loan.counterparty_id)?.alias ?? 'Persona'
+            : 'Sin contraparte',
+        kind: loan.institution_id ? 'Institución' : loan.counterparty_id ? 'Persona' : 'Sin contraparte',
+        loans: [],
+        totals: [],
+        overdueCount: 0,
+      };
+      groups.set(key, group);
+    }
+    group.loans.push(loan);
+    if (loan.is_overdue) group.overdueCount += 1;
+  }
+  const result = [...groups.values()];
+  for (const group of result) group.totals = sumByCurrency(group.loans);
+  // Largest pending amount first, comparing only within the same currency (CLP, USD, EUR order).
+  return result.sort((left, right) => {
+    const [leftCurrency, leftAmount] = left.totals[0] ?? ['EUR', '0'];
+    const [rightCurrency, rightAmount] = right.totals[0] ?? ['EUR', '0'];
+    const currencyOrder = CURRENCIES.indexOf(leftCurrency) - CURRENCIES.indexOf(rightCurrency);
+    if (currencyOrder !== 0) return currencyOrder;
+    const difference = amountUnits(rightAmount, rightCurrency) - amountUnits(leftAmount, leftCurrency);
+    return difference > 0n ? 1 : difference < 0n ? -1 : left.name.localeCompare(right.name, 'es');
+  });
+}
+
+function amountUnits(value: string, currency: CurrencyCode): bigint {
+  const scale = currency === 'CLP' ? 0 : 2;
+  const [whole, fraction = ''] = value.split('.');
+  return BigInt(whole) * 10n ** BigInt(scale) + BigInt(fraction.padEnd(scale, '0').slice(0, scale) || '0');
+}
+
+function LoanRow({
+  loan,
+  nested = false,
+  institutionById,
+  counterpartyById,
+  onOpen,
+}: {
+  loan: LoanObligation;
+  nested?: boolean;
+  institutionById: Map<number, FinancialInstitution>;
+  counterpartyById: Map<number, FinancialCounterparty>;
+  onOpen: (loan: LoanObligation) => void;
+}) {
+  const source = loan.institution_id
+    ? institutionById.get(loan.institution_id)?.name
+    : loan.counterparty_id
+      ? counterpartyById.get(loan.counterparty_id)?.alias
+      : null;
+  const progress = Math.min(
+    100,
+    Math.round((loan.paid_installment_count / loan.installment_count) * 100),
+  );
+  return (
+    <article
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(loan)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onOpen(loan);
+        }
+      }}
+      className={`grid cursor-pointer items-center gap-4 py-4 pr-5 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${nested
+        ? 'grid-cols-[minmax(0,1fr)] pl-5 min-[821px]:grid-cols-[minmax(0,1fr)_11.875rem_auto] min-[821px]:pl-[4.625rem]'
+        : 'grid-cols-[2.5rem_minmax(0,1fr)] pl-5 min-[821px]:grid-cols-[2.5rem_minmax(0,1fr)_11.875rem_auto]'}`}
+    >
+      {!nested && (
+        <div
+          aria-hidden="true"
+          className={`grid h-10 w-10 place-items-center rounded-full text-lg font-semibold ${loan.direction === 'borrowed' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-primary/10 text-primary'}`}
+        >
+          {loan.direction === 'borrowed' ? '↓' : '↑'}
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-foreground">{loan.name}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {nested
+            ? loanStatusLabel(loan)
+            : `${loan.direction === 'borrowed' ? 'Le debes a' : 'Te debe'} ${source || 'Sin contraparte'}`}
+        </p>
+      </div>
+      <div className={nested ? '' : 'col-span-2 min-[821px]:col-span-1'}>
+        {loan.first_due_on === null ? (
+          <p className="text-xs text-muted-foreground">Sin fecha de pago definida</p>
+        ) : (
+          <>
+            <p className="text-xs tabular-nums text-muted-foreground">
+              Cuota {loan.paid_installment_count} de {loan.installment_count}
+            </p>
+            <div
+              role="progressbar"
+              aria-label={`Progreso de ${loan.name}`}
+              aria-valuemin={0}
+              aria-valuemax={loan.installment_count}
+              aria-valuenow={loan.paid_installment_count}
+              className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+            >
+              <div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} />
+            </div>
+            <p className={`mt-1 text-xs tabular-nums ${loan.is_overdue ? 'font-semibold text-rose-700 dark:text-rose-300' : 'text-muted-foreground'}`}>
+              {loan.next_installment?.due_on
+                ? `${loan.is_overdue ? 'Vencida' : 'Próxima'}: ${formatDate(loan.next_installment.due_on)}`
+                : 'Sin cuotas pendientes'}
+            </p>
+          </>
+        )}
+      </div>
+      <div className={`tabular-nums ${nested ? 'text-left min-[821px]:text-right' : 'col-span-2 text-left min-[821px]:col-span-1 min-[821px]:text-right'}`}>
+        <p className="text-sm font-semibold text-foreground">
+          {formatAmount(
+            loan.status === 'active' ? loan.outstanding_principal : loan.principal,
+            loan.currency,
+          )}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {loan.status === 'active'
+            ? `por ${loan.direction === 'borrowed' ? 'pagar' : 'cobrar'}`
+            : loanStatusLabel(loan)}
+        </p>
+      </div>
+    </article>
+  );
+}
+
+function loanStatusLabel(loan: LoanObligation): string {
+  if (loan.status === 'paid') return 'Pagada';
+  if (loan.status === 'cancelled') return 'Cancelada';
+  if (loan.status === 'draft') return 'Borrador';
+  return loan.first_due_on === null ? 'Sin fecha de pago' : `${loan.installment_count} ${loan.installment_count === 1 ? 'cuota' : 'cuotas'}`;
 }
 
 function LoanDetail({
@@ -2111,7 +3080,7 @@ function LoanDetail({
           )}
           <MoreActions
             label="Cancelar deuda"
-            description="La obligación y sus cuotas dejarán de estar activas. El historial se conservará."
+            description="La obligación y sus cuotas dejarán de estar activas y se anulará el dinero que entregó o recibió: dejará de contar en saldos, resultados y vencimientos. El historial se conservará."
             disabled={busyKey === `cancel-${loan.id}`}
             onAction={onCancelLoan}
           />
@@ -2152,6 +3121,7 @@ function LoanDetail({
           loan={loan}
           form={disbursementForm}
           accounts={accounts}
+          categories={categories}
           onChange={onDisbursementChange}
           onSubmit={onSubmitDisbursement}
           onCancel={onCancelDisbursement}
@@ -2265,6 +3235,7 @@ function DisbursementForm({
   loan,
   form,
   accounts,
+  categories,
   onChange,
   onSubmit,
   onCancel,
@@ -2272,6 +3243,7 @@ function DisbursementForm({
   loan: LoanObligation;
   form: DisbursementFormState;
   accounts: FinancialAccount[];
+  categories: FinancialCategory[];
   onChange: (patch: Partial<DisbursementFormState>) => void;
   onSubmit: (event: React.FormEvent) => void;
   onCancel: () => void;
@@ -2287,6 +3259,38 @@ function DisbursementForm({
           Este paso crea el movimiento inicial y permite registrar las cuotas sin duplicar ingresos o gastos.
         </p>
       </div>
+      {loan.direction === 'borrowed' && (
+        <Field
+          label="¿Cómo recibiste esta deuda?"
+          help="“Financió una compra” registra un gasto sin mover tus cuentas."
+          required
+        >
+          <select
+            value={form.mode}
+            onChange={(event) => onChange({ mode: event.target.value as LoanDisbursementMode })}
+            className={inputClass}
+          >
+            <option value="cash">Recibí dinero en una cuenta</option>
+            <option value="purchase">Financió una compra o un bien</option>
+          </select>
+        </Field>
+      )}
+      {loan.direction === 'borrowed' && form.mode === 'purchase' ? (
+        <Field label="Categoría del gasto" help="El monto inicial se registrará como gasto en esta categoría." required>
+          <select
+            value={form.categoryId}
+            onChange={(event) => onChange({ categoryId: event.target.value })}
+            className={inputClass}
+          >
+            <option value="">Selecciona una categoría de gasto</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : (
       <Field
         label={loan.direction === 'borrowed' ? 'Cuenta donde recibiste el dinero' : 'Cuenta desde donde lo entregaste'}
         help={
@@ -2309,6 +3313,7 @@ function DisbursementForm({
           ))}
         </select>
       </Field>
+      )}
       <Field
         label="Fecha de entrega"
         help="Usa la fecha en que realmente recibiste o entregaste el dinero."
@@ -2327,7 +3332,7 @@ function DisbursementForm({
         </p>
       )}
       <div className="flex gap-2 border-t pt-3 md:col-span-2">
-        <Button primary type="submit" disabled={form.submitting || accounts.length === 0}>
+        <Button primary type="submit" disabled={form.submitting || (form.mode === 'purchase' ? categories.length === 0 : accounts.length === 0)}>
           {form.submitting ? 'Registrando…' : 'Registrar entrega'}
         </Button>
         <Button onClick={onCancel} disabled={form.submitting}>
@@ -2390,7 +3395,7 @@ function PaymentForm({
             .filter((item) => item.id && !['paid', 'cancelled'].includes(item.status))
             .map((item) => (
               <option key={item.id ?? `installment-${item.sequence}`} value={item.id ?? ''}>
-                Cuota {item.sequence} · vence {formatDate(item.due_on)} ·{' '}
+                Cuota {item.sequence} · {item.due_on ? `vence ${formatDate(item.due_on)}` : 'sin fecha'} ·{' '}
                 {formatAmount(item.total_amount, loan.currency)}
               </option>
             ))}

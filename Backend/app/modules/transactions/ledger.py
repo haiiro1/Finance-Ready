@@ -1074,7 +1074,9 @@ def transaction_summary(
     accounts = (
         list(
             session.exec(
-                select(AccountPosting).where(AccountPosting.event_id.in_(event_ids))
+                select(AccountPosting).where(
+                    AccountPosting.event_id.in_(event_ids), AccountPosting.user_id == user_id,
+                )
             ).all()
         )
         if event_ids
@@ -1083,7 +1085,9 @@ def transaction_summary(
     results = (
         list(
             session.exec(
-                select(ResultPosting).where(ResultPosting.event_id.in_(event_ids))
+                select(ResultPosting).where(
+                    ResultPosting.event_id.in_(event_ids), ResultPosting.user_id == user_id,
+                )
             ).all()
         )
         if event_ids
@@ -1129,6 +1133,7 @@ def transaction_summary(
         totals[account.currency]["opening_position"] += account.opening_amount
     position_conditions = [
         AccountPosting.user_id == user_id,
+        FinancialEvent.user_id == user_id,
         FinancialEvent.deleted_at.is_(None),
         FinancialAccount.user_id == user_id,
         FinancialAccount.archived_at.is_(None),

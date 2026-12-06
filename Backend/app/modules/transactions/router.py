@@ -1,13 +1,15 @@
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import Session
 
 from app.database.models import User
 from app.database.session import get_session
 from app.modules.settings.dependencies import get_financial_user
 from app.modules.transactions import ledger, service
+from app.modules.transactions import operational
+from app.modules.transactions.read_schemas import DashboardResponse
 from app.modules.transactions.ledger import (
     EventNotFoundError,
     EventStateError,
@@ -39,6 +41,16 @@ from app.modules.transactions.service import (
 )
 
 router = APIRouter()
+
+
+@router.get("/dashboard", response_model=DashboardResponse)
+def get_dashboard(
+    response: Response,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+) -> DashboardResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return operational.dashboard(session, current_user.id)
 
 
 def _domain_error(

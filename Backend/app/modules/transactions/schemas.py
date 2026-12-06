@@ -96,6 +96,7 @@ class EventKind(str, Enum):
     manual_expense = "manual_expense"
     account_transfer = "account_transfer"
     card_purchase = "card_purchase"
+    card_cash_advance = "card_cash_advance"
     card_payment = "card_payment"
     loan_disbursement = "loan_disbursement"
     loan_payment = "loan_payment"
@@ -344,6 +345,44 @@ class ReverseRequest(SQLModel):
         return clean_text(value, "idempotency_key", 120)
 
 
+class CardCashAdvanceCreate(SQLModel):
+    """Cash withdrawn from a credit book and deposited into an own account."""
+
+    model_config = ConfigDict(extra="forbid")
+    card_currency_book_id: int
+    billing_cycle_id: int
+    account_id: int
+    amount: Decimal
+    interest_amount: Decimal | None = None
+    fee_amount: Decimal | None = None
+    financial_cost_category_id: int | None = None
+    installments: int = 1
+    occurred_on: date
+    posted_on: date | None = None
+    description: str
+    idempotency_key: str
+
+    @field_validator("amount", "interest_amount", "fee_amount", mode="before")
+    @classmethod
+    def validate_amounts(cls, value: object, info) -> Decimal | None:
+        return parse_money(value, info.field_name) if value is not None else None
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        maximum = 200 if info.field_name == "description" else 120
+        return clean_text(value, info.field_name, maximum)
+
+    @model_validator(mode="after")
+    def validate_advance(self) -> "CardCashAdvanceCreate":
+        if not 1 <= self.installments <= 60:
+            raise ValueError("installments must be between 1 and 60")
+        has_cost = self.interest_amount is not None or self.fee_amount is not None
+        if has_cost and self.financial_cost_category_id is None:
+            raise ValueError("financial costs require financial_cost_category_id")
+        return self
+
+
 class CardPurchaseCreate(SQLModel):
     model_config = ConfigDict(extra="forbid")
     card_currency_book_id: int
@@ -441,9 +480,16 @@ class CardPaymentCreate(SQLModel):
         return clean_text(value, info.field_name, 200 if info.field_name == "description" else 120)
 
 
+class LoanDisbursementMode(str, Enum):
+    cash = "cash"
+    purchase = "purchase"
+
+
 class LoanDisbursementCreate(SQLModel):
     model_config = ConfigDict(extra="forbid")
-    account_id: int
+    mode: LoanDisbursementMode = LoanDisbursementMode.cash
+    account_id: int | None = None
+    category_id: int | None = None
     occurred_on: date
     description: str
     idempotency_key: str
@@ -452,6 +498,15 @@ class LoanDisbursementCreate(SQLModel):
     @classmethod
     def validate_texts(cls, value: str, info) -> str:
         return clean_text(value, info.field_name, 200 if info.field_name == "description" else 120)
+
+    @model_validator(mode="after")
+    def validate_mode(self) -> "LoanDisbursementCreate":
+        if self.mode == LoanDisbursementMode.cash:
+            if self.account_id is None or self.category_id is not None:
+                raise ValueError("cash disbursements require only account_id")
+        elif self.category_id is None or self.account_id is not None:
+            raise ValueError("purchase disbursements require only category_id")
+        return self
 
 
 class LoanPaymentCreate(SQLModel):

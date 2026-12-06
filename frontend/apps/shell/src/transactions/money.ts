@@ -104,16 +104,18 @@ export function reformatMoneyInput(
   return formatCanonicalMoneyInput(parsed.value, nextCurrency);
 }
 
-export function formatMoney(amount: string, currency: CurrencyCode): string {
+export function formatMoney(amount: string, currency: CurrencyCode, locale = 'es-CL'): string {
   const negative = amount.startsWith('-');
   const unsigned = negative || amount.startsWith('+') ? amount.slice(1) : amount;
   const [integerPart, fractionPart = ''] = unsigned.split('.');
   const integer = BigInt(integerPart || '0');
-  const grouped = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(integer);
+  const grouped = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(integer);
   const symbol =
-    new Intl.NumberFormat('es-CL', { style: 'currency', currency })
+    new Intl.NumberFormat(locale, { style: 'currency', currency })
       .formatToParts(0)
       .find((part) => part.type === 'currency')?.value ?? currency;
   const fraction = fractionPart.replace(/0+$/, '');
-  return `${negative ? '− ' : ''}${symbol}\u00a0${grouped}${fraction ? `,${fraction}` : ''}`;
+  const decimal = new Intl.NumberFormat(locale).formatToParts(1.1)
+    .find((part) => part.type === 'decimal')?.value ?? ',';
+  return `${negative ? '− ' : ''}${symbol}\u00a0${grouped}${fraction ? `${decimal}${fraction}` : ''}`;
 }

@@ -59,6 +59,19 @@ export type Money = {
   currency: CurrencyCode;
 };
 
+export type FinancialPreferences = {
+  id: number;
+  default_currency: CurrencyCode;
+  timezone: string;
+  locale: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FinancialPreferencesUpdate = Partial<
+  Pick<FinancialPreferences, 'default_currency' | 'timezone' | 'locale'>
+>;
+
 // ── Financial institutions and accounts ──────────────────────────────────────
 
 export type FinancialInstitution = {
@@ -258,7 +271,7 @@ export type LoanObligation = {
   cae: string | null;
   installment_count: number;
   started_on: string;
-  first_due_on: string;
+  first_due_on: string | null;
   insurance_amount: string;
   fee_amount: string;
   other_cost_amount: string;
@@ -270,7 +283,7 @@ export type LoanObligation = {
   next_installment: {
     id: number;
     sequence: number;
-    due_on: string;
+    due_on: string | null;
     remaining_amount: string;
     status: Extract<LoanInstallmentStatus, 'scheduled' | 'partially_paid' | 'overdue'>;
   } | null;
@@ -292,7 +305,7 @@ export type LoanCreateRequest = {
   cae: string | null;
   installment_count: number;
   started_on: string;
-  first_due_on: string;
+  first_due_on: string | null;
   insurance_amount: string;
   fee_amount: string;
   other_cost_amount: string;
@@ -307,7 +320,7 @@ export type LoanListResponse = {
 export type LoanInstallment = {
   id: number | null;
   sequence: number;
-  due_on: string;
+  due_on: string | null;
   principal_amount: string;
   interest_amount: string;
   insurance_amount: string;
@@ -375,8 +388,12 @@ export type LoanPaymentRequest = {
   idempotency_key: string;
 };
 
+export type LoanDisbursementMode = 'cash' | 'purchase';
+
 export type LoanDisbursementRequest = {
-  account_id: number;
+  mode?: LoanDisbursementMode;
+  account_id: number | null;
+  category_id?: number | null;
   occurred_on: string;
   description: string;
   idempotency_key: string;
@@ -402,6 +419,7 @@ export type FinancialEventKind =
   | 'manual_expense'
   | 'account_transfer'
   | 'card_purchase'
+  | 'card_cash_advance'
   | 'card_payment'
   | 'loan_disbursement'
   | 'loan_payment'
@@ -513,6 +531,96 @@ export type FinancialTransactionSummary = {
   groups: FinancialSummaryGroup[];
   monthly: FinancialMonthlySummary[];
   expenses_by_category: FinancialCategorySummary[];
+};
+
+export type AccountPosition = {
+  account_id: number;
+  currency: CurrencyCode;
+  cutoff_on: string;
+  opening_position: string;
+  inflow: string;
+  outflow: string;
+  variation: string;
+  position: string;
+  source: string;
+};
+
+export type CardPurchaseRequest = {
+  card_currency_book_id: number;
+  billing_cycle_id: number;
+  category_id: number;
+  financial_cost_category_id?: number | null;
+  billed_amount: string;
+  interest_amount?: string | null;
+  fee_amount?: string | null;
+  installments: number;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
+  original_amount?: string | null;
+  original_currency?: CurrencyCode | null;
+  exchange_rate?: string | null;
+  rate_source?: string | null;
+  rate_observed_at?: string | null;
+  converted_at?: string | null;
+};
+
+export type CardCashAdvanceRequest = {
+  card_currency_book_id: number;
+  billing_cycle_id: number;
+  account_id: number;
+  amount: string;
+  interest_amount?: string | null;
+  fee_amount?: string | null;
+  financial_cost_category_id?: number | null;
+  installments: number;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
+};
+
+export type CardObligation = {
+  card_id: number;
+  book_id: number;
+  cycle_id: number | null;
+  currency: CurrencyCode;
+  cutoff_on: string;
+  increases: string;
+  decreases: string;
+  obligation: string;
+  source: string;
+};
+
+export type DashboardNextInstallment = {
+  loan_id: number;
+  loan_name: string;
+  installment_id: number;
+  due_on: string;
+  remaining_amount: string;
+  overdue: boolean;
+};
+
+export type FinancialDashboard = {
+  generated_at: string;
+  cutoff_on: string;
+  from_date: string;
+  to_date: string;
+  timezone: string;
+  locale: string;
+  default_currency: CurrencyCode;
+  accounts: { currency: CurrencyCode; position: string; account_count: number }[] | null;
+  cards: {
+    currency: CurrencyCode; obligation: string; credit_balance: string; book_count: number;
+    next_due_on: string | null; next_due_obligation: string | null;
+  }[] | null;
+  loans: {
+    currency: CurrencyCode; payable_principal: string; receivable_principal: string;
+    loan_count: number; next_payable: DashboardNextInstallment | null;
+    next_receivable: DashboardNextInstallment | null;
+  }[] | null;
+  activity: FinancialTransactionSummary | null;
+  errors: Partial<Record<'accounts' | 'cards' | 'loans' | 'activity', string>>;
+  schedule_basis: string;
 };
 
 export type ManualFinancialEventCreateRequest = {

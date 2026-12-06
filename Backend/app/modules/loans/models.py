@@ -72,6 +72,12 @@ class LoanObligation(SQLModel, table=True):
             "first_due_on >= started_on", name="ck_loan_obligations_dates"
         ),
         CheckConstraint(
+            "first_due_on IS NOT NULL OR (amortization_method = 'none' AND rate = 0 "
+            "AND installment_count = 1 AND insurance_amount = 0 AND fee_amount = 0 "
+            "AND other_cost_amount = 0)",
+            name="ck_loan_obligations_undated_terms",
+        ),
+        CheckConstraint(
             "direction = 'lent' AND counterparty_id IS NOT NULL "
             "AND institution_id IS NULL OR direction = 'borrowed' AND "
             "((counterparty_id IS NOT NULL AND institution_id IS NULL) OR "
@@ -134,7 +140,7 @@ class LoanObligation(SQLModel, table=True):
     )
     installment_count: int = Field(nullable=False)
     started_on: date = Field(nullable=False)
-    first_due_on: date = Field(nullable=False)
+    first_due_on: date | None = Field(default=None, nullable=True)
     insurance_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     fee_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     other_cost_amount: Decimal = Field(
@@ -187,7 +193,7 @@ class LoanInstallment(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", nullable=False)
     loan_id: int = Field(foreign_key="loan_obligations.id", nullable=False)
     sequence: int = Field(nullable=False)
-    due_on: date = Field(nullable=False)
+    due_on: date | None = Field(default=None, nullable=True)
     principal_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     interest_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     insurance_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))

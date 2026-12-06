@@ -372,11 +372,21 @@ def cancel_loan(
     session: Session = Depends(get_session),
 ) -> LoanResponse:
     try:
-        return service.cancel_loan(session, current_user.id, loan_id)
+        cancelled = service.cancel_loan(session, current_user.id, loan_id)
+        # A cancelled obligation must not count anywhere: undo its money movements too.
+        if transaction_operations.reverse_loan_events(session, current_user.id, loan_id):
+            cancelled = service.get_loan(session, current_user.id, loan_id)
+        return cancelled
     except LoanNotFoundError:
         _domain_error("loan_not_found", "Obligation not found", http_status=404)
     except LoanStateError as exc:
         _domain_error(exc.code, exc.message)
+    except (
+        InvalidEventValueError,
+        EventStateError,
+        IdempotencyConflictError,
+    ) as exc:
+        _raise_transaction_error(exc)
 
 
 @router.delete("/{loan_id}", status_code=status.HTTP_204_NO_CONTENT)

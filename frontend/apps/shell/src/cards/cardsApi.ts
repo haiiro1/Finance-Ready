@@ -6,6 +6,10 @@ import type {
   CardCurrencyBookCreateRequest,
   CardCurrencyBookListResponse,
   CardCurrencyBookUpdateRequest,
+  CardObligation,
+  CardCashAdvanceRequest,
+  CardPurchaseRequest,
+  FinancialEvent,
   FinancialCard,
   FinancialCardCreateRequest,
   FinancialCardListResponse,
@@ -207,6 +211,35 @@ export async function listAllBillingCycles(
     cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
   } while (cursor);
   return items;
+}
+
+export function createCardPurchase(
+  token: string,
+  cardId: number,
+  data: CardPurchaseRequest,
+): Promise<FinancialEvent> {
+  return request(token, `/cards/${cardId}/purchases`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function createCardCashAdvance(
+  token: string,
+  cardId: number,
+  data: CardCashAdvanceRequest,
+): Promise<FinancialEvent> {
+  return request(token, `/cards/${cardId}/cash-advances`, { method: 'POST', body: JSON.stringify(data) });
+}
+
+export function getCardObligation(
+  token: string,
+  cardId: number,
+  bookId: number,
+  cycleId?: number,
+): Promise<CardObligation> {
+  const query = cycleId ? `?cycle_id=${cycleId}` : '';
+  return request(token, `/cards/${cardId}/currency-books/${bookId}/obligation${query}`);
 }
 
 export function updateBillingCycle(
