@@ -27,9 +27,6 @@ function DashboardWorkspace({ token, name }: { token: string; name: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setData(null);
-    setError(null);
     getDashboard(tokenRef.current, controller.signal)
       .then((response) => { if (!controller.signal.aborted) setData(response); })
       .catch((failure: unknown) => {
@@ -40,7 +37,12 @@ function DashboardWorkspace({ token, name }: { token: string; name: string }) {
     return () => controller.abort();
   }, [attempt]);
 
-  const retry = () => setAttempt((value) => value + 1);
+  const retry = () => {
+    setLoading(true);
+    setData(null);
+    setError(null);
+    setAttempt((value) => value + 1);
+  };
   return (
     <div className="flex flex-col gap-6" aria-busy={loading}>
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -61,8 +63,8 @@ function DashboardWorkspace({ token, name }: { token: string; name: string }) {
         <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
           <p role="alert" className="text-sm">{error.message}</p>
           <div className="flex gap-2">
-            <button type="button" onClick={retry} className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted">Reintentar</button>
-            {error.status === 401 ? <button type="button" onClick={logout} className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground">Iniciar sesión</button> : null}
+            <button type="button" onClick={retry} className="h-11 rounded-lg border px-3 text-sm font-semibold hover:bg-muted sm:h-9">Reintentar</button>
+            {error.status === 401 ? <button type="button" onClick={logout} className="h-11 rounded-lg sm:h-9 bg-primary px-3 text-sm font-semibold text-primary-foreground">Iniciar sesión</button> : null}
           </div>
         </Card>
       ) : null}
@@ -120,7 +122,7 @@ function DashboardContent({ data, token, onRetry }: { data: FinancialDashboard; 
               <dl className="flex flex-col gap-1.5 text-sm">
                 {debts.map((row) => <Row key={row.key} label={row.label} value={money(row.amount, row.currency)} />)}
               </dl>
-            ) : <p className="text-sm text-muted-foreground">No tienes deudas registradas.</p>}
+            ) : <EmptyLink to="/prestamos-deudas">No tienes deudas registradas. Agrega una.</EmptyLink>}
         </section>
 
         <section aria-labelledby="dash-owed" className="flex flex-col gap-2 p-5 lg:p-6">
@@ -130,7 +132,7 @@ function DashboardContent({ data, token, onRetry }: { data: FinancialDashboard; 
               <p key={row.currency} className="text-xl font-bold tabular-nums text-foreground">
                 {money(row.receivable_principal, row.currency)}
               </p>
-            )) : <p className="text-sm text-muted-foreground">Nadie te debe dinero.</p>}
+            )) : <EmptyLink to="/prestamos-deudas">Nadie te debe dinero. Registra un préstamo que hiciste.</EmptyLink>}
         </section>
       </Card>
 
@@ -156,7 +158,7 @@ function DashboardContent({ data, token, onRetry }: { data: FinancialDashboard; 
                 );
               })}
             </ul>
-          ) : <p className="py-3 text-sm text-muted-foreground">No tienes pagos próximos con fecha.</p>}
+          ) : <div className="py-2"><EmptyLink to="/prestamos-deudas">No tienes pagos próximos con fecha. Revisa tus deudas.</EmptyLink></div>}
           {debtError ? <p className="pb-2 text-xs text-muted-foreground">Puede haber pagos que no se cargaron.</p> : null}
         </Card>
 
@@ -227,7 +229,7 @@ function SpendingCard({ data, token, money }: {
             </li>
           ))}
         </ul>
-      ) : <p className="text-sm text-muted-foreground">Aún no hay gastos este mes.</p>}
+      ) : <EmptyLink to="/finanzas">Aún no hay gastos este mes. Registra uno.</EmptyLink>}
     </Card>
   );
 }
@@ -286,9 +288,9 @@ function daysBetween(from: string, to: string): number {
 
 function PanelHeader({ id, title, to, link }: { id?: string; title: string; to: string; link: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex items-center justify-between gap-3">
       <h3 id={id} className="text-base font-semibold text-foreground">{title}</h3>
-      <Link to={to} className="text-sm font-semibold text-primary hover:underline">{link}</Link>
+      <Link to={to} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline">{link}</Link>
     </div>
   );
 }
@@ -319,13 +321,13 @@ function BlockError({ message, onRetry }: { message: string; onRetry: () => void
   return (
     <div className="text-sm">
       <p role="alert" className="text-foreground">{message}</p>
-      <button type="button" onClick={onRetry} className="mt-1 text-sm font-semibold text-primary hover:underline">Reintentar</button>
+      <button type="button" onClick={onRetry} className="min-h-11 text-sm font-semibold text-primary hover:underline">Reintentar</button>
     </div>
   );
 }
 
 function EmptyLink({ to, children }: { to: string; children: ReactNode }) {
-  return <Link to={to} className="text-sm text-muted-foreground underline-offset-2 hover:text-primary hover:underline">{children}</Link>;
+  return <Link to={to} className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline-offset-2 hover:text-primary hover:underline">{children}</Link>;
 }
 
 function DashboardSkeleton() {
