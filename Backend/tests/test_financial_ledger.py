@@ -695,6 +695,29 @@ def test_loan_disbursement_and_payment_separate_principal_from_result(client, se
     assert client.get(f"{_LOANS}/{loan}", headers=_auth(token)).json()["status"] == "paid"
     assert session.exec(select(func.count(FinancialEvent.id))).one() == 3
 
+    income = _category(client, token, "Ingreso ajeno al préstamo", "income")
+    unrelated = client.post(
+        _TRANSACTIONS,
+        json=_manual_payload("manual_income", "100", account_id=account, category_id=income),
+        headers=_auth(token),
+    )
+    assert unrelated.status_code == 201, unrelated.text
+    loans_only = client.get(
+        _TRANSACTIONS, params={"loans_only": True}, headers=_auth(token)
+    )
+    assert loans_only.status_code == 200, loans_only.text
+    assert {item["id"] for item in loans_only.json()["items"]} == {
+        disbursement.json()["id"],
+        payment.json()["id"],
+        prepayment.json()["id"],
+    }
+    loans_summary = client.get(
+        f"{_TRANSACTIONS}/summary", params={"loans_only": True}, headers=_auth(token)
+    )
+    assert loans_summary.status_code == 200, loans_summary.text
+    assert loans_summary.json()["groups"][0]["event_count"] == 3
+    assert loans_summary.json()["groups"][0]["income"] == "0"
+
 
 def test_event_and_audit_roll_back_together(client, session, monkeypatch):
     _, token = _user(session, "atomic-ledger@example.com")

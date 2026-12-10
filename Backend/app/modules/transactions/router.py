@@ -108,6 +108,7 @@ def list_events(
     account_id: int | None = Query(default=None),
     card_id: int | None = Query(default=None),
     loan_id: int | None = Query(default=None),
+    loans_only: bool = Query(default=False),
     reconciled: bool | None = Query(default=None),
     include_deleted: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=100),
@@ -130,6 +131,7 @@ def list_events(
             account_id=account_id,
             card_id=card_id,
             loan_id=loan_id,
+            loans_only=loans_only,
             reconciled=reconciled,
             include_deleted=include_deleted,
             limit=limit,
@@ -150,6 +152,7 @@ def get_summary(
     account_id: int | None = Query(default=None),
     card_id: int | None = Query(default=None),
     loan_id: int | None = Query(default=None),
+    loans_only: bool = Query(default=False),
     reconciled: bool | None = Query(default=None),
     current_user: User = Depends(get_financial_user),
     session: Session = Depends(get_session),
@@ -168,6 +171,7 @@ def get_summary(
         account_id=account_id,
         card_id=card_id,
         loan_id=loan_id,
+        loans_only=loans_only,
         reconciled=reconciled,
     )
 
