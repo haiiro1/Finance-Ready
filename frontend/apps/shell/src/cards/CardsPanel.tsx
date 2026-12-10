@@ -9,13 +9,25 @@ import type {
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
+import { DialogShell } from '../shell/DialogShell';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
+  formatMoney,
   formatMoneyInput,
   normalizeMoneyInput,
   reformatMoneyInput,
 } from '../transactions/money';
+import { CardPaymentDialog } from './CardPaymentDialog';
+import {
+  formatShortDate,
+  isPositiveAmount,
+  loadBookReading,
+  percentOf,
+  subtractAmounts,
+  todayIso,
+  type BookReading,
+} from './cardReadings';
 import {
   archiveCard,
   archiveCurrencyBook,
@@ -38,12 +50,10 @@ type Props = {
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
   createRequestId?: number;
-  institutionFilterId?: number | null;
   onDataChange?: (
     cards: FinancialCard[],
     booksByCard: Record<number, CardCurrencyBook[]>,
   ) => void;
-  onClearInstitutionFilter?: () => void;
 };
 
 type CardFormState = {
@@ -128,6 +138,15 @@ const TYPE_LABELS: Record<FinancialCardType, string> = {
 
 const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
 
+// Stable empty list so the payment dialog does not refetch on every parent render.
+const NO_CYCLES: CardBillingCycle[] = [];
+
+const CURRENCY_NAMES: Record<CurrencyCode, string> = {
+  CLP: 'En pesos',
+  USD: 'En dólares',
+  EUR: 'En euros',
+};
+
 type CardBrand = 'visa' | 'mastercard' | 'amex' | 'other';
 
 function cardBrand(network: string | null | undefined): CardBrand {
@@ -136,12 +155,6 @@ function cardBrand(network: string | null | undefined): CardBrand {
   if (normalized === 'mastercard' || normalized === 'master') return 'mastercard';
   if (normalized === 'americanexpress' || normalized === 'amex') return 'amex';
   return 'other';
-}
-
-function cardSurface(type: FinancialCardType): string {
-  if (type === 'credit') return 'from-blue-950 to-blue-600';
-  if (type === 'prepaid') return 'from-slate-900 to-violet-700';
-  return 'from-slate-800 to-teal-600';
 }
 
 function apiMessage(error: CardsApiError): string {
@@ -162,15 +175,28 @@ function validMoney(value: string, currency: CurrencyCode, positive = true): str
   return canonicalMoney(value, currency, !positive).error;
 }
 
-function formatAmount(value: string): string {
-  const [whole, fraction] = value.split('.');
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return fraction ? `${grouped},${fraction}` : grouped;
-}
-
 function formatDate(value: string): string {
   const [year, month, day] = value.split('-');
   return `${day}-${month}-${year}`;
+}
+
+function creditBookError(form: BookFormState): string | null {
+  const moneyError = validMoney(form.creditLimit, form.currency);
+  if (moneyError) return moneyError;
+  const closing = Number.parseInt(form.closingDay, 10);
+  const due = Number.parseInt(form.dueDay, 10);
+  const validDay = (day: number) => Number.isInteger(day) && day >= 1 && day <= 31;
+  return validDay(closing) && validDay(due)
+    ? null
+    : 'El cierre y el límite de pago deben estar entre los días 1 y 31.';
+}
+
+function creditBookPayload(form: BookFormState) {
+  return {
+    credit_limit: canonicalMoney(form.creditLimit, form.currency).value!,
+    closing_day: Number.parseInt(form.closingDay, 10),
+    due_day: Number.parseInt(form.dueDay, 10),
+  };
 }
 
 export function CardsPanel({
@@ -179,9 +205,7 @@ export function CardsPanel({
   institutions,
   accounts,
   createRequestId = 0,
-  institutionFilterId = null,
   onDataChange,
-  onClearInstitutionFilter,
 }: Props) {
   const [phase, setPhase] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [cards, setCards] = useState<FinancialCard[]>([]);
@@ -196,6 +220,8 @@ export function CardsPanel({
   const [managedCardId, setManagedCardId] = useState<number | null>(null);
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [readings, setReadings] = useState<Record<number, BookReading | 'error'>>({});
+  const [payTarget, setPayTarget] = useState<{ card: FinancialCard; book: CardCurrencyBook } | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const aliasRef = useRef<HTMLInputElement>(null);
@@ -216,15 +242,6 @@ export function CardsPanel({
   const accountById = useMemo(() => new Map(accounts.map((item) => [item.id, item])), [accounts]);
   const activeCards = cards.filter((item) => item.archived_at === null);
   const archivedCards = cards.filter((item) => item.archived_at !== null);
-  const visibleCards = institutionFilterId
-    ? activeCards.filter((item) => item.institution_id === institutionFilterId)
-    : activeCards;
-  const visibleArchivedCards = institutionFilterId
-    ? archivedCards.filter((item) => item.institution_id === institutionFilterId)
-    : archivedCards;
-  const filteredInstitution = institutionFilterId
-    ? (institutionById.get(institutionFilterId) ?? null)
-    : null;
 
   const reload = useCallback(
     async (showLoading = true) => {
@@ -290,6 +307,33 @@ export function CardsPanel({
     };
   }, [token, logout, onDataChange]);
 
+  // Every reload replaces booksByCard, so debt and billed amounts refresh after each mutation.
+  useEffect(() => {
+    let cancelled = false;
+    const creditBooks = cards
+      .filter((card) => card.archived_at === null && card.type === 'credit')
+      .flatMap((card) =>
+        (booksByCard[card.id] ?? [])
+          .filter((book) => book.archived_at === null && book.book_type === 'credit')
+          .map((book) => ({ card, book })),
+      );
+    setReadings({});
+    for (const { card, book } of creditBooks) {
+      loadBookReading(token, card.id, book)
+        .then((reading) => {
+          if (!cancelled) setReadings((current) => ({ ...current, [book.id]: reading }));
+        })
+        .catch((caught: CardsApiError) => {
+          if (cancelled) return;
+          if (caught.status === 401) return logout();
+          setReadings((current) => ({ ...current, [book.id]: 'error' }));
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [token, logout, cards, booksByCard]);
+
   useEffect(() => {
     if (cardForm.mode !== 'closed') aliasRef.current?.focus();
   }, [cardForm.mode]);
@@ -326,17 +370,13 @@ export function CardsPanel({
     setCardForm({
       ...EMPTY_CARD_FORM,
       mode: 'create',
-      institutionId:
-        filteredInstitution?.archived_at === null
-          ? String(filteredInstitution.id)
-          : activeInstitutions[0]
-            ? String(activeInstitutions[0].id)
-            : '',
+      institutionId: activeInstitutions[0] ? String(activeInstitutions[0].id) : '',
     });
   }
 
   function openEdit(card: FinancialCard) {
     clearMessages();
+    setManagedCardId(null);
     setBookForm(EMPTY_BOOK_FORM);
     setCycleForm(EMPTY_CYCLE_FORM);
     setCardForm({
@@ -379,6 +419,9 @@ export function CardsPanel({
     if (expirationMonth !== null && (expirationMonth < 1 || expirationMonth > 12)) {
       formError = 'El mes debe estar entre 1 y 12.';
     }
+    // A new credit card is saved with its first credit limit so it can show debt right away.
+    const withFirstBook = cardForm.mode === 'create' && cardForm.type === 'credit';
+    if (!formError && withFirstBook) formError = creditBookError(bookForm);
     if (formError) {
       setCardForm((current) => ({ ...current, error: formError }));
       return;
@@ -397,8 +440,30 @@ export function CardsPanel({
     setCardForm((current) => ({ ...current, submitting: true, error: null }));
     try {
       if (cardForm.mode === 'create') {
-        await createCard(token, payload);
+        const created = await createCard(token, payload);
         setSuccess('Tarjeta creada correctamente.');
+        if (withFirstBook) {
+          try {
+            await createCurrencyBook(token, created.id, {
+              currency: bookForm.currency,
+              ...creditBookPayload(bookForm),
+            });
+            setBookForm(EMPTY_BOOK_FORM);
+            setSuccess('Tarjeta y cupo creados correctamente.');
+          } catch (caught) {
+            const bookError = caught as CardsApiError;
+            if (bookError.status === 401) return logout();
+            // The card exists; keep the typed limit and finish it from the management dialog.
+            setBookForm((current) => ({
+              ...current,
+              cardId: created.id,
+              submitting: false,
+              error: `La tarjeta se creó, pero el cupo no: ${apiMessage(bookError)}`,
+            }));
+            setManagedCardId(created.id);
+            setSuccess('Tarjeta creada. Falta configurar su cupo.');
+          }
+        }
       } else if (cardForm.id !== null) {
         await updateCard(token, cardForm.id, payload);
         setSuccess('Tarjeta actualizada correctamente.');
@@ -445,30 +510,14 @@ export function CardsPanel({
     if (bookForm.cardId === null) return;
     const card = cards.find((item) => item.id === bookForm.cardId);
     if (!card) return;
-    let formError: string | null = null;
-    if (card.type === 'credit') {
-      formError = validMoney(bookForm.creditLimit, bookForm.currency);
-      const closing = Number.parseInt(bookForm.closingDay, 10);
-      const due = Number.parseInt(bookForm.dueDay, 10);
-      if (!formError && (closing < 1 || closing > 31 || due < 1 || due > 31)) {
-        formError = 'El cierre y el límite de pago deben estar entre los días 1 y 31.';
-      }
-    }
+    const formError = card.type === 'credit' ? creditBookError(bookForm) : null;
     if (formError) {
       setBookForm((current) => ({ ...current, error: formError }));
       return;
     }
-    const creditLimit =
-      card.type === 'credit'
-        ? canonicalMoney(bookForm.creditLimit, bookForm.currency).value!
-        : null;
     const payload =
       card.type === 'credit'
-        ? {
-            credit_limit: creditLimit,
-            closing_day: Number.parseInt(bookForm.closingDay, 10),
-            due_day: Number.parseInt(bookForm.dueDay, 10),
-          }
+        ? creditBookPayload(bookForm)
         : { credit_limit: null, closing_day: null, due_day: null };
     setBookForm((current) => ({ ...current, submitting: true, error: null }));
     try {
@@ -582,226 +631,167 @@ export function CardsPanel({
     );
   }
 
+  const creditCards = activeCards.filter((item) => item.type === 'credit');
+  const otherCards = activeCards.filter((item) => item.type !== 'credit');
+  const managedCard = activeCards.find((item) => item.id === managedCardId) ?? null;
+  const institutionLabel = (card: FinancialCard) => {
+    const institution = institutionById.get(card.institution_id);
+    return institution?.alias || institution?.name || 'Emisor';
+  };
+  const managementProps = (card: FinancialCard): CardItemProps => ({
+    card,
+    institution: institutionById.get(card.institution_id) ?? null,
+    linkedAccount: card.linked_account_id ? (accountById.get(card.linked_account_id) ?? null) : null,
+    books: booksByCard[card.id] ?? [],
+    cyclesByBook,
+    expandedBooks,
+    loadingBookId,
+    busyKey,
+    bookForm,
+    cycleForm,
+    onEdit: () => openEdit(card),
+    onArchive: () => {
+      setManagedCardId(null);
+      setArchiveTarget(card);
+    },
+    onCreateBook: () => openCreateBook(card),
+    onEditBook: openEditBook,
+    onCancelBook: () => setBookForm(EMPTY_BOOK_FORM),
+    onChangeBook: setBookForm,
+    onSubmitBook: submitBook,
+    onArchiveBook: (book) =>
+      void mutate(
+        `book-${book.id}`,
+        () => archiveCurrencyBook(token, card.id, book.id),
+        `Configuración ${book.currency} archivada.`,
+      ),
+    onRestoreBook: (book) =>
+      void mutate(
+        `book-${book.id}`,
+        () => restoreCurrencyBook(token, card.id, book.id),
+        `Configuración ${book.currency} restaurada.`,
+      ),
+    onToggleCycles: (book) => void toggleCycles(card.id, book.id),
+    onOpenCycle: (book, cycle) => openCycle(card.id, book.id, cycle),
+    onChangeCycle: setCycleForm,
+    onCancelCycle: () => setCycleForm(EMPTY_CYCLE_FORM),
+    onSubmitCycle: submitCycle,
+    onPayBook: (book) => {
+      setManagedCardId(null);
+      setPayTarget({ card, book });
+    },
+  });
+  const payCycles = payTarget
+    ? (() => {
+        const reading = readings[payTarget.book.id];
+        return reading && reading !== 'error'
+          ? reading.cycles
+          : (cyclesByBook[payTarget.book.id] ?? NO_CYCLES);
+      })()
+    : [];
+
   return (
-    <div className="flex flex-col gap-4">
-      {success && (
+    <div className="flex flex-col gap-8">
+      {(success || error) && (
         <p
-          role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
+          role={error ? 'alert' : 'status'}
+          className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+            error
+              ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+          }`}
         >
-          {success}
-        </p>
-      )}
-      {error && (
-        <p
-          role="alert"
-          className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
-        >
-          {error}
+          {error ?? success}
         </p>
       )}
 
-      {archiveTarget && (
-        <Card
-          className="border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/25"
-          role="alertdialog"
-          aria-labelledby="archive-card-title"
-        >
-          <h3 id="archive-card-title" className="text-sm font-bold text-foreground">
-            ¿Archivar {archiveTarget.alias}?
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Dejará de estar disponible para nuevas operaciones. Su configuración e historial se
-            conservan y podrás restaurarla.
+      {activeCards.length === 0 ? (
+        <section aria-labelledby="cards-empty-title" className="rounded-xl border border-dashed p-8 text-center">
+          <h2 id="cards-empty-title" className="text-base font-bold text-foreground">Aún no tienes tarjetas</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Registra débito, crédito o prepago sin ingresar datos sensibles.
           </p>
-          <div className="mt-3 flex gap-2">
-            <SmallButton
-              danger
-              disabled={busyKey === `card-${archiveTarget.id}`}
-              onClick={() => {
-                const target = archiveTarget;
-                setArchiveTarget(null);
-                void mutate(
-                  `card-${target.id}`,
-                  () => archiveCard(token, target.id),
-                  'Tarjeta archivada.',
-                );
-              }}
-            >
-              Confirmar archivo
+          {activeInstitutions.length > 0 ? (
+            <SmallButton primary onClick={openCreate} className="mt-4 h-10 px-4 text-sm">
+              Agregar tarjeta
             </SmallButton>
-            <SmallButton onClick={() => setArchiveTarget(null)}>Cancelar</SmallButton>
-          </div>
-        </Card>
+          ) : (
+            <p className="mt-3 text-xs text-muted-foreground">Primero agrega el banco o emisor de la tarjeta.</p>
+          )}
+        </section>
+      ) : (
+        <>
+          {creditCards.length > 0 && (
+            <section aria-labelledby="credit-cards-title" className="flex flex-col gap-3">
+              <h2 id="credit-cards-title" className="text-lg font-bold text-foreground">Tarjetas de crédito</h2>
+              {creditCards.map((card) => (
+                <CreditCardRow
+                  key={card.id}
+                  card={card}
+                  issuer={institutionLabel(card)}
+                  books={booksByCard[card.id] ?? []}
+                  readings={readings}
+                  onManage={() => toggleManagement(card.id)}
+                  onPay={(book) => setPayTarget({ card, book })}
+                />
+              ))}
+            </section>
+          )}
+          {otherCards.length > 0 && (
+            <section aria-labelledby="other-cards-title" className="flex flex-col gap-3">
+              <h2 id="other-cards-title" className="text-lg font-bold text-foreground">Débito y prepago</h2>
+              <ul className="divide-y rounded-xl border border-border bg-card shadow-sm">
+                {otherCards.map((card) => {
+                  const linked = card.linked_account_id ? accountById.get(card.linked_account_id) : null;
+                  const currencies = (booksByCard[card.id] ?? [])
+                    .filter((book) => book.archived_at === null)
+                    .map((book) => book.currency)
+                    .join(' y ');
+                  const detail =
+                    card.type === 'debit'
+                      ? `Descuenta de ${linked?.name ?? 'una cuenta no disponible'}`
+                      : currencies
+                        ? `Prepago en ${currencies}`
+                        : 'Prepago sin moneda configurada';
+                  return (
+                    <li key={card.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {card.alias}
+                          {card.last_four ? ` •••• ${card.last_four}` : ''}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {TYPE_LABELS[card.type]}, {institutionLabel(card)}. {detail}
+                        </p>
+                      </div>
+                      {card.type === 'prepaid' && (
+                        <SmallButton onClick={() => toggleManagement(card.id)} className="h-9">
+                          Administrar
+                        </SmallButton>
+                      )}
+                      <CardActionMenu onEdit={() => openEdit(card)} onArchive={() => setArchiveTarget(card)} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </>
       )}
 
-      {cardForm.mode !== 'closed' && (
-        <CardForm
-          form={cardForm}
-          institutions={activeInstitutions}
-          accounts={activeAccounts}
-          aliasRef={aliasRef}
-          onChange={setCardForm}
-          onCancel={() => setCardForm(EMPTY_CARD_FORM)}
-          onSubmit={submitCard}
-        />
-      )}
-
-      <section aria-labelledby="cards-heading">
-        {filteredInstitution ? (
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold text-muted-foreground">Tarjetas de</p>
-              <h3 id="cards-heading" className="text-lg font-bold text-foreground">
-                {filteredInstitution.alias || filteredInstitution.name}
-              </h3>
-            </div>
-            <SmallButton onClick={onClearInstitutionFilter}>Ver todas</SmallButton>
-          </div>
-        ) : (
-          <h3 id="cards-heading" className="sr-only">Mis tarjetas</h3>
-        )}
-        {activeInstitutions.length === 0 && (
-          <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-            Primero crea una institución activa para registrar una tarjeta.
-          </p>
-        )}
-        {visibleCards.length === 0 ? (
-          <div className="mt-4 rounded-lg border border-dashed p-8 text-center">
-            <h4 className="text-sm font-bold text-foreground">
-              {filteredInstitution
-                ? 'Este banco aún no tiene tarjetas'
-                : 'Aún no tienes tarjetas'}
-            </h4>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Registra débito, crédito o prepago sin ingresar datos sensibles.
-            </p>
-            {activeInstitutions.length > 0 && (
-              <SmallButton primary onClick={openCreate} className="mt-4">
-                Nueva tarjeta
-              </SmallButton>
-            )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-4">
-            {visibleCards.map((card) => (
-              <CardItem
-                key={card.id}
-                card={card}
-                institution={institutionById.get(card.institution_id) ?? null}
-                linkedAccount={
-                  card.linked_account_id ? (accountById.get(card.linked_account_id) ?? null) : null
-                }
-                books={booksByCard[card.id] ?? []}
-                cyclesByBook={cyclesByBook}
-                expandedBooks={expandedBooks}
-                loadingBookId={loadingBookId}
-                busyKey={busyKey}
-                bookForm={bookForm}
-                cycleForm={cycleForm}
-                managed={managedCardId === card.id}
-                onManage={() => toggleManagement(card.id)}
-                onEdit={() => openEdit(card)}
-                onArchive={() => setArchiveTarget(card)}
-                onCreateBook={() => openCreateBook(card)}
-                onEditBook={openEditBook}
-                onCancelBook={() => setBookForm(EMPTY_BOOK_FORM)}
-                onChangeBook={setBookForm}
-                onSubmitBook={submitBook}
-                onArchiveBook={(book) =>
-                  void mutate(
-                    `book-${book.id}`,
-                    () => archiveCurrencyBook(token, card.id, book.id),
-                    `Configuración ${book.currency} archivada.`,
-                  )
-                }
-                onRestoreBook={(book) =>
-                  void mutate(
-                    `book-${book.id}`,
-                    () => restoreCurrencyBook(token, card.id, book.id),
-                    `Configuración ${book.currency} restaurada.`,
-                  )
-                }
-                onToggleCycles={(book) => void toggleCycles(card.id, book.id)}
-                onOpenCycle={(book, cycle) => openCycle(card.id, book.id, cycle)}
-                onChangeCycle={setCycleForm}
-                onCancelCycle={() => setCycleForm(EMPTY_CYCLE_FORM)}
-                onSubmitCycle={submitCycle}
-              />
-            ))}
-          </div>
-        )}
-
-        {managedCardId !== null &&
-          visibleCards
-            .filter((card) => card.id === managedCardId)
-            .map((card) => (
-              <CardManagement
-                key={card.id}
-                card={card}
-                institution={institutionById.get(card.institution_id) ?? null}
-                linkedAccount={
-                  card.linked_account_id ? (accountById.get(card.linked_account_id) ?? null) : null
-                }
-                books={booksByCard[card.id] ?? []}
-                cyclesByBook={cyclesByBook}
-                expandedBooks={expandedBooks}
-                loadingBookId={loadingBookId}
-                busyKey={busyKey}
-                bookForm={bookForm}
-                cycleForm={cycleForm}
-                managed
-                onManage={() => toggleManagement(null)}
-                onEdit={() => openEdit(card)}
-                onArchive={() => {
-                  setManagedCardId(null);
-                  setArchiveTarget(card);
-                }}
-                onCreateBook={() => openCreateBook(card)}
-                onEditBook={openEditBook}
-                onCancelBook={() => setBookForm(EMPTY_BOOK_FORM)}
-                onChangeBook={setBookForm}
-                onSubmitBook={submitBook}
-                onArchiveBook={(book) =>
-                  void mutate(
-                    `book-${book.id}`,
-                    () => archiveCurrencyBook(token, card.id, book.id),
-                    `Configuración ${book.currency} archivada.`,
-                  )
-                }
-                onRestoreBook={(book) =>
-                  void mutate(
-                    `book-${book.id}`,
-                    () => restoreCurrencyBook(token, card.id, book.id),
-                    `Configuración ${book.currency} restaurada.`,
-                  )
-                }
-                onToggleCycles={(book) => void toggleCycles(card.id, book.id)}
-                onOpenCycle={(book, cycle) => openCycle(card.id, book.id, cycle)}
-                onChangeCycle={setCycleForm}
-                onCancelCycle={() => setCycleForm(EMPTY_CYCLE_FORM)}
-                onSubmitCycle={submitCycle}
-              />
-            ))}
-      </section>
-
-      {visibleArchivedCards.length > 0 && (
-        <Card className="p-4 opacity-85 lg:p-5">
-          <h3 className="text-sm font-bold text-muted-foreground">Tarjetas archivadas</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Conservan su configuración e historial.
-          </p>
-          <div className="mt-3 flex flex-col gap-2">
-            {visibleArchivedCards.map((card) => (
-              <div
-                key={card.id}
-                className="flex items-center gap-3 rounded-lg border border-dashed p-3"
-              >
+      {archivedCards.length > 0 && (
+        <details className="rounded-xl border border-border bg-card">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-muted-foreground sm:px-6">
+            Tarjetas archivadas ({archivedCards.length})
+          </summary>
+          <ul className="divide-y border-t">
+            {archivedCards.map((card) => (
+              <li key={card.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold text-muted-foreground line-through">
-                    {card.alias}
+                  <p className="truncate text-sm font-semibold text-muted-foreground">{card.alias}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {TYPE_LABELS[card.type]}. Conserva su configuración e historial.
                   </p>
-                  <p className="text-xs text-muted-foreground">{TYPE_LABELS[card.type]}</p>
                 </div>
                 <SmallButton
                   disabled={restoringId === card.id}
@@ -816,10 +806,87 @@ export function CardsPanel({
                 >
                   {restoringId === card.id ? 'Restaurando…' : 'Restaurar'}
                 </SmallButton>
-              </div>
+              </li>
             ))}
+          </ul>
+        </details>
+      )}
+
+      {cardForm.mode !== 'closed' && (
+        <DialogShell
+          title={cardForm.mode === 'create' ? 'Agregar tarjeta' : 'Editar tarjeta'}
+          description="No pedimos el número completo, el código de seguridad ni claves."
+          onClose={() => setCardForm(EMPTY_CARD_FORM)}
+          closeDisabled={cardForm.submitting}
+        >
+          <CardForm
+            form={cardForm}
+            institutions={activeInstitutions}
+            accounts={activeAccounts}
+            aliasRef={aliasRef}
+            bookForm={bookForm}
+            onChangeBook={setBookForm}
+            onChange={setCardForm}
+            onCancel={() => setCardForm(EMPTY_CARD_FORM)}
+            onSubmit={submitCard}
+          />
+        </DialogShell>
+      )}
+
+      {managedCard && (
+        <DialogShell
+          title={`${managedCard.alias}${managedCard.last_four ? ` •••• ${managedCard.last_four}` : ''}`}
+          description={`${TYPE_LABELS[managedCard.type]}, ${institutionLabel(managedCard)}`}
+          onClose={() => toggleManagement(null)}
+          wide
+        >
+          <CardManagement {...managementProps(managedCard)} />
+        </DialogShell>
+      )}
+
+      {archiveTarget && (
+        <DialogShell
+          title={`¿Archivar ${archiveTarget.alias}?`}
+          description="Dejará de estar disponible para nuevas operaciones. Su configuración, historial y deuda se conservan, y podrás restaurarla."
+          onClose={() => setArchiveTarget(null)}
+          closeDisabled={busyKey === `card-${archiveTarget.id}`}
+        >
+          <div className="flex justify-end gap-2">
+            <SmallButton className="h-10 px-4 text-sm" onClick={() => setArchiveTarget(null)}>
+              Cancelar
+            </SmallButton>
+            <SmallButton
+              danger
+              className="h-10 px-4 text-sm"
+              disabled={busyKey === `card-${archiveTarget.id}`}
+              onClick={() => {
+                const target = archiveTarget;
+                setArchiveTarget(null);
+                void mutate(`card-${target.id}`, () => archiveCard(token, target.id), 'Tarjeta archivada.');
+              }}
+            >
+              Archivar tarjeta
+            </SmallButton>
           </div>
-        </Card>
+        </DialogShell>
+      )}
+
+      {payTarget && (
+        <CardPaymentDialog
+          token={token}
+          card={payTarget.card}
+          book={payTarget.book}
+          cycles={payCycles}
+          accounts={activeAccounts}
+          onClose={() => setPayTarget(null)}
+          onUnauthorized={logout}
+          onPaid={(message) => {
+            setPayTarget(null);
+            setExpandedBooks(new Set());
+            setSuccess(message);
+            void reload(false);
+          }}
+        />
       )}
     </div>
   );
@@ -830,6 +897,8 @@ function CardForm({
   institutions,
   accounts,
   aliasRef,
+  bookForm,
+  onChangeBook,
   onChange,
   onCancel,
   onSubmit,
@@ -838,6 +907,8 @@ function CardForm({
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
   aliasRef: React.RefObject<HTMLInputElement | null>;
+  bookForm: BookFormState;
+  onChangeBook: React.Dispatch<React.SetStateAction<BookFormState>>;
   onChange: React.Dispatch<React.SetStateAction<CardFormState>>;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
@@ -848,16 +919,7 @@ function CardForm({
       String(item.institution_id) === form.institutionId,
   );
   return (
-    <Card className="border-primary/30 p-4 shadow-sm lg:p-5">
-      <div>
-        <h3 className="text-base font-bold text-foreground">
-          {form.mode === 'create' ? 'Nueva tarjeta' : 'Editar tarjeta'}
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Nunca solicitamos número completo, CVV, PIN ni credenciales bancarias.
-        </p>
-      </div>
-      <form onSubmit={onSubmit} className="mt-4 grid gap-4 md:grid-cols-2">
+      <form onSubmit={onSubmit} className="grid gap-4 md:grid-cols-2">
         <FormField label="Alias" htmlFor="card-alias" required>
           <input
             ref={aliasRef}
@@ -1032,6 +1094,21 @@ function CardForm({
             placeholder="2030"
           />
         </FormField>
+        {form.mode === 'create' && form.type === 'credit' && (
+          <fieldset className="grid gap-4 rounded-lg border border-border p-4 md:col-span-2 md:grid-cols-2">
+            <legend className="px-1 text-sm font-bold text-foreground">Primer cupo</legend>
+            <BookFields
+              idPrefix="first-book"
+              cardType="credit"
+              form={bookForm}
+              disabled={form.submitting}
+              onChange={onChangeBook}
+            />
+            <p className="text-xs text-muted-foreground md:col-span-2">
+              Si usas la tarjeta en otra moneda, agrégala después desde Administrar.
+            </p>
+          </fieldset>
+        )}
         {form.error && (
           <p role="alert" className="text-xs font-semibold text-destructive md:col-span-2">
             {form.error}
@@ -1046,7 +1123,6 @@ function CardForm({
           </SmallButton>
         </div>
       </form>
-    </Card>
   );
 }
 
@@ -1061,8 +1137,6 @@ type CardItemProps = {
   busyKey: string | null;
   bookForm: BookFormState;
   cycleForm: CycleFormState;
-  managed: boolean;
-  onManage: () => void;
   onEdit: () => void;
   onArchive: () => void;
   onCreateBook: () => void;
@@ -1077,93 +1151,143 @@ type CardItemProps = {
   onChangeCycle: React.Dispatch<React.SetStateAction<CycleFormState>>;
   onCancelCycle: () => void;
   onSubmitCycle: (event: React.FormEvent) => void;
+  onPayBook: (book: CardCurrencyBook) => void;
 };
 
-function CardItem(props: CardItemProps) {
-  const activeBooks = props.books.filter((item) => item.archived_at === null);
-  const currencies =
-    props.card.type === 'debit'
-      ? props.linkedAccount?.currency
-      : activeBooks.map((book) => book.currency).join(' · ');
+function CreditCardRow({
+  card,
+  issuer,
+  books,
+  readings,
+  onManage,
+  onPay,
+}: {
+  card: FinancialCard;
+  issuer: string;
+  books: CardCurrencyBook[];
+  readings: Record<number, BookReading | 'error'>;
+  onManage: () => void;
+  onPay: (book: CardCurrencyBook) => void;
+}) {
+  const creditBooks = books.filter((book) => book.archived_at === null && book.book_type === 'credit');
   return (
-    <article
-      className={`self-start rounded-2xl border bg-card p-3 ${props.managed ? 'border-primary/60 ring-2 ring-primary/10' : 'border-border/80'}`}
-    >
-      <div
-        className={`relative flex min-h-44 flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br p-4 text-white ${cardSurface(props.card.type)}`}
-      >
-        <span
-          className="absolute -right-10 -top-12 h-36 w-36 rounded-full bg-white/10"
-          aria-hidden="true"
-        />
-        <span
-          className="absolute -bottom-16 -left-8 h-32 w-32 rounded-full bg-black/10"
-          aria-hidden="true"
-        />
-        <div className="relative flex items-start justify-between gap-3">
-          <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide backdrop-blur-sm">
-            {TYPE_LABELS[props.card.type]}
-            {currencies ? ` · ${currencies}` : ''}
-          </span>
-          <CardBrandMark network={props.card.network} />
+    <article className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+      <header className="flex items-start gap-3">
+        <span className="flex h-9 min-w-14 items-center justify-center rounded-md bg-slate-900 px-2 text-white">
+          <CardBrandMark network={card.network} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-base font-bold text-foreground">
+            {card.alias}
+            {card.last_four ? ` •••• ${card.last_four}` : ''}
+          </h3>
+          <p className="truncate text-xs text-muted-foreground">Crédito, {issuer}</p>
         </div>
-        <div className="relative my-5">
-          <p className="text-xs font-medium text-white/70">{props.card.alias}</p>
-          <p className="mt-1 font-mono text-lg font-semibold tracking-[0.18em]">
-            •••• {props.card.last_four || '••••'}
-          </p>
-        </div>
-        <div className="relative flex items-end justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[9px] font-bold uppercase tracking-widest text-white/60">Emisor</p>
-            <p className="truncate text-xs font-semibold">
-              {props.institution?.alias || props.institution?.name || 'Institución'}
-            </p>
-          </div>
-          {props.card.expiration_month && (
-            <div className="shrink-0 text-right">
-              <p className="text-[9px] font-bold uppercase tracking-widest text-white/60">Vence</p>
-              <p className="text-xs font-semibold">
-                {String(props.card.expiration_month).padStart(2, '0')}/
-                {String(props.card.expiration_year).slice(-2)}
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-      {props.card.type === 'debit' && (
-        <div className="mt-3 flex min-h-16 items-center justify-between gap-3 px-1 text-xs">
-          <span className="text-muted-foreground">Descuenta de</span>
-          <span className="truncate font-bold text-foreground">
-            {props.linkedAccount?.name ?? 'No disponible'}
-          </span>
-        </div>
-      )}
-      {props.card.type !== 'debit' && (
-        <div className="mt-3 flex min-h-16 flex-col justify-center gap-2 px-1 text-xs">
-          {activeBooks.length === 0 ? (
-            <span className="text-xs text-muted-foreground">Sin monedas configuradas</span>
-          ) : (
-            activeBooks.map((book) => (
-              <div key={book.id} className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Cupo {book.currency}</span>
-                <span className="font-bold text-foreground tabular-nums">
-                  {book.credit_limit
-                    ? `${formatAmount(book.credit_limit)} ${book.currency}`
-                    : 'Sin cupo registrado'}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-      <div className="mt-3 flex items-center justify-between border-t pt-3">
-        <SmallButton primary={props.managed} onClick={props.onManage} className="h-9">
-          {props.managed ? 'Cerrar administración' : 'Administrar'}
+        <SmallButton onClick={onManage} className="h-9">
+          Administrar
         </SmallButton>
-        <CardActionMenu onEdit={props.onEdit} onArchive={props.onArchive} />
-      </div>
+      </header>
+      {creditBooks.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          Sin cupo configurado.{' '}
+          <button type="button" onClick={onManage} className="font-semibold text-primary underline-offset-2 hover:underline">
+            Configúralo para ver tu deuda
+          </button>
+        </p>
+      ) : (
+        <div className="mt-4 flex flex-col gap-5">
+          {creditBooks.map((book) => (
+            <BookSummary
+              key={book.id}
+              book={book}
+              reading={readings[book.id]}
+              showCurrency={creditBooks.length > 1}
+              onPay={() => onPay(book)}
+            />
+          ))}
+        </div>
+      )}
     </article>
+  );
+}
+
+function BookSummary({
+  book,
+  reading,
+  showCurrency,
+  onPay,
+}: {
+  book: CardCurrencyBook;
+  reading: BookReading | 'error' | undefined;
+  showCurrency: boolean;
+  onPay: () => void;
+}) {
+  const currency = book.currency;
+  const limit = book.credit_limit ?? '0';
+  if (reading === undefined) {
+    return <p role="status" className="text-sm text-muted-foreground">Cargando deuda en {currency}…</p>;
+  }
+  if (reading === 'error') {
+    return <p className="text-sm text-muted-foreground">No pudimos cargar la deuda en {currency}.</p>;
+  }
+  const used = reading.obligation;
+  const available = subtractAmounts(limit, used);
+  const openCycle = reading.cycles.find((cycle) => cycle.status === 'open');
+  const overdue = reading.billed !== null && reading.billed.cycle.due_on < todayIso();
+  return (
+    <section aria-label={`Deuda en ${currency}`} className="flex flex-col gap-3">
+      {showCurrency && <p className="text-xs font-semibold text-muted-foreground">{CURRENCY_NAMES[currency]}</p>}
+      <div>
+        <p className="text-sm text-foreground">
+          Debes <span className="font-bold tabular-nums">{formatMoney(used, currency)}</span> de un cupo de{' '}
+          <span className="tabular-nums">{formatMoney(limit, currency)}</span>
+        </p>
+        <div
+          className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
+          role="meter"
+          aria-label="Cupo usado"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percentOf(used, limit)}
+        >
+          <div className="h-full rounded-full bg-amber-500" style={{ width: `${percentOf(used, limit)}%` }} />
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Disponible <span className="font-semibold tabular-nums text-foreground">{formatMoney(available, currency)}</span>
+        </p>
+      </div>
+      {reading.billed ? (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 ${
+            overdue
+              ? 'border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/30'
+              : 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30'
+          }`}
+        >
+          <p className={`text-sm ${overdue ? 'text-rose-800 dark:text-rose-300' : 'text-amber-900 dark:text-amber-200'}`}>
+            Facturado <span className="font-bold tabular-nums">{formatMoney(reading.billed.pending, currency)}</span>.{' '}
+            {overdue
+              ? `Venció el ${formatShortDate(reading.billed.cycle.due_on)}.`
+              : `Paga hasta el ${formatShortDate(reading.billed.cycle.due_on)}.`}
+          </p>
+          <SmallButton primary onClick={onPay} className="h-9">
+            Pagar
+          </SmallButton>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>
+            Sin pagos pendientes.
+            {openCycle ? ` Se factura el ${formatShortDate(openCycle.closing_on)}.` : ''}
+          </span>
+          {isPositiveAmount(used) && (
+            <SmallButton onClick={onPay} className="h-8">
+              Adelantar pago
+            </SmallButton>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1171,33 +1295,18 @@ function CardManagement(props: CardItemProps) {
   const activeBooks = props.books.filter((item) => item.archived_at === null);
   const archivedBooks = props.books.filter((item) => item.archived_at !== null);
   return (
-    <section className="mt-6 rounded-2xl border border-border/70 bg-card p-4 shadow-sm lg:p-5">
-      <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-primary">
-            Administrar tarjeta
-          </p>
-          <h4 className="mt-1 text-lg font-bold text-foreground">{props.card.alias}</h4>
-          <p className="text-xs text-muted-foreground">
-            {props.institution?.alias || props.institution?.name || 'Institución'} ·{' '}
-            {TYPE_LABELS[props.card.type]}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <SmallButton onClick={props.onEdit}>Editar tarjeta</SmallButton>
-          <SmallButton danger onClick={props.onArchive}>
-            Archivar tarjeta
-          </SmallButton>
-          <SmallButton onClick={props.onManage}>Cerrar</SmallButton>
-        </div>
+    <div>
+      <div className="flex flex-wrap gap-2 border-b pb-4">
+        <SmallButton onClick={props.onEdit}>Editar tarjeta</SmallButton>
+        <SmallButton danger onClick={props.onArchive}>
+          Archivar tarjeta
+        </SmallButton>
       </div>
 
       {props.card.type === 'debit' ? (
         <div className="mt-4 flex items-center justify-between gap-4 rounded-xl bg-muted/35 p-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              Cuenta vinculada
-            </p>
+            <p className="text-xs font-semibold text-muted-foreground">Cuenta vinculada</p>
             <p className="mt-1 text-sm font-bold text-foreground">
               {props.linkedAccount?.name ?? 'Cuenta no disponible'}
             </p>
@@ -1241,9 +1350,7 @@ function CardManagement(props: CardItemProps) {
           )}
           {archivedBooks.length > 0 && (
             <div className="mt-4 border-t border-dashed pt-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                Monedas archivadas
-              </p>
+              <p className="text-xs font-semibold text-muted-foreground">Monedas archivadas</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {archivedBooks.map((book) => (
                   <div
@@ -1264,7 +1371,7 @@ function CardManagement(props: CardItemProps) {
           )}
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -1278,7 +1385,7 @@ function BookItem(props: CardItemProps & { book: CardCurrencyBook }) {
           <p className="text-sm font-bold text-foreground">{book.currency}</p>
           {book.book_type === 'credit' ? (
             <p className="flex items-center gap-1 text-xs text-muted-foreground">
-              Límite {formatAmount(book.credit_limit ?? '0')} {book.currency}
+              Límite {formatMoney(book.credit_limit ?? '0', book.currency)}
               <Help
                 id={`limit-${book.id}`}
                 label="¿Qué es el límite de crédito?"
@@ -1347,11 +1454,115 @@ function BookItem(props: CardItemProps & { book: CardCurrencyBook }) {
               onChange={props.onChangeCycle}
               onCancel={props.onCancelCycle}
               onSubmit={props.onSubmitCycle}
+              onPay={() => props.onPayBook(book)}
             />
           )}
         </>
       )}
     </div>
+  );
+}
+
+/** Currency, credit limit and billing days: shared by the book form and the card's first book. */
+function BookFields({
+  idPrefix,
+  cardType,
+  form,
+  disabled = form.submitting,
+  onChange,
+}: {
+  idPrefix: string;
+  cardType: FinancialCardType;
+  form: BookFormState;
+  disabled?: boolean;
+  onChange: React.Dispatch<React.SetStateAction<BookFormState>>;
+}) {
+  return (
+    <>
+      <FormField label="Moneda" htmlFor={`${idPrefix}-currency`} required>
+        <select
+          id={`${idPrefix}-currency`}
+          value={form.currency}
+          disabled={disabled || form.bookId !== null}
+          onChange={(event) =>
+            onChange((current) => ({
+              ...current,
+              currency: event.target.value as CurrencyCode,
+              creditLimit: reformatMoneyInput(
+                current.creditLimit,
+                current.currency,
+                event.target.value as CurrencyCode,
+              ),
+              error: null,
+            }))
+          }
+          className={inputClass}
+        >
+          {CURRENCIES.map((currency) => (
+            <option key={currency}>{currency}</option>
+          ))}
+        </select>
+      </FormField>
+      {cardType === 'credit' && (
+        <>
+          <FormField label="Límite de crédito" htmlFor={`${idPrefix}-limit`} required>
+            <input
+              id={`${idPrefix}-limit`}
+              inputMode="decimal"
+              value={form.creditLimit}
+              disabled={disabled}
+              onChange={(event) =>
+                onChange((current) => ({
+                  ...current,
+                  creditLimit: formatMoneyInput(event.target.value, current.currency),
+                  error: null,
+                }))
+              }
+              onBlur={() =>
+                onChange((current) => ({
+                  ...current,
+                  creditLimit: normalizeMoneyInput(current.creditLimit, current.currency),
+                }))
+              }
+              className={inputClass}
+              placeholder={form.currency === 'CLP' ? '500.000' : '2.500,00'}
+            />
+          </FormField>
+          <FormField label="Día de cierre" htmlFor={`${idPrefix}-closing`} required>
+            <input
+              id={`${idPrefix}-closing`}
+              inputMode="numeric"
+              value={form.closingDay}
+              disabled={disabled}
+              onChange={(event) =>
+                onChange((current) => ({
+                  ...current,
+                  closingDay: event.target.value.replace(/\D/g, ''),
+                  error: null,
+                }))
+              }
+              className={inputClass}
+            />
+          </FormField>
+          <FormField label="Día límite de pago" htmlFor={`${idPrefix}-due`} required>
+            <input
+              id={`${idPrefix}-due`}
+              inputMode="numeric"
+              value={form.dueDay}
+              disabled={disabled}
+              onChange={(event) =>
+                onChange((current) => ({
+                  ...current,
+                  dueDay: event.target.value.replace(/\D/g, ''),
+                  error: null,
+                }))
+              }
+              className={inputClass}
+            />
+          </FormField>
+        </>
+      )}
+    </>
   );
 }
 
@@ -1373,89 +1584,7 @@ function BookForm({
       onSubmit={onSubmit}
       className="mt-3 grid gap-3 rounded-lg border border-primary/25 bg-background p-3 sm:grid-cols-2"
     >
-      <FormField label="Moneda" htmlFor={`book-currency-${card.id}`} required>
-        <select
-          id={`book-currency-${card.id}`}
-          value={form.currency}
-          disabled={form.submitting || form.bookId !== null}
-          onChange={(event) =>
-            onChange((current) => ({
-              ...current,
-              currency: event.target.value as CurrencyCode,
-              creditLimit: reformatMoneyInput(
-                current.creditLimit,
-                current.currency,
-                event.target.value as CurrencyCode,
-              ),
-              error: null,
-            }))
-          }
-          className={inputClass}
-        >
-          {CURRENCIES.map((currency) => (
-            <option key={currency}>{currency}</option>
-          ))}
-        </select>
-      </FormField>
-      {card.type === 'credit' && (
-        <>
-          <FormField label="Límite de crédito" htmlFor={`book-limit-${card.id}`} required>
-            <input
-              id={`book-limit-${card.id}`}
-              inputMode="decimal"
-              value={form.creditLimit}
-              disabled={form.submitting}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  creditLimit: formatMoneyInput(event.target.value, current.currency),
-                  error: null,
-                }))
-              }
-              onBlur={() =>
-                onChange((current) => ({
-                  ...current,
-                  creditLimit: normalizeMoneyInput(current.creditLimit, current.currency),
-                }))
-              }
-              className={inputClass}
-              placeholder={form.currency === 'CLP' ? '500.000' : '2.500,00'}
-            />
-          </FormField>
-          <FormField label="Día de cierre" htmlFor={`book-closing-${card.id}`} required>
-            <input
-              id={`book-closing-${card.id}`}
-              inputMode="numeric"
-              value={form.closingDay}
-              disabled={form.submitting}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  closingDay: event.target.value.replace(/\D/g, ''),
-                  error: null,
-                }))
-              }
-              className={inputClass}
-            />
-          </FormField>
-          <FormField label="Día límite de pago" htmlFor={`book-due-${card.id}`} required>
-            <input
-              id={`book-due-${card.id}`}
-              inputMode="numeric"
-              value={form.dueDay}
-              disabled={form.submitting}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  dueDay: event.target.value.replace(/\D/g, ''),
-                  error: null,
-                }))
-              }
-              className={inputClass}
-            />
-          </FormField>
-        </>
-      )}
+      <BookFields idPrefix={`book-${card.id}`} cardType={card.type} form={form} onChange={onChange} />
       {card.type === 'prepaid' && (
         <p className="text-xs text-muted-foreground sm:col-span-2">
           Prepago no usa límite de crédito ni periodo de facturación. Su saldo vendrá de los
@@ -1492,6 +1621,7 @@ function Cycles({
   onChange,
   onCancel,
   onSubmit,
+  onPay,
 }: {
   cardId: number;
   book: CardCurrencyBook;
@@ -1501,13 +1631,12 @@ function Cycles({
   onChange: React.Dispatch<React.SetStateAction<CycleFormState>>;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
+  onPay: () => void;
 }) {
   const firstOpenCycleId = [...cycles].reverse().find((cycle) => cycle.status === 'open')?.id;
   return (
     <div className="mt-3 border-t pt-3">
-      <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-        Periodos de facturación
-      </p>
+      <p className="mb-2 text-xs font-semibold text-muted-foreground">Períodos de facturación</p>
       {cycles.length === 0 ? (
         <p className="text-xs text-muted-foreground">No hay periodos de facturación disponibles.</p>
       ) : (
@@ -1519,22 +1648,27 @@ function Cycles({
                   {formatDate(cycle.period_start)} → {formatDate(cycle.period_end)}
                 </p>
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Cierre {formatDate(cycle.closing_on)} · Pago hasta {formatDate(cycle.due_on)}
+                  Cierre {formatDate(cycle.closing_on)}, paga hasta {formatDate(cycle.due_on)}
                 </p>
               </div>
               <span
-                className={`rounded-md px-2 py-1 text-[10px] font-bold ${cycle.status === 'paid' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : cycle.status === 'closed' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300'}`}
+                className={`rounded-md px-2 py-1 text-[10px] font-bold ${cycle.status === 'paid' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : cycle.status === 'closed' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
               >
                 {cycle.status === 'open'
                   ? 'En curso'
                   : cycle.status === 'closed'
-                    ? 'Cerrado'
+                    ? 'Facturado'
                     : 'Pagado'}
               </span>
             </div>
             {cycle.id === firstOpenCycleId && (
               <SmallButton className="mt-2" onClick={() => onOpen(book, cycle)}>
                 Ajustar fechas
+              </SmallButton>
+            )}
+            {cycle.status === 'closed' && (
+              <SmallButton primary className="mt-2" onClick={onPay}>
+                Pagar
               </SmallButton>
             )}
             {form.cardId === cardId && form.bookId === book.id && form.cycleId === cycle.id && (

@@ -7,6 +7,7 @@ import type {
   CardCurrencyBookListResponse,
   CardCurrencyBookUpdateRequest,
   CardObligation,
+  CardPaymentRequest,
   CardCashAdvanceRequest,
   CardPurchaseRequest,
   FinancialEvent,
@@ -240,6 +241,18 @@ export function getCardObligation(
 ): Promise<CardObligation> {
   const query = cycleId ? `?cycle_id=${cycleId}` : '';
   return request(token, `/cards/${cardId}/currency-books/${bookId}/obligation${query}`);
+}
+
+export function payBillingCycle(
+  token: string,
+  cardId: number,
+  cycleId: number,
+  data: CardPaymentRequest,
+): Promise<FinancialEvent> {
+  return request(token, `/cards/${cardId}/billing-cycles/${cycleId}/payments`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export function updateBillingCycle(
