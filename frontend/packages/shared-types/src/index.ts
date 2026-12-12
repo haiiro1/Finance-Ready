@@ -1022,6 +1022,12 @@ export type SubscriptionCostSummary = {
 
 export type SubscriptionSummary = {
   items: SubscriptionCostSummary[];
+  /** Everything in pesos at the official rate; null when there is only CLP or no rate. */
+  in_clp: {
+    monthly_cost: string;
+    my_monthly_part: string;
+    rates: Array<{ currency: CurrencyCode; rate: string; as_of: string }>;
+  } | null;
   /** Subscription id -> how many people share it now. */
   shared_with: Record<string, number>;
   /** Next charge of each active shared subscription, with what each person will owe. */

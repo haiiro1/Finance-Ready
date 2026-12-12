@@ -405,7 +405,30 @@ class UpcomingSharedCharge(SQLModel):
     parts: list[UpcomingSharedPart]  # what each person will owe once it is paid
 
 
+class ClpRate(SQLModel):
+    currency: str
+    rate: Decimal
+    as_of: date
+
+    @field_serializer("rate")
+    def serialize_rate(self, value: Decimal) -> str:
+        return format(value, "f")
+
+
+class SubscriptionClpTotal(SQLModel):
+    """Every currency converted to pesos at the official rate, for a single total."""
+
+    monthly_cost: Decimal
+    my_monthly_part: Decimal
+    rates: list[ClpRate]
+
+    @field_serializer("monthly_cost", "my_monthly_part")
+    def serialize_amount(self, value: Decimal) -> str:
+        return format(value, "f")
+
+
 class SubscriptionSummaryResponse(SQLModel):
     items: list[SubscriptionCostSummary]
+    in_clp: SubscriptionClpTotal | None = None
     shared_with: dict[int, int]  # subscription id -> people in its current split
     upcoming_shared: list[UpcomingSharedCharge] = []

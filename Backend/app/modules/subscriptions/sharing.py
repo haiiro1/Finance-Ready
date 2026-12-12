@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
 from app.modules.settings.audit import add_financial_audit_event
+from app.modules.subscriptions import fx
 from app.modules.subscriptions.models import (
     FinancialSubscription,
     SubscriptionParticipant,
@@ -23,6 +24,7 @@ from app.modules.subscriptions.models import (
     SubscriptionShare,
 )
 from app.modules.subscriptions.schemas import (
+    ClpRate,
     ParticipantCreate,
     ParticipantDebt,
     ParticipantListResponse,
@@ -35,6 +37,7 @@ from app.modules.subscriptions.schemas import (
     ShareResponse,
     ShareRuleResponse,
     ShareRuleUpdate,
+    SubscriptionClpTotal,
     SubscriptionCostSummary,
     SubscriptionSummaryResponse,
     UpcomingSharedCharge,
@@ -660,7 +663,31 @@ def summary(session: Session, user_id: int) -> SubscriptionSummaryResponse:
         unit = Decimal("1") if currency == "CLP" else Decimal("0.01")
         return value.quantize(unit, rounding=ROUND_HALF_UP)
 
+    in_clp = None
+    foreign = sorted(currency for currency in totals if currency != "CLP")
+    rates = {currency: fx.clp_rate(currency) for currency in foreign}
+    if foreign and all(rates.values()):
+
+        def pesos(key: str) -> Decimal:
+            return sum(
+                (
+                    bucket[key] * (rates[currency][0] if currency != "CLP" else 1)
+                    for currency, bucket in totals.items()
+                ),
+                Decimal(0),
+            ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+        in_clp = SubscriptionClpTotal(
+            monthly_cost=pesos("cost"),
+            my_monthly_part=pesos("mine"),
+            rates=[
+                ClpRate(currency=currency, rate=rates[currency][0], as_of=rates[currency][1])
+                for currency in foreign
+            ],
+        )
+
     return SubscriptionSummaryResponse(
+        in_clp=in_clp,
         items=[
             SubscriptionCostSummary(
                 currency=currency,

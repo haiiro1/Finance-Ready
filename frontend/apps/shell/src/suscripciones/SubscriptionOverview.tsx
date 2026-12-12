@@ -1,4 +1,8 @@
-import type { Subscription, SubscriptionCostSummary } from '@finance-ready/shared-types';
+import type {
+  Subscription,
+  SubscriptionCostSummary,
+  SubscriptionSummary,
+} from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { formatMoney } from '../transactions/money';
 import { daysBetween, formatDate, relativeDay } from './subscriptionUi';
@@ -9,9 +13,11 @@ const hasAmount = (value: string) => /[1-9]/.test(value);
 /** Monthly cost and what others owe, as computed by the backend. */
 export function CostOverview({
   items,
+  inClp,
   onSeeShared,
 }: {
   items: SubscriptionCostSummary[];
+  inClp: SubscriptionSummary['in_clp'];
   onSeeShared: () => void;
 }) {
   const costs = items
@@ -20,27 +26,41 @@ export function CostOverview({
   const owed = items.filter((item) => hasAmount(item.owed_to_me));
   if (!costs.length && !owed.length) return null;
   const [main, ...others] = costs;
+  // With foreign currencies and a known rate, the headline is the total in pesos.
+  const total = inClp
+    ? { cost: inClp.monthly_cost, mine: inClp.my_monthly_part, currency: 'CLP' as const }
+    : main && { cost: main.monthly_cost, mine: main.my_monthly_part, currency: main.currency };
   // Bar width only; the amounts shown are the backend's strings.
-  const ratio =
-    main && hasAmount(main.monthly_cost)
-      ? Number(main.my_monthly_part) / Number(main.monthly_cost)
-      : 1;
-  const shared = main && main.my_monthly_part !== main.monthly_cost;
+  const ratio = total && hasAmount(total.cost) ? Number(total.mine) / Number(total.cost) : 1;
+  const shared = total && total.mine !== total.cost;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-      {main && (
+      {total && (
         <Card className="p-5">
           <h3 className="text-sm text-muted-foreground">Te cuestan al mes</h3>
           <p className="mt-1 flex flex-wrap items-baseline gap-x-3 text-3xl font-bold tabular-nums tracking-tight text-foreground">
-            {main.approximate && <span className="sr-only">Aproximadamente</span>}
-            {formatMoney(main.monthly_cost, main.currency)}
-            {others.map((item) => (
-              <span key={item.currency} className="text-base font-medium text-muted-foreground">
-                + {formatMoney(item.monthly_cost, item.currency)}
-              </span>
-            ))}
+            {(inClp || main.approximate) && <span className="sr-only">Aproximadamente</span>}
+            {formatMoney(total.cost, total.currency)}
+            {!inClp &&
+              others.map((item) => (
+                <span key={item.currency} className="text-base font-medium text-muted-foreground">
+                  + {formatMoney(item.monthly_cost, item.currency)}
+                </span>
+              ))}
           </p>
+          {inClp && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {costs.map((item) => formatMoney(item.monthly_cost, item.currency)).join(' + ')}, con{' '}
+              {inClp.rates
+                .map(
+                  (rate) =>
+                    `${rate.currency === 'USD' ? 'dólar' : 'euro'} a ${formatMoney(rate.rate, 'CLP')} (${formatDate(rate.as_of)})`,
+                )
+                .join(' y ')}
+              .
+            </p>
+          )}
           {shared && (
             <>
               <div
@@ -54,7 +74,7 @@ export function CostOverview({
               </div>
               <p className="mt-2 text-sm text-foreground">
                 <span className="font-semibold">
-                  Tu parte: {formatMoney(main.my_monthly_part, main.currency)}
+                  Tu parte: {formatMoney(total.mine, total.currency)}
                 </span>
                 <span className="text-muted-foreground">
                   {' '}
@@ -67,6 +87,8 @@ export function CostOverview({
             Solo suscripciones activas.
             {costs.some((item) => item.approximate) &&
               ' Lo semanal o anual se lleva a su valor por mes, así que es aproximado.'}
+            {inClp &&
+              ' El dólar es el observado del Banco Central; tu banco puede cobrar un poco más.'}
           </p>
         </Card>
       )}

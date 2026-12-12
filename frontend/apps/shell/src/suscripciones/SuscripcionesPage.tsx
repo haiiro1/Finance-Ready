@@ -280,6 +280,7 @@ export function SuscripcionesPage() {
       {summary && (
         <CostOverview
           items={summary.items}
+          inClp={summary.in_clp}
           onSeeShared={() =>
             document.getElementById('pagos-compartidos')?.scrollIntoView({ behavior: 'smooth' })
           }

@@ -3,6 +3,7 @@ from decimal import Decimal
 from sqlmodel import func, select
 
 from app.modules.settings.models import FinancialAuditEvent
+from app.modules.subscriptions import fx
 from app.modules.subscriptions.models import (
     SubscriptionReimbursement,
     SubscriptionResponsibility,
@@ -294,7 +295,8 @@ def test_failed_reimbursement_rolls_back(client, session, monkeypatch):
     assert session.exec(select(func.count(SubscriptionReimbursement.id))).one() == 0
 
 
-def test_summary_monthly_cost_my_part_and_owed(client, session):
+def test_summary_monthly_cost_my_part_and_owed(client, session, monkeypatch):
+    monkeypatch.setattr(fx, "clp_rate", lambda currency: (Decimal("1000.50"), "2026-12-11"))
     auth = _user(session, "summary@example.com")
     account = _account(client, auth)
     category = _category(client, auth)
@@ -329,6 +331,11 @@ def test_summary_monthly_cost_my_part_and_owed(client, session):
         "approximate": True,
     }
     assert usd["monthly_cost"] == "2.99" and usd["approximate"] is False
+    # 9000 + 12000/12 + 2.99 * 1000.50 = 12991.4950 -> 12991
+    assert body["in_clp"]["monthly_cost"] == "12991"
+    assert body["in_clp"]["rates"] == [
+        {"currency": "USD", "rate": "1000.50", "as_of": "2026-12-11"}
+    ]
     people = client.get(f"{_SUBS}/participants", headers=auth).json()["items"]
     assert people[0]["subscriptions"] == ["Música"]
     assert people[0]["owes"] == [{"currency": "CLP", "amount": "6000"}]
@@ -337,4 +344,5 @@ def test_summary_monthly_cost_my_part_and_owed(client, session):
         "items": [],
         "shared_with": {},
         "upcoming_shared": [],
+        "in_clp": None,
     }
