@@ -5,14 +5,17 @@ import type {
   FinancialCategory,
   RenewalActionResponse,
   Subscription,
+  SubscriptionParticipant,
 } from '@finance-ready/shared-types';
 import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
 import { SuscripcionesPage } from './SuscripcionesPage';
 import {
+  createParticipant,
   createSubscription,
   listRenewals,
   listSubscriptions,
   payRenewal,
+  setShareRule,
 } from '../subscriptions/subscriptionsApi';
 
 const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
@@ -193,5 +196,35 @@ test('creating sends canonical amounts and the chosen calendar', async () => {
     card_id: null,
     category_id: null,
   });
+  expect(setShareRule).not.toHaveBeenCalled();
   expect(container.textContent).toContain('Agregaste Nube.');
+});
+
+test('a new subscription can be shared from the start, even if the owner does not pay', async () => {
+  vi.mocked(createSubscription).mockResolvedValue({ ...subscription, id: 2, name: 'Spotify' });
+  vi.mocked(createParticipant).mockResolvedValue({
+    id: 7,
+    alias: 'Beto',
+    archived_at: null,
+  } as SubscriptionParticipant);
+  const { container } = await render(<SuscripcionesPage />);
+  await flush();
+  await click(button(container, 'Nueva suscripción'));
+  await flush();
+  await change(byLabel(container, 'Servicio'), 'Spotify');
+  await change(byLabel(container, 'Monto de cada cobro'), '10000');
+  await change(byLabel(container, 'Agregar persona'), 'Beto');
+  await click(button(container, 'Agregar'));
+  await flush();
+  const yoNoPago = [...container.querySelectorAll('label')]
+    .find((label) => label.textContent?.includes('Yo no pago'))!
+    .querySelector('input')!;
+  await click(yoNoPago);
+  await click(button(container, 'Agregar suscripción'));
+  await flush();
+  expect(createParticipant).toHaveBeenCalledWith('token', 'Beto');
+  expect(setShareRule).toHaveBeenCalledWith('token', 2, {
+    owner_weight: 0,
+    shares: [{ participant_id: 7, weight: 1 }],
+  });
 });

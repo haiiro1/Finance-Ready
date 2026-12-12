@@ -3,7 +3,9 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type {
   FinancialAccount,
   Subscription,
+  SubscriptionParticipant,
   SubscriptionResponsibility,
+  SubscriptionShareRule,
 } from '@finance-ready/shared-types';
 import { button, change, click, flush, render } from '../test/dom';
 import { SharedPaymentsPanel, ShareRuleSection } from './SharedPayments';
@@ -133,7 +135,11 @@ test('the split rule is edited as parts and saved for future payments', async ()
   await flush();
   expect(container.textContent).toContain('La pagas completa tú');
   await click(button(container, 'Repartir'));
-  await click(container.querySelector('input[type="checkbox"]')!);
+  const checkbox = (text: string) =>
+    [...container.querySelectorAll('label')]
+      .find((label) => label.textContent?.includes(text))!
+      .querySelector('input')!;
+  await click(checkbox('Ana'));
   const weight = [...container.querySelectorAll('input[type="number"]')][1];
   await change(weight, '2');
   await click(button(container, 'Guardar reparto'));
@@ -144,4 +150,42 @@ test('the split rule is edited as parts and saved for future payments', async ()
   });
   expect(onSaved).toHaveBeenCalled();
   expect(container.textContent).toContain('Ana: 2 partes de 3');
+});
+
+test('the owner can stay out of the split when it is only charged to their card', async () => {
+  const ana = { id: 5, alias: 'Ana', archived_at: null } as SubscriptionParticipant;
+  const saved: SubscriptionShareRule = {
+    subscription_id: 1,
+    owner_weight: 0,
+    shares: [{ participant_id: 5, alias: 'Ana', weight: 1 }],
+  };
+  vi.mocked(getShareRule)
+    .mockResolvedValueOnce({ subscription_id: 1, owner_weight: 1, shares: [] })
+    .mockResolvedValue(saved);
+  vi.mocked(listParticipants).mockResolvedValue({ items: [ana] });
+  vi.mocked(setShareRule).mockResolvedValue(saved);
+  const subscription = { id: 1, status: 'active', archived_at: null } as Subscription;
+  const { container } = await render(
+    <ShareRuleSection
+      token="t"
+      subscription={subscription}
+      onSaved={() => undefined}
+      onUnauthorized={unauthorized}
+    />,
+  );
+  await flush();
+  await click(button(container, 'Repartir'));
+  const checkbox = (text: string) =>
+    [...container.querySelectorAll('label')]
+      .find((label) => label.textContent?.includes(text))!
+      .querySelector('input')!;
+  await click(checkbox('Yo no pago'));
+  await click(checkbox('Ana'));
+  await click(button(container, 'Guardar reparto'));
+  await flush();
+  expect(setShareRule).toHaveBeenCalledWith('t', 1, {
+    owner_weight: 0,
+    shares: [{ participant_id: 5, weight: 1 }],
+  });
+  expect(container.textContent).toContain('Tú no pagas');
 });
