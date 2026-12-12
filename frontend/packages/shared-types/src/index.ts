@@ -658,7 +658,8 @@ export type CreateFinancialEventRequest =
   | AccountTransferCreateRequest;
 
 export type ManualFinancialEventUpdateRequest = Partial<
-  Omit<ManualFinancialEventCreateRequest, 'kind'>
+  Omit<ManualFinancialEventCreateRequest, 'kind'> &
+    Pick<AccountTransferCreateRequest, 'source_account_id' | 'target_account_id'>
 >;
 
 export type FinancialEventCorrectionRequest = {

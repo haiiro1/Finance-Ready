@@ -27,6 +27,8 @@ export type FinancialEventFilters = {
   account_id?: number;
   card_id?: number;
   loan_id?: number;
+  /** Only events that move a loan's principal (disbursements, payments and their corrections). */
+  loans_only?: boolean;
   reconciled?: boolean;
   limit?: number;
   cursor?: string;

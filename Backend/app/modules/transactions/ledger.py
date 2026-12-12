@@ -854,6 +854,7 @@ def _event_filter_conditions(
     account_id: int | None,
     card_id: int | None,
     loan_id: int | None,
+    loans_only: bool,
     reconciled: bool | None,
     include_deleted: bool,
 ):
@@ -943,6 +944,12 @@ def _event_filter_conditions(
                 )
             )
         )
+    if loans_only:
+        conditions.append(
+            FinancialEvent.id.in_(
+                select(LoanPosting.event_id).where(LoanPosting.user_id == user_id)
+            )
+        )
     return conditions
 
 
@@ -962,6 +969,7 @@ def list_events(
     reconciled: bool | None,
     include_deleted: bool,
     limit: int,
+    loans_only: bool = False,
     cursor: str | None,
 ) -> EventListResponse:
     filters = {
@@ -974,6 +982,7 @@ def list_events(
         "account_id": account_id,
         "card_id": card_id,
         "loan_id": loan_id,
+        "loans_only": loans_only,
         "reconciled": reconciled,
         "include_deleted": include_deleted,
     }
@@ -988,6 +997,7 @@ def list_events(
         account_id=account_id,
         card_id=card_id,
         loan_id=loan_id,
+        loans_only=loans_only,
         reconciled=reconciled,
         include_deleted=include_deleted,
     )
@@ -1052,6 +1062,7 @@ def transaction_summary(
     account_id: int | None = None,
     card_id: int | None = None,
     loan_id: int | None = None,
+    loans_only: bool = False,
     reconciled: bool | None = None,
 ) -> TransactionSummaryResponse:
     event_conditions = _event_filter_conditions(
@@ -1065,6 +1076,7 @@ def transaction_summary(
         account_id=account_id,
         card_id=card_id,
         loan_id=loan_id,
+        loans_only=loans_only,
         reconciled=reconciled,
         include_deleted=False,
     )
