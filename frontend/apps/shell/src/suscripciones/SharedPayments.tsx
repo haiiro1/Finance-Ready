@@ -7,6 +7,7 @@ import type {
   SubscriptionParticipant,
   SubscriptionResponsibility,
   SubscriptionShareRule,
+  SubscriptionSummary,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { DialogShell } from '../shell/DialogShell';
@@ -33,7 +34,9 @@ import {
   SECONDARY_BUTTON,
   asApiError,
   formatDate,
+  daysBetween,
   localToday,
+  relativeDay,
   splitPreview,
   useIdempotencyKey,
 } from './subscriptionUi';
@@ -46,12 +49,15 @@ export function SharedPaymentsPanel({
   token,
   accounts,
   version,
+  upcoming,
   onUnauthorized,
 }: {
   token: string;
   accounts: FinancialAccount[] | null;
   /** Changes whenever a renewal may have created new responsibilities. */
   version: string;
+  /** Next shared charges, shown while nobody owes anything yet. */
+  upcoming: SubscriptionSummary['upcoming_shared'];
   onUnauthorized: () => void;
 }) {
   const [showSettled, setShowSettled] = useState(false);
@@ -147,11 +153,45 @@ export function SharedPaymentsPanel({
       ) : (
         <>
           {data.items.length === 0 ? (
-            <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">
-              {showSettled
-                ? 'Todavía no hay pagos compartidos registrados.'
-                : 'Nadie te debe nada por ahora.'}
-            </p>
+            <>
+              <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">
+                {showSettled
+                  ? 'Todavía no hay pagos compartidos registrados.'
+                  : upcoming.length
+                    ? 'Nadie te debe nada por ahora. Cuando registres estos cobros, te deberán:'
+                    : 'Nadie te debe nada por ahora.'}
+              </p>
+              {!showSettled && upcoming.length > 0 && (
+                <section aria-label="Próximos cobros compartidos" className="mt-3">
+                  <ul className="divide-y divide-border rounded-lg border border-border">
+                    {upcoming.map((charge) => (
+                      <li
+                        key={charge.subscription_id}
+                        className="flex flex-wrap items-center justify-between gap-3 p-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-foreground">{charge.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            Cobro del {formatDate(charge.due_on, true)},{' '}
+                            {relativeDay(daysBetween(localToday(), charge.due_on))}
+                          </p>
+                        </div>
+                        <p className="text-right text-sm text-foreground">
+                          {charge.parts.map((part) => (
+                            <span key={part.alias} className="block">
+                              {part.alias}{' '}
+                              <span className="font-bold tabular-nums">
+                                {formatMoney(part.amount, charge.currency)}
+                              </span>
+                            </span>
+                          ))}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
           ) : (
             currencies.map((currency) => (
               <section

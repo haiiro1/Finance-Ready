@@ -316,6 +316,9 @@ def test_summary_monthly_cost_my_part_and_owed(client, session):
 
     body = client.get(f"{_SUBS}/summary", headers=auth).json()
     assert body["shared_with"] == {str(music["id"]): 1}
+    [upcoming] = body["upcoming_shared"]
+    assert upcoming["name"] == "Música"
+    assert upcoming["parts"] == [{"alias": "Ana", "amount": "6000"}]
     clp, usd = body["items"]
     assert clp == {
         "currency": "CLP",
@@ -330,4 +333,8 @@ def test_summary_monthly_cost_my_part_and_owed(client, session):
     assert people[0]["subscriptions"] == ["Música"]
     assert people[0]["owes"] == [{"currency": "CLP", "amount": "6000"}]
     other = _user(session, "nosy@example.com")
-    assert client.get(f"{_SUBS}/summary", headers=other).json() == {"items": [], "shared_with": {}}
+    assert client.get(f"{_SUBS}/summary", headers=other).json() == {
+        "items": [],
+        "shared_with": {},
+        "upcoming_shared": [],
+    }

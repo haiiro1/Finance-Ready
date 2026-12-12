@@ -388,6 +388,24 @@ class SubscriptionCostSummary(SQLModel):
         return format(value, "f")
 
 
+class UpcomingSharedPart(SQLModel):
+    alias: str
+    amount: Decimal
+
+    @field_serializer("amount")
+    def serialize_amount(self, value: Decimal) -> str:
+        return format(value, "f")
+
+
+class UpcomingSharedCharge(SQLModel):
+    subscription_id: int
+    name: str
+    currency: str
+    due_on: date
+    parts: list[UpcomingSharedPart]  # what each person will owe once it is paid
+
+
 class SubscriptionSummaryResponse(SQLModel):
     items: list[SubscriptionCostSummary]
     shared_with: dict[int, int]  # subscription id -> people in its current split
+    upcoming_shared: list[UpcomingSharedCharge] = []

@@ -70,7 +70,13 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
     .mockRejectedValueOnce({ status: 503, code: 'x', message: '', field: null })
     .mockResolvedValueOnce({ id: 1, event_id: 9, amount: '1333', responsibility: owed });
   const { container } = await render(
-    <SharedPaymentsPanel token="t" accounts={accounts} version="v" onUnauthorized={unauthorized} />,
+    <SharedPaymentsPanel
+      token="t"
+      accounts={accounts}
+      version="v"
+      upcoming={[]}
+      onUnauthorized={unauthorized}
+    />,
   );
   await flush();
   expect(listResponsibilities).toHaveBeenCalledWith('t', 'pending');
@@ -97,12 +103,45 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   expect(listResponsibilities).toHaveBeenCalledTimes(2);
 });
 
+test('when nobody owes anything, it shows what the next shared charges will leave', async () => {
+  vi.mocked(listParticipants).mockResolvedValue({ items: [] });
+  vi.mocked(listResponsibilities).mockResolvedValue({ items: [] });
+  const upcoming = [
+    {
+      subscription_id: 1,
+      name: 'Netflix',
+      currency: 'CLP' as const,
+      due_on: '2099-01-08',
+      parts: [{ alias: 'Ana', amount: '6995' }],
+    },
+  ];
+  const { container } = await render(
+    <SharedPaymentsPanel
+      token="t"
+      accounts={accounts}
+      version="v"
+      upcoming={upcoming}
+      onUnauthorized={unauthorized}
+    />,
+  );
+  await flush();
+  expect(container.textContent).toContain('te deberán');
+  expect(plain(container.textContent)).toContain('NetflixCobrodel');
+  expect(plain(container.textContent)).toContain('Ana$6.995');
+});
+
 test('adding a person sends only the alias', async () => {
   vi.mocked(listParticipants).mockResolvedValue({ items: [] });
   vi.mocked(listResponsibilities).mockResolvedValue({ items: [] });
   vi.mocked(createParticipant).mockResolvedValue(ana);
   const { container } = await render(
-    <SharedPaymentsPanel token="t" accounts={accounts} version="v" onUnauthorized={unauthorized} />,
+    <SharedPaymentsPanel
+      token="t"
+      accounts={accounts}
+      version="v"
+      upcoming={[]}
+      onUnauthorized={unauthorized}
+    />,
   );
   await flush();
   expect(container.textContent).toContain('Nadie te debe nada');
