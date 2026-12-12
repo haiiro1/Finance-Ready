@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=30, gt=0)
     session_idle_timeout_minutes: int = Field(default=30, gt=0)
     session_absolute_timeout_hours: int = Field(default=8, gt=0)
+    # "Recordarme": the session lasts this long from login, without the short idle timeout.
+    remember_me_session_days: int = Field(default=7, gt=0)
     session_refresh_reuse_grace_seconds: int = Field(default=30, ge=0)
     refresh_cookie_name: str = "finance_ready_refresh"
     csrf_cookie_name: str = "finance_ready_csrf"

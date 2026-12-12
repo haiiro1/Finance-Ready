@@ -57,9 +57,14 @@ def _resolve_current_auth(
     if absolute_expires_at.tzinfo is None:
         absolute_expires_at = absolute_expires_at.replace(tzinfo=timezone.utc)
     auth_session.last_activity_at = now
-    auth_session.expires_at = min(
-        now + timedelta(minutes=settings.session_idle_timeout_minutes),
-        absolute_expires_at,
+    # Remembered sessions keep their absolute limit; others slide the short idle timeout.
+    auth_session.expires_at = (
+        absolute_expires_at
+        if auth_session.persistent
+        else min(
+            now + timedelta(minutes=settings.session_idle_timeout_minutes),
+            absolute_expires_at,
+        )
     )
     session.add(auth_session)
     session.commit()
