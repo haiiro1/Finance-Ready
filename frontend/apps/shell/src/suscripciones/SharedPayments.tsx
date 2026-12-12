@@ -62,6 +62,7 @@ export function SharedPaymentsPanel({
     >();
   const [reimbursing, setReimbursing] = useState<SubscriptionResponsibility | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [people, setPeople] = useState<{ message: string | null } | null>(null);
   const key = `${version}:${showSettled}:${attempt}`;
   const loading = state?.key !== key;
 
@@ -92,27 +93,37 @@ export function SharedPaymentsPanel({
 
   const reload = () => setAttempt((value) => value + 1);
   const data = loading ? null : (state?.data ?? null);
+  // Kept while reloading so the people dialog doesn't flicker.
+  const participants = state?.data?.participants ?? [];
   const currencies = [...new Set((data?.items ?? []).map((item) => item.currency))].sort();
 
   return (
     <Card className="p-4 sm:p-5" aria-busy={loading}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-foreground">Pagos compartidos</h3>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            Lo que otras personas te deben por suscripciones que pagas tú. Se calcula al registrar
-            cada pago según el reparto de la suscripción.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Lo que te deben por suscripciones que pagas tú.
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-foreground">
-          <input
-            type="checkbox"
-            checked={showSettled}
-            onChange={(event) => setShowSettled(event.target.checked)}
-            className="h-4 w-4 rounded border-input"
-          />
-          Incluir saldadas
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={showSettled}
+              onChange={(event) => setShowSettled(event.target.checked)}
+              className="h-4 w-4 rounded border-input"
+            />
+            Ver saldadas
+          </label>
+          <button
+            type="button"
+            onClick={() => setPeople({ message: null })}
+            className={SECONDARY_BUTTON}
+          >
+            Personas{participants.length ? ` (${participants.length})` : ''}
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -139,8 +150,7 @@ export function SharedPaymentsPanel({
             <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">
               {showSettled
                 ? 'Todavía no hay pagos compartidos registrados.'
-                : 'Nadie te debe nada por ahora.'}{' '}
-              Para repartir una suscripción, ábrela y usa "Repartir".
+                : 'Nadie te debe nada por ahora.'}
             </p>
           ) : (
             currencies.map((currency) => (
@@ -167,16 +177,33 @@ export function SharedPaymentsPanel({
               </section>
             ))
           )}
+        </>
+      )}
+
+      {people && (
+        <DialogShell
+          title="Personas"
+          description="Solo un nombre para reconocerlas. No reciben acceso ni avisos."
+          onClose={() => setPeople(null)}
+        >
+          {people.message && (
+            <p
+              role="status"
+              className="mb-3 text-sm font-medium text-emerald-700 dark:text-emerald-300"
+            >
+              {people.message}
+            </p>
+          )}
           <ParticipantsEditor
             token={token}
-            participants={data.participants}
+            participants={participants}
             onChanged={(message) => {
-              setFeedback(message);
+              setPeople({ message });
               reload();
             }}
             onUnauthorized={onUnauthorized}
           />
-        </>
+        </DialogShell>
       )}
 
       {reimbursing && (
@@ -252,7 +279,6 @@ function ParticipantsEditor({
   onChanged: (message: string) => void;
   onUnauthorized: () => void;
 }) {
-  const inputId = useId();
   const [editing, setEditing] = useState<{ id: number; alias: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -275,15 +301,9 @@ function ParticipantsEditor({
   };
 
   return (
-    <section className="mt-5 border-t border-border pt-4" aria-labelledby={`${inputId}-title`}>
-      <h4 id={`${inputId}-title`} className="text-xs font-bold text-foreground">
-        Personas con las que compartes{participants.length ? ` (${participants.length})` : ''}
-      </h4>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Solo un nombre para reconocerlas. No reciben acceso ni avisos.
-      </p>
+    <section aria-label="Personas con las que compartes">
       {participants.length > 0 && (
-        <ul className="mt-3 flex flex-col gap-2">
+        <ul className="flex flex-col gap-3">
           {participants.map((person, index) =>
             editing?.id === person.id ? (
               <li key={person.id}>
