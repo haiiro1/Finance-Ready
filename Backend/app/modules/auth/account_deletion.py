@@ -22,7 +22,14 @@ from app.modules.loans.models import (
     LoanScheduleRevision,
 )
 from app.modules.settings.models import FinancialAuditEvent, FinancialPreferences
-from app.modules.subscriptions.models import FinancialSubscription, SubscriptionRenewal
+from app.modules.subscriptions.models import (
+    FinancialSubscription,
+    SubscriptionParticipant,
+    SubscriptionReimbursement,
+    SubscriptionRenewal,
+    SubscriptionResponsibility,
+    SubscriptionShare,
+)
 from app.modules.transactions.models import (
     AccountPosting,
     CardPosting,
@@ -37,6 +44,9 @@ logger = logging.getLogger(__name__)
 ACCOUNT_DELETION_GRACE_DAYS = 14
 
 _USER_OWNED_DELETE_ORDER = (
+    SubscriptionReimbursement,
+    SubscriptionResponsibility,
+    SubscriptionShare,
     SubscriptionRenewal,
     LoanScheduleRevision,
     LoanPosting,
@@ -48,6 +58,7 @@ _USER_OWNED_DELETE_ORDER = (
     CardCurrencyBook,
     FinancialEvent,
     FinancialSubscription,
+    SubscriptionParticipant,
     FinancialCard,
     LoanObligation,
     FinancialAccount,

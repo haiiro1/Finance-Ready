@@ -119,6 +119,7 @@ class SubscriptionResponse(SQLModel):
     account_id: int | None
     card_id: int | None
     category_id: int | None
+    owner_weight: int
     paid_renewal_count: int
     last_paid_on: date | None
     paused_at: datetime | None
@@ -215,3 +216,146 @@ class RenewalSkipRequest(SQLModel):
 class RenewalActionResponse(SQLModel):
     renewal: RenewalResponse
     subscription: SubscriptionResponse
+
+
+class ParticipantCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    alias: str
+
+    @field_validator("alias")
+    @classmethod
+    def validate_alias(cls, value: str) -> str:
+        return clean_text(value, "alias", 60)
+
+
+class ParticipantResponse(SQLModel):
+    id: int
+    alias: str
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime | None
+
+
+class ParticipantListResponse(SQLModel):
+    items: list[ParticipantResponse]
+
+
+class ShareItem(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    participant_id: int
+    weight: int = 1
+
+    @field_validator("weight")
+    @classmethod
+    def validate_weight(cls, value: int) -> int:
+        if not 1 <= value <= 100:
+            raise ValueError("weight must be between 1 and 100")
+        return value
+
+
+class ShareRuleUpdate(SQLModel):
+    """Split rule for future paid renewals. An empty list means the user pays it all."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    owner_weight: int = 1
+    shares: list[ShareItem]
+
+    @field_validator("owner_weight")
+    @classmethod
+    def validate_owner_weight(cls, value: int) -> int:
+        if not 0 <= value <= 100:
+            raise ValueError("owner_weight must be between 0 and 100")
+        return value
+
+    @model_validator(mode="after")
+    def validate_shares(self) -> "ShareRuleUpdate":
+        ids = [item.participant_id for item in self.shares]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each participant can appear only once")
+        if len(ids) > 20:
+            raise ValueError("At most 20 participants")
+        if self.owner_weight == 0 and not ids:
+            raise ValueError("Someone has to pay the subscription")
+        return self
+
+
+class ShareResponse(SQLModel):
+    participant_id: int
+    alias: str
+    weight: int
+
+
+class ShareRuleResponse(SQLModel):
+    subscription_id: int
+    owner_weight: int
+    shares: list[ShareResponse]
+
+
+class ResponsibilityStatus(str, Enum):
+    pending = "pending"
+    settled = "settled"
+
+
+class ResponsibilityResponse(SQLModel):
+    id: int
+    subscription_id: int
+    subscription_name: str
+    renewal_id: int
+    due_on: date
+    participant_id: int
+    participant_alias: str
+    amount: Decimal
+    reimbursed_amount: Decimal
+    pending_amount: Decimal
+    currency: str
+    status: ResponsibilityStatus
+    created_at: datetime
+
+    @field_serializer("amount", "reimbursed_amount", "pending_amount")
+    def serialize_amounts(self, value: Decimal) -> str:
+        return _money(value)
+
+
+class ResponsibilityListResponse(SQLModel):
+    items: list[ResponsibilityResponse]
+
+
+class ReimbursementCreate(SQLModel):
+    """Money the participant paid back into one of the user's accounts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int
+    amount: Decimal
+    occurred_on: date
+    idempotency_key: str
+    description: str | None = None
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal:
+        return parse_money(value, "amount")
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def validate_key(cls, value: str) -> str:
+        return clean_text(value, "idempotency_key", 120)
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str | None) -> str | None:
+        return clean_text(value, "description", 200) if value is not None else None
+
+
+class ReimbursementResponse(SQLModel):
+    id: int
+    event_id: int
+    amount: Decimal
+    responsibility: ResponsibilityResponse
+
+    @field_serializer("amount")
+    def serialize_amount(self, value: Decimal) -> str:
+        return _money(value)
