@@ -1,958 +1,1512 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SVGProps } from 'react';
-import { useNavigate } from 'react-router-dom';
-import type { CurrencyCode } from '@finance-ready/shared-types';
-import { Card } from '@finance-ready/ui-kit';
-import { formatMoneyInput, normalizeMoneyInput, reformatMoneyInput } from '../transactions/money';
-import {
-  DEMO_METRICS,
-  DEMO_SUBSCRIPTIONS,
-  DEMO_RENEWALS,
-  DEMO_RECURRENCES,
-  DEMO_PARTICIPANTS,
-  DEMO_SHARED_PAYMENTS,
-} from './subscriptionDemoData';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { FormEvent, ReactNode, SVGProps } from 'react';
 import type {
-  DemoMetric,
-  DemoSubscription,
-  DemoRenewal,
-  DemoRecurrence,
-  DemoParticipantSummary,
-  DemoSharedPayment,
-  SubscriptionStatus,
-  PaymentStatus,
-  RenewalType,
-  Frequency,
-  BalanceStatus,
-} from './subscriptionDemoData';
+  CurrencyCode,
+  FinancialAccount,
+  FinancialCard,
+  FinancialCategory,
+  FinancialEvent,
+  RenewalPayRequest,
+  Subscription,
+  SubscriptionCreate,
+  SubscriptionFrequency,
+  SubscriptionRenewalList,
+} from '@finance-ready/shared-types';
+import { Card } from '@finance-ready/ui-kit';
+import { useAuth } from '../auth/useAuth';
+import { listAllAccounts } from '../banks/banksApi';
+import { listAllCards } from '../cards/cardsApi';
+import { DialogShell } from '../shell/DialogShell';
+import {
+  changeSubscriptionStatus,
+  createSubscription,
+  listRenewals,
+  listSubscriptions,
+  payRenewal,
+  skipRenewal,
+  updateSubscription,
+} from '../subscriptions/subscriptionsApi';
+import type { SubscriptionAction } from '../subscriptions/subscriptionsApi';
+import { listAllCategories } from '../transactions/categoriesApi';
+import {
+  canonicalMoney,
+  formatCanonicalMoneyInput,
+  formatMoney,
+  formatMoneyInput,
+} from '../transactions/money';
+import { NewCategoryInline } from '../transactions/NewCategoryInline';
+import { listFinancialEvents } from '../transactions/transactionsApi';
+import type { TransactionsApiError } from '../transactions/transactionsApi';
+import { errorMessage, frequencyLabel } from '../subscriptions/subscriptionText';
 
-type TabId = 'overview' | 'recurrences' | 'renewals' | 'participants' | 'shared' | 'empty';
-type PaymentFilter = 'todos' | 'pendientes' | 'pagados';
+type Filter = 'active' | 'paused' | 'cancelled' | 'all';
 
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'overview', label: 'Resumen' },
-  { id: 'recurrences', label: 'Recurrencias' },
-  { id: 'renewals', label: 'Renovaciones' },
-  { id: 'participants', label: 'Participantes' },
-  { id: 'shared', label: 'Pagos compartidos' },
-  { id: 'empty', label: 'Estado inicial' },
+const FILTERS: Array<{ value: Filter; label: string }> = [
+  { value: 'active', label: 'Activas' },
+  { value: 'paused', label: 'Pausadas' },
+  { value: 'cancelled', label: 'Canceladas' },
+  { value: 'all', label: 'Todas' },
 ];
 
-export function SuscripcionesPage() {
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
-  const [modalOpen, setModalOpen] = useState(false);
-  const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
-  const triggerRef = useRef<HTMLButtonElement>(null);
+const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
 
-  const closeModal = useCallback(() => {
-    setModalOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus());
-  }, []);
+type References = {
+  accounts: FinancialAccount[];
+  cards: FinancialCard[];
+  categories: FinancialCategory[];
+};
 
-  function handleTabKeyDown(e: React.KeyboardEvent, id: TabId) {
-    const ids = TABS.map((t) => t.id);
-    const idx = ids.indexOf(id);
-    let next: TabId | undefined;
-    if (e.key === 'ArrowRight') next = ids[idx + 1] ?? ids[0];
-    if (e.key === 'ArrowLeft') next = ids[idx - 1] ?? ids[ids.length - 1];
-    if (e.key === 'Home') next = ids[0];
-    if (e.key === 'End') next = ids[ids.length - 1];
-    if (next) {
-      e.preventDefault();
-      setActiveTab(next);
-      tabRefs.current[next]?.focus();
-    }
+type ListState = {
+  key: string;
+  items: Subscription[];
+  nextCursor: string | null;
+  error: string | null;
+};
+
+const INPUT_CLASS =
+  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
+const SECONDARY_BUTTON =
+  'inline-flex h-10 items-center justify-center rounded-lg border border-input px-3.5 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
+const PRIMARY_BUTTON =
+  'inline-flex h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
+
+function asApiError(error: unknown): TransactionsApiError {
+  if (error !== null && typeof error === 'object' && 'code' in error) {
+    return error as TransactionsApiError;
   }
-
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Breadcrumb */}
-      <p className="text-sm text-muted-foreground">
-        Suscripciones <span className="mx-1">›</span> Resumen
-      </p>
-
-      {/* Hero */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-semibold text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" />
-            Próximo módulo
-          </span>
-          <h2 className="mt-2 text-2xl font-bold text-foreground">Suscripciones</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Recurrencias, próximas renovaciones, participantes y pagos compartidos.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            disabled
-            title="Próximamente"
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-input bg-background px-4 text-sm font-bold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Generar cobros
-          </button>
-          <button
-            ref={triggerRef}
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            + Nueva suscripción
-          </button>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div
-        role="tablist"
-        aria-label="Secciones de suscripciones"
-        className="flex overflow-x-auto rounded-xl border bg-card p-1"
-      >
-        {TABS.map(({ id, label }) => (
-          <button
-            key={id}
-            ref={(el) => {
-              if (el) tabRefs.current[id] = el;
-            }}
-            role="tab"
-            id={`tab-sus-${id}`}
-            aria-selected={activeTab === id}
-            aria-controls={`panel-sus-${id}`}
-            tabIndex={activeTab === id ? 0 : -1}
-            onClick={() => setActiveTab(id)}
-            onKeyDown={(e) => handleTabKeyDown(e, id)}
-            className={[
-              'flex-none rounded-lg px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              activeTab === id
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground',
-            ].join(' ')}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Panels */}
-      <div
-        id="panel-sus-overview"
-        role="tabpanel"
-        aria-labelledby="tab-sus-overview"
-        hidden={activeTab !== 'overview'}
-      >
-        <OverviewPanel onNewSubscription={() => setModalOpen(true)} />
-      </div>
-
-      <div
-        id="panel-sus-recurrences"
-        role="tabpanel"
-        aria-labelledby="tab-sus-recurrences"
-        hidden={activeTab !== 'recurrences'}
-      >
-        <RecurrencesPanel />
-      </div>
-
-      <div
-        id="panel-sus-renewals"
-        role="tabpanel"
-        aria-labelledby="tab-sus-renewals"
-        hidden={activeTab !== 'renewals'}
-      >
-        <RenewalsPanel />
-      </div>
-
-      <div
-        id="panel-sus-participants"
-        role="tabpanel"
-        aria-labelledby="tab-sus-participants"
-        hidden={activeTab !== 'participants'}
-      >
-        <ParticipantsPanel />
-      </div>
-
-      <div
-        id="panel-sus-shared"
-        role="tabpanel"
-        aria-labelledby="tab-sus-shared"
-        hidden={activeTab !== 'shared'}
-      >
-        <SharedPaymentsPanel />
-      </div>
-
-      <div
-        id="panel-sus-empty"
-        role="tabpanel"
-        aria-labelledby="tab-sus-empty"
-        hidden={activeTab !== 'empty'}
-      >
-        <EmptyStatePanel onNewSubscription={() => setModalOpen(true)} />
-      </div>
-
-      {modalOpen && <NuevaSuscripcionModal onClose={closeModal} />}
-    </div>
-  );
+  return { status: null, code: 'unexpected_error', message: '', field: null };
 }
 
-// ── Panels ──
-
-function OverviewPanel({ onNewSubscription }: { onNewSubscription: () => void }) {
-  void onNewSubscription;
-  const activeSubscriptions = DEMO_SUBSCRIPTIONS.filter((s) => s.status === 'activa');
-  const upcomingRenewals = DEMO_RENEWALS.slice(0, 3);
-
-  return (
-    <div className="flex flex-col gap-6">
-      <DemoBanner />
-
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        {DEMO_METRICS.map((m) => (
-          <MetricCard key={m.label} metric={m} />
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        {/* Suscripciones activas */}
-        <Card className="p-4 lg:p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-bold text-foreground">Suscripciones activas</h3>
-            <span className="text-xs text-muted-foreground">
-              {activeSubscriptions.length} de {DEMO_SUBSCRIPTIONS.length}
-            </span>
-          </div>
-          <div className="flex flex-col gap-3">
-            {activeSubscriptions.map((sub) => (
-              <SubscriptionItem key={sub.id} sub={sub} />
-            ))}
-          </div>
-        </Card>
-
-        {/* Próximas renovaciones */}
-        <Card className="p-4 lg:p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-bold text-foreground">Próximas renovaciones</h3>
-            <span className="text-xs text-muted-foreground">3 de {DEMO_RENEWALS.length}</span>
-          </div>
-          <div className="flex flex-col gap-3">
-            {upcomingRenewals.map((r) => (
-              <RenewalItem key={r.id} renewal={r} />
-            ))}
-          </div>
-        </Card>
-      </div>
-    </div>
-  );
+function createKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function RecurrencesPanel() {
-  return (
-    <div className="flex flex-col gap-4">
-      <DemoBanner />
-
-      <Card className="overflow-hidden p-0">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[700px] text-sm">
-            <thead>
-              <tr className="border-b bg-muted/40">
-                {[
-                  'Servicio',
-                  'Frecuencia',
-                  'Monto',
-                  'Pagador',
-                  'Participantes',
-                  'Próxima fecha',
-                  'Estado',
-                  'Acción',
-                ].map((h, i) => (
-                  <th
-                    key={h}
-                    className={`px-4 py-3 text-xs font-bold text-muted-foreground ${
-                      i === 2 ? 'text-right' : i === 4 ? 'text-center' : 'text-left'
-                    }`}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {DEMO_RECURRENCES.map((rec, i) => (
-                <RecurrenceRow key={rec.id} rec={rec} striped={i % 2 === 1} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      <InfoNote>
-        Una suscripción pausada conserva su configuración pero no genera nuevas obligaciones. Una
-        cancelada cierra el ciclo.
-      </InfoNote>
-    </div>
-  );
+/** Same intent keeps the same idempotency key, so a retry after a lost response is not duplicated. */
+function useIdempotencyKey() {
+  const attempt = useRef<{ fingerprint: string; key: string } | null>(null);
+  return (payload: unknown) => {
+    const fingerprint = JSON.stringify(payload);
+    if (attempt.current?.fingerprint !== fingerprint) {
+      attempt.current = { fingerprint, key: createKey() };
+    }
+    return attempt.current.key;
+  };
 }
 
-function RenewalsPanel() {
-  return (
-    <div className="flex flex-col gap-4">
-      <DemoBanner />
-
-      {/* Leyenda de tipos */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-1.5">
-          <RenewalTypePill type="renovacion" />
-          <span className="text-xs text-muted-foreground">Pago al proveedor</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <RenewalTypePill type="cobro" />
-          <span className="text-xs text-muted-foreground">Cobro a participantes</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <RenewalTypePill type="confirmacion" />
-          <span className="text-xs text-muted-foreground">Confirmación de pago</span>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-3">
-        {DEMO_RENEWALS.map((r) => (
-          <RenewalItem key={r.id} renewal={r} />
-        ))}
-      </div>
-
-      <InfoNote>
-        La renovación con el proveedor y el cobro a participantes son eventos distintos. Un pago de
-        participante solo cambia a Pagado con evidencia o confirmación real.
-      </InfoNote>
-    </div>
-  );
+function formatDate(value: string, withYear = false): string {
+  const date = new Date(`${value}T12:00:00`);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat('es-CL', {
+    day: 'numeric',
+    month: 'short',
+    ...(withYear || !sameYear ? { year: 'numeric' } : {}),
+  }).format(date);
 }
 
-function ParticipantsPanel() {
-  return (
-    <div className="flex flex-col gap-4">
-      <DemoBanner />
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {DEMO_PARTICIPANTS.map((p) => (
-          <ParticipantCard key={p.id} participant={p} />
-        ))}
-      </div>
-
-      <InfoNote>
-        Un pagador puede tener saldos por cobrar a otros participantes. El saldo refleja compromisos
-        pendientes, no dinero disponible.
-      </InfoNote>
-    </div>
-  );
+function localToday(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
 }
 
-function SharedPaymentsPanel() {
-  const [filter, setFilter] = useState<PaymentFilter>('todos');
-
-  const filtered = DEMO_SHARED_PAYMENTS.filter((p) => {
-    if (filter === 'pendientes') return p.status === 'pendiente';
-    if (filter === 'pagados') return p.status === 'pagado';
-    return true;
-  });
-
-  return (
-    <div className="flex flex-col gap-4">
-      <DemoBanner />
-
-      {/* Filtro */}
-      <div className="flex items-center gap-1.5 rounded-lg border bg-card p-1 w-fit">
-        {(['todos', 'pendientes', 'pagados'] as PaymentFilter[]).map((f) => (
-          <button
-            key={f}
-            type="button"
-            onClick={() => setFilter(f)}
-            className={[
-              'rounded-md px-3 py-1.5 text-sm font-semibold capitalize transition-colors',
-              filter === f
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground',
-            ].join(' ')}
-          >
-            {f.charAt(0).toUpperCase() + f.slice(1)}
-          </button>
-        ))}
-      </div>
-
-      <Card className="overflow-hidden p-0">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[580px] text-sm">
-            <thead>
-              <tr className="border-b bg-muted/40">
-                {['Participante', 'Servicio', 'Monto', 'Fecha límite', 'Estado', 'Acción'].map(
-                  (h, i) => (
-                    <th
-                      key={h}
-                      className={`px-4 py-3 text-xs font-bold text-muted-foreground ${
-                        i === 2 ? 'text-right' : 'text-left'
-                      }`}
-                    >
-                      {h}
-                    </th>
-                  ),
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                    Sin registros para este filtro.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((p, i) => (
-                  <SharedPaymentRow key={p.id} payment={p} striped={i % 2 === 1} />
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      <InfoNote>
-        Recordar y Ver comprobante estarán disponibles cuando exista integración real. Un pago no
-        cambia a Pagado sin evidencia o confirmación funcional.
-      </InfoNote>
-    </div>
-  );
+function instrumentLabel(subscription: Subscription, references: References | null): string {
+  if (subscription.account_id) {
+    return (
+      references?.accounts.find((item) => item.id === subscription.account_id)?.name ?? 'Cuenta'
+    );
+  }
+  if (subscription.card_id) {
+    const card = references?.cards.find((item) => item.id === subscription.card_id);
+    if (!card) return 'Tarjeta';
+    return card.last_four ? `${card.alias} •••• ${card.last_four}` : card.alias;
+  }
+  return 'Sin medio de pago';
 }
 
-function EmptyStatePanel({ onNewSubscription }: { onNewSubscription: () => void }) {
-  const navigate = useNavigate();
-  return (
-    <Card className="p-8 sm:p-12">
-      <div className="mx-auto flex max-w-md flex-col items-center gap-5 text-center">
-        <div className="grid h-16 w-16 place-items-center rounded-full bg-muted">
-          <SubscriptionIcon className="h-8 w-8 text-muted-foreground/50" />
-        </div>
-        <div>
-          <h3 className="text-lg font-bold text-foreground">
-            Empieza registrando tu primera suscripción
-          </h3>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Agrega recurrencias para revisar fechas, costos, participantes y pagos compartidos.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="h-9 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
-          >
-            Ir al Dashboard
-          </button>
-          <button
-            type="button"
-            onClick={onNewSubscription}
-            className="h-9 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            + Nueva suscripción
-          </button>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-// ── Modal ──
-
-function NuevaSuscripcionModal({ onClose }: { onClose: () => void }) {
-  const firstInputRef = useRef<HTMLInputElement>(null);
-  const [currency, setCurrency] = useState<CurrencyCode>('CLP');
-  const [amount, setAmount] = useState('');
+export function SuscripcionesPage() {
+  const { token, logout } = useAuth();
+  const [filter, setFilter] = useState<Filter>('active');
+  const [reload, setReload] = useState(0);
+  const [list, setList] = useState<ListState | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [references, setReferences] = useState<References | null>(null);
+  const [referencesError, setReferencesError] = useState(false);
+  const [referencesAttempt, setReferencesAttempt] = useState(0);
+  const [creating, setCreating] = useState(false);
+  // Kept apart from the list so the dialog stays open when a change moves it out of the filter.
+  const [selected, setSelected] = useState<Subscription | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const createTriggerRef = useRef<HTMLButtonElement>(null);
+  const requestKey = `${filter}:${reload}`;
+  const loading = list?.key !== requestKey;
 
   useEffect(() => {
-    firstInputRef.current?.focus();
-    document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
+    if (!token) return;
+    let active = true;
+    const key = `${filter}:${reload}`;
+    listSubscriptions(token, {
+      status: filter === 'all' ? undefined : filter,
+      include_archived: filter === 'all',
+      limit: 100,
+    })
+      .then((response) => {
+        if (active) {
+          setList({ key, items: response.items, nextCursor: response.next_cursor, error: null });
+        }
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        const error = asApiError(caught);
+        if (error.status === 401) return logout();
+        setList({ key, items: [], nextCursor: null, error: errorMessage(error) });
+      });
     return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
+      active = false;
     };
-  }, [onClose]);
+  }, [token, filter, reload, logout]);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    Promise.all([listAllAccounts(token), listAllCards(token), listAllCategories(token)])
+      .then(([accounts, cards, categories]) => {
+        if (!active) return;
+        setReferences({
+          accounts: accounts.filter((item) => !item.archived_at),
+          cards: cards.filter((item) => !item.archived_at),
+          categories: categories.filter((item) => item.type === 'expense' && !item.deleted_at),
+        });
+        setReferencesError(false);
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        if (asApiError(caught).status === 401) return logout();
+        setReferencesError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, referencesAttempt, logout]);
+
+  const items = loading ? [] : (list?.items ?? []);
+
+  const replaceItem = (updated: Subscription) => {
+    setList((current) => {
+      if (!current) return current;
+      const hidden =
+        filter !== 'all' && (Boolean(updated.archived_at) || updated.status !== filter);
+      return {
+        ...current,
+        items: hidden
+          ? current.items.filter((item) => item.id !== updated.id)
+          : current.items.map((item) => (item.id === updated.id ? updated : item)),
+      };
+    });
+  };
+
+  const loadMore = async () => {
+    if (!token || !list?.nextCursor) return;
+    setLoadingMore(true);
+    try {
+      const response = await listSubscriptions(token, {
+        status: filter === 'all' ? undefined : filter,
+        include_archived: filter === 'all',
+        limit: 100,
+        cursor: list.nextCursor,
+      });
+      setList((current) =>
+        current
+          ? {
+              ...current,
+              items: [...current.items, ...response.items],
+              nextCursor: response.next_cursor,
+            }
+          : current,
+      );
+    } catch (caught) {
+      const error = asApiError(caught);
+      if (error.status === 401) return logout();
+      setFeedback(errorMessage(error));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-[2px]"
-      aria-modal="true"
-      role="dialog"
-      aria-labelledby="modal-sus-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-md rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-2xl shadow-black/30">
-        {/* Cabecera */}
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <h2 id="modal-sus-title" className="text-lg font-bold text-popover-foreground">
-              Nueva suscripción
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Vista previa del formulario — no guarda información real.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="Cerrar"
-          >
+    <div className="flex flex-col gap-6 pb-20 sm:pb-0">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-2xl font-bold text-foreground">Suscripciones</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Lo que pagas cada semana, mes o año. Un cobro llega a Finanzas solo cuando lo registras.
+          </p>
+        </div>
+        {/* Fixed at the bottom on mobile, like Finanzas, so adding stays one tap away. */}
+        <button
+          ref={createTriggerRef}
+          type="button"
+          onClick={() => setCreating(true)}
+          disabled={!references}
+          className="fixed inset-x-4 bottom-4 z-30 flex h-12 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:static sm:h-10 sm:shrink-0 sm:shadow-none"
+        >
+          Nueva suscripción
+        </button>
+      </div>
+
+      {feedback && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-800 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300"
+        >
+          <span>{feedback}</span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Cerrar mensaje">
             <XIcon className="h-4 w-4" />
           </button>
         </div>
+      )}
 
-        {/* Aviso preview */}
-        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-          Formulario de vista previa — los datos no se guardan en esta versión.
+      {referencesError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+        >
+          <p>No pudimos cargar tus cuentas, tarjetas y categorías.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setReferencesError(false);
+              setReferencesAttempt((value) => value + 1);
+            }}
+            className="mt-2 font-bold underline"
+          >
+            Reintentar
+          </button>
         </div>
+      )}
 
-        {/* Formulario */}
-        <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="sus-servicio" className="text-xs font-bold text-popover-foreground">
-              Servicio
-            </label>
-            <input
-              ref={firstInputRef}
-              id="sus-servicio"
-              type="text"
-              placeholder="Ej: Streaming, Gym, Nube..."
-              className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
+      {filter === 'active' && !loading && !list?.error && items.length > 0 && (
+        <NextChargeSummary items={items} references={references} onOpen={setSelected} />
+      )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="sus-frecuencia" className="text-xs font-bold text-popover-foreground">
-                Frecuencia
-              </label>
-              <select
-                id="sus-frecuencia"
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <option value="mensual">Mensual</option>
-                <option value="anual">Anual</option>
-                <option value="trimestral">Trimestral</option>
-                <option value="semestral">Semestral</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="sus-moneda" className="text-xs font-bold text-popover-foreground">
-                Moneda
-              </label>
-              <select
-                id="sus-moneda"
-                value={currency}
-                onChange={(event) => {
-                  const nextCurrency = event.target.value as CurrencyCode;
-                  setAmount((current) => reformatMoneyInput(current, currency, nextCurrency));
-                  setCurrency(nextCurrency);
-                }}
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <option value="CLP">CLP</option>
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="sus-monto" className="text-xs font-bold text-popover-foreground">
-              Monto
-            </label>
-            <input
-              id="sus-monto"
-              type="text"
-              value={amount}
-              onChange={(event) => setAmount(formatMoneyInput(event.target.value, currency))}
-              onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
-              inputMode="decimal"
-              placeholder={currency === 'CLP' ? 'Ej: 15.990' : 'Ej: 1.250,50'}
-              className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="sus-renovacion" className="text-xs font-bold text-popover-foreground">
-              Próxima renovación
-            </label>
-            <input
-              id="sus-renovacion"
-              type="date"
-              className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm [color-scheme:light] dark:[color-scheme:dark] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="sus-participantes"
-              className="text-xs font-bold text-popover-foreground"
+      <div
+        role="group"
+        aria-label="Filtrar suscripciones"
+        className="flex max-w-full gap-2 overflow-x-auto pb-1 sm:pb-0"
+      >
+        {FILTERS.map((option) => {
+          const pressed = filter === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={pressed}
+              onClick={() => setFilter(option.value)}
+              className={`inline-flex h-9 shrink-0 items-center rounded-full border px-3.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                pressed
+                  ? 'border-primary bg-primary/10 text-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
+              }`}
             >
-              Participantes
-            </label>
-            <select
-              id="sus-participantes"
-              multiple
-              size={3}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="demo01">Demo01</option>
-              <option value="demo02">Demo02</option>
-              <option value="demo03">Demo03</option>
-              <option value="demo04">Demo04</option>
-            </select>
-            <p className="text-[11px] text-muted-foreground">
-              Selección demo. Los participantes serán una colección tipada con roles definidos.
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <Card className="overflow-hidden p-0">
+        {loading ? (
+          <div
+            aria-busy="true"
+            aria-label="Cargando suscripciones"
+            className="divide-y divide-border"
+          >
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+                <div className="h-10 w-10 animate-pulse rounded-full bg-muted" />
+                <div className="flex-1">
+                  <div className="h-4 w-40 animate-pulse rounded bg-muted" />
+                  <div className="mt-2 h-3 w-24 animate-pulse rounded bg-muted" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : list?.error ? (
+          <div role="alert" className="p-5">
+            <p className="text-sm font-semibold text-foreground">
+              No pudimos cargar tus suscripciones.
             </p>
-          </div>
-
-          <div className="mt-2 flex justify-end gap-2">
+            <p className="mt-1 text-xs text-muted-foreground">{list.error}</p>
             <button
               type="button"
-              onClick={onClose}
-              className="h-9 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => setReload((value) => value + 1)}
+              className={`mt-3 ${SECONDARY_BUTTON}`}
             >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled
-              title="Sin integración disponible aún"
-              className="h-9 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Guardar
+              Reintentar
             </button>
           </div>
-        </form>
-      </div>
+        ) : items.length === 0 ? (
+          <div className="p-8 text-center">
+            <p className="text-sm font-semibold text-foreground">
+              {filter === 'active'
+                ? 'Aún no tienes suscripciones activas'
+                : filter === 'paused'
+                  ? 'No tienes suscripciones pausadas'
+                  : filter === 'cancelled'
+                    ? 'No tienes suscripciones canceladas'
+                    : 'Aún no tienes suscripciones'}
+            </p>
+            {(filter === 'active' || filter === 'all') && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                Agrega tus servicios para ver cuándo se cobra cada uno.
+              </p>
+            )}
+          </div>
+        ) : (
+          <ul className="divide-y divide-border">
+            {items.map((item) => (
+              <li key={item.id}>
+                <SubscriptionRow
+                  subscription={item}
+                  references={references}
+                  onOpen={() => setSelected(item)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {!loading && list?.nextCursor && (
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="flex h-11 w-full items-center justify-center border-t border-border text-sm font-semibold text-primary hover:bg-muted/50 disabled:opacity-60"
+          >
+            {loadingMore ? 'Cargando…' : 'Cargar más'}
+          </button>
+        )}
+      </Card>
+
+      <Card className="p-4 sm:p-5">
+        <h3 className="text-sm font-semibold text-foreground">Pagos compartidos</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Pronto podrás repartir una suscripción con otras personas y llevar la cuenta de lo que te
+          deben. Por ahora cada suscripción es solo tuya.
+        </p>
+      </Card>
+
+      {creating && references && token && (
+        <SubscriptionFormDialog
+          token={token}
+          references={references}
+          onReferencesChange={setReferences}
+          onClose={() => {
+            setCreating(false);
+            requestAnimationFrame(() => createTriggerRef.current?.focus());
+          }}
+          onSaved={(saved) => {
+            setCreating(false);
+            setFeedback(`Agregaste ${saved.name}.`);
+            setReload((value) => value + 1);
+          }}
+          onUnauthorized={logout}
+        />
+      )}
+
+      {selected && token && (
+        <SubscriptionDialog
+          key={selected.id}
+          token={token}
+          subscription={selected}
+          references={references}
+          onReferencesChange={setReferences}
+          onClose={() => setSelected(null)}
+          onChanged={(updated, message) => {
+            replaceItem(updated);
+            setSelected(updated);
+            if (message) setFeedback(message);
+          }}
+          onUnauthorized={logout}
+        />
+      )}
     </div>
   );
 }
 
-// ── Sub-componentes ──
-
-function MetricCard({ metric }: { metric: DemoMetric }) {
+function NextChargeSummary({
+  items,
+  references,
+  onOpen,
+}: {
+  items: Subscription[];
+  references: References | null;
+  onOpen: (subscription: Subscription) => void;
+}) {
+  const overdue = items.filter((item) => item.is_overdue);
+  // Overdue charges get their own warning below; the headline is the next one still ahead.
+  const upcoming = items.filter((item) => !item.is_overdue);
+  const next = (upcoming.length ? upcoming : items).reduce<Subscription | null>(
+    (best, item) =>
+      item.next_renewal_on && (!best || item.next_renewal_on < (best.next_renewal_on ?? ''))
+        ? item
+        : best,
+    null,
+  );
+  if (!next?.next_renewal_on) return null;
   return (
-    <Card className="p-4">
-      <p className="text-sm font-semibold text-foreground">{metric.label}</p>
-      <p className={`mt-3 text-3xl font-bold tracking-tight ${metric.valueClass}`}>
-        {metric.value}
-      </p>
-      <p className="mt-1.5 text-xs text-muted-foreground">{metric.sublabel}</p>
-      {metric.note && <p className="mt-1 text-[10px] text-muted-foreground/70">{metric.note}</p>}
+    <Card className="overflow-hidden">
+      <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
+        <div>
+          <h3 className="text-sm text-muted-foreground">Próximo cobro</h3>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
+            {formatMoney(next.amount, next.currency)}
+          </p>
+          <p className="mt-1 text-sm text-foreground">
+            {next.name}, {formatDate(next.next_renewal_on)}
+            {(next.account_id || next.card_id) && (
+              <span className="text-muted-foreground"> en {instrumentLabel(next, references)}</span>
+            )}
+          </p>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:text-right">
+          <dt className="text-muted-foreground">Activas</dt>
+          <dd className="text-right font-semibold tabular-nums text-foreground">{items.length}</dd>
+          <dt className="text-muted-foreground">Por registrar</dt>
+          <dd
+            className={`text-right font-semibold tabular-nums ${
+              overdue.length ? 'text-amber-700 dark:text-amber-300' : 'text-foreground'
+            }`}
+          >
+            {overdue.length}
+          </dd>
+        </dl>
+      </div>
+      {overdue.length > 0 && (
+        <div className="border-t border-border bg-amber-50/60 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/20 dark:text-amber-200 sm:px-5">
+          Ya pasó la fecha de cobro de{' '}
+          {overdue.map((item, index) => (
+            <span key={item.id}>
+              {index > 0 && (index === overdue.length - 1 ? ' y ' : ', ')}
+              <button
+                type="button"
+                onClick={() => onOpen(item)}
+                className="font-semibold underline underline-offset-2"
+              >
+                {item.name}
+              </button>
+            </span>
+          ))}
+          . Registra el pago o márcalo como omitido.
+        </div>
+      )}
     </Card>
   );
 }
 
-function SubscriptionItem({ sub }: { sub: DemoSubscription }) {
+function SubscriptionRow({
+  subscription,
+  references,
+  onOpen,
+}: {
+  subscription: Subscription;
+  references: References | null;
+  onOpen: () => void;
+}) {
+  const statusLabel = subscription.archived_at
+    ? 'Archivada'
+    : subscription.status === 'paused'
+      ? 'Pausada'
+      : subscription.status === 'cancelled'
+        ? 'Cancelada'
+        : null;
   return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border p-3">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-semibold text-foreground">{sub.service}</span>
-          <SubscriptionStatusPill status={sub.status} />
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-          <span>{frequencyLabel(sub.frequency)}</span>
-          <span aria-hidden="true">·</span>
-          <span>Pagador: {sub.payer}</span>
-          {sub.participantCount > 1 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{sub.participantCount} participantes</span>
-            </>
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`${subscription.name}, ${formatMoney(subscription.amount, subscription.currency)}, ${frequencyLabel(
+        subscription.frequency,
+        subscription.interval_count,
+      ).toLowerCase()}${statusLabel ? `, ${statusLabel.toLowerCase()}` : ''}${
+        subscription.is_overdue ? ', cobro por registrar' : ''
+      }`}
+      className="grid w-full grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_1rem] sm:gap-3.5 sm:px-5"
+    >
+      <span
+        className={`flex h-10 w-10 items-center justify-center rounded-full text-base font-bold ${
+          statusLabel
+            ? 'bg-muted text-muted-foreground'
+            : 'bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300'
+        }`}
+        aria-hidden="true"
+      >
+        {subscription.name.charAt(0).toUpperCase()}
+      </span>
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold text-foreground">{subscription.name}</p>
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+            {frequencyLabel(subscription.frequency, subscription.interval_count)}
+          </span>
+          <span className="max-w-full truncate">{instrumentLabel(subscription, references)}</span>
+          {statusLabel && <span className="font-semibold">{statusLabel}</span>}
+          {subscription.is_overdue && (
+            <span className="font-semibold text-amber-700 dark:text-amber-300">
+              Cobro por registrar
+            </span>
           )}
-          <span aria-hidden="true">·</span>
-          <span>{sub.nextRenewalLabel}</span>
         </div>
       </div>
-      <div className="shrink-0 text-right">
-        <p className="text-sm font-bold text-foreground">{sub.totalAmount.display}</p>
-        <p className="text-xs text-muted-foreground">{sub.totalAmount.currency} total</p>
-        {sub.perParticipantAmount && (
+      <div className="text-right">
+        <p className="whitespace-nowrap text-sm font-bold tabular-nums text-foreground sm:text-base">
+          {formatMoney(subscription.amount, subscription.currency)}
+        </p>
+        {subscription.next_renewal_on && !statusLabel && (
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {sub.perParticipantAmount.display} c/u
+            {formatDate(subscription.next_renewal_on)}
           </p>
+        )}
+      </div>
+      <ChevronRightIcon
+        className="hidden h-4 w-4 text-muted-foreground/60 sm:block"
+        aria-hidden="true"
+      />
+    </button>
+  );
+}
+
+type View = 'detail' | 'edit' | 'pay';
+
+function SubscriptionDialog({
+  token,
+  subscription,
+  references,
+  onReferencesChange,
+  onClose,
+  onChanged,
+  onUnauthorized,
+}: {
+  token: string;
+  subscription: Subscription;
+  references: References | null;
+  onReferencesChange: (references: References) => void;
+  onClose: () => void;
+  onChanged: (subscription: Subscription, message?: string) => void;
+  onUnauthorized: () => void;
+}) {
+  const [view, setView] = useState<View>('detail');
+  const [renewals, setRenewals] = useState<{
+    key: string;
+    data: SubscriptionRenewalList | null;
+    error: string | null;
+  } | null>(null);
+  const [busy, setBusy] = useState<SubscriptionAction | 'skip' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const skipKey = useIdempotencyKey();
+  // Reload renewals whenever the subscription changes (pay, skip, edit, resume).
+  const renewalsKey = subscription.updated_at;
+  const renewalsLoading = renewals?.key !== renewalsKey;
+
+  useEffect(() => {
+    let active = true;
+    listRenewals(token, subscription.id)
+      .then((data) => {
+        if (active) setRenewals({ key: renewalsKey, data, error: null });
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        const apiError = asApiError(caught);
+        if (apiError.status === 401) return onUnauthorized();
+        setRenewals({ key: renewalsKey, data: null, error: errorMessage(apiError) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, subscription.id, renewalsKey, onUnauthorized]);
+
+  const run = async (
+    action: SubscriptionAction | 'skip',
+    call: () => Promise<Subscription>,
+    message: string,
+  ) => {
+    setBusy(action);
+    setError(null);
+    try {
+      onChanged(await call(), message);
+    } catch (caught) {
+      const apiError = asApiError(caught);
+      if (apiError.status === 401) return onUnauthorized();
+      setError(errorMessage(apiError));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const changeStatus = (action: SubscriptionAction, message: string) =>
+    run(action, () => changeSubscriptionStatus(token, subscription.id, action), message);
+
+  if (view === 'edit' && references) {
+    return (
+      <SubscriptionFormDialog
+        token={token}
+        references={references}
+        onReferencesChange={onReferencesChange}
+        subscription={subscription}
+        onClose={() => setView('detail')}
+        onSaved={(saved) => {
+          onChanged(saved, 'Guardaste los cambios.');
+          setView('detail');
+        }}
+        onUnauthorized={onUnauthorized}
+      />
+    );
+  }
+
+  if (view === 'pay' && references && subscription.next_renewal_on) {
+    return (
+      <PayRenewalDialog
+        token={token}
+        subscription={subscription}
+        dueOn={subscription.next_renewal_on}
+        references={references}
+        onReferencesChange={onReferencesChange}
+        onClose={() => setView('detail')}
+        onPaid={(updated) => {
+          onChanged(updated, `Registraste el pago de ${updated.name}.`);
+          setView('detail');
+        }}
+        onUnauthorized={onUnauthorized}
+      />
+    );
+  }
+
+  const active = subscription.status === 'active' && !subscription.archived_at;
+  const paused = subscription.status === 'paused' && !subscription.archived_at;
+  const cancelled = subscription.status === 'cancelled';
+  const category = references?.categories.find((item) => item.id === subscription.category_id);
+  const statusText = subscription.archived_at
+    ? 'Archivada'
+    : paused
+      ? 'Pausada'
+      : cancelled
+        ? 'Cancelada'
+        : 'Activa';
+
+  return (
+    <DialogShell
+      title={subscription.name}
+      description={`${formatMoney(subscription.amount, subscription.currency)}, ${frequencyLabel(
+        subscription.frequency,
+        subscription.interval_count,
+      ).toLowerCase()}`}
+      onClose={onClose}
+      closeDisabled={busy !== null}
+      wide
+    >
+      <div className="flex flex-col gap-5">
+        {subscription.is_overdue && subscription.next_renewal_on && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+            El cobro del {formatDate(subscription.next_renewal_on, true)} ya pasó y no está
+            registrado.
+          </p>
+        )}
+
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <DetailTerm label="Estado" value={statusText} />
+          <DetailTerm
+            label="Próximo cobro"
+            value={
+              active && subscription.next_renewal_on
+                ? formatDate(subscription.next_renewal_on, true)
+                : 'Sin cobros programados'
+            }
+          />
+          <DetailTerm label="Medio de pago" value={instrumentLabel(subscription, references)} />
+          <DetailTerm label="Categoría" value={category?.name ?? 'Sin categoría'} />
+          <DetailTerm
+            label="Pagos registrados"
+            value={
+              subscription.paid_renewal_count === 0 || !subscription.last_paid_on
+                ? 'Ninguno'
+                : `${subscription.paid_renewal_count}, el último del ${formatDate(
+                    subscription.last_paid_on,
+                    true,
+                  )}`
+            }
+          />
+        </dl>
+
+        {error && (
+          <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {active && (
+            <>
+              <button
+                type="button"
+                onClick={() => setView('pay')}
+                disabled={busy !== null || !references}
+                className={PRIMARY_BUTTON}
+              >
+                Registrar pago
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => {
+                  const dueOn = subscription.next_renewal_on;
+                  if (!dueOn) return;
+                  run(
+                    'skip',
+                    async () =>
+                      (
+                        await skipRenewal(token, subscription.id, {
+                          due_on: dueOn,
+                          idempotency_key: skipKey({ id: subscription.id, due_on: dueOn }),
+                        })
+                      ).subscription,
+                    `Omitiste el cobro del ${formatDate(dueOn)}.`,
+                  );
+                }}
+                className={SECONDARY_BUTTON}
+              >
+                {busy === 'skip' ? 'Omitiendo…' : 'Omitir este cobro'}
+              </button>
+            </>
+          )}
+          {(active || paused) && (
+            <button
+              type="button"
+              onClick={() => setView('edit')}
+              disabled={busy !== null || !references}
+              className={SECONDARY_BUTTON}
+            >
+              Editar
+            </button>
+          )}
+          {active && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => changeStatus('pause', `Pausaste ${subscription.name}.`)}
+              className={SECONDARY_BUTTON}
+            >
+              {busy === 'pause' ? 'Pausando…' : 'Pausar'}
+            </button>
+          )}
+          {paused && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => changeStatus('resume', `Reanudaste ${subscription.name}.`)}
+              className={PRIMARY_BUTTON}
+            >
+              {busy === 'resume' ? 'Reanudando…' : 'Reanudar'}
+            </button>
+          )}
+          {(active || paused) && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `¿Cancelar ${subscription.name}? Dejará de tener cobros y no se puede reactivar.`,
+                  )
+                ) {
+                  changeStatus('cancel', `Cancelaste ${subscription.name}.`);
+                }
+              }}
+              className={`${SECONDARY_BUTTON} text-rose-700 dark:text-rose-300`}
+            >
+              {busy === 'cancel' ? 'Cancelando…' : 'Cancelar suscripción'}
+            </button>
+          )}
+          {(paused || cancelled) && !subscription.archived_at && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => changeStatus('archive', `Archivaste ${subscription.name}.`)}
+              className={SECONDARY_BUTTON}
+            >
+              {busy === 'archive' ? 'Archivando…' : 'Archivar'}
+            </button>
+          )}
+        </div>
+
+        <section aria-labelledby="renewals-title" className="border-t border-border pt-4">
+          <h3 id="renewals-title" className="text-sm font-semibold text-foreground">
+            Cobros
+          </h3>
+          {renewalsLoading ? (
+            <div aria-busy="true" className="mt-3 h-16 animate-pulse rounded-lg bg-muted" />
+          ) : renewals?.error ? (
+            <p role="alert" className="mt-2 text-sm text-muted-foreground">
+              {renewals.error}
+            </p>
+          ) : (
+            <RenewalLists data={renewals?.data ?? null} currency={subscription.currency} />
+          )}
+        </section>
+      </div>
+    </DialogShell>
+  );
+}
+
+function RenewalLists({
+  data,
+  currency,
+}: {
+  data: SubscriptionRenewalList | null;
+  currency: CurrencyCode;
+}) {
+  if (!data) return null;
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-5 sm:grid-cols-2">
+      <div>
+        <h4 className="text-xs font-semibold text-muted-foreground">Próximos</h4>
+        {data.upcoming.length === 0 ? (
+          <p className="mt-2 text-sm text-muted-foreground">Sin cobros programados.</p>
+        ) : (
+          <>
+            <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
+              {data.upcoming.map((item) => (
+                <li key={item.due_on} className="flex justify-between px-3 py-2 text-sm">
+                  <span className="text-foreground">{formatDate(item.due_on, true)}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {item.amount ? formatMoney(item.amount, currency) : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Todavía no son gastos. Pasan a Finanzas cuando registras el pago.
+            </p>
+          </>
+        )}
+      </div>
+      <div>
+        <h4 className="text-xs font-semibold text-muted-foreground">Registrados</h4>
+        {data.recorded.length === 0 ? (
+          <p className="mt-2 text-sm text-muted-foreground">Aún no registras cobros.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
+            {data.recorded.map((item) => (
+              <li key={item.due_on} className="flex justify-between gap-3 px-3 py-2 text-sm">
+                <span className="text-foreground">{formatDate(item.due_on, true)}</span>
+                <span
+                  className={`tabular-nums ${
+                    item.status === 'paid'
+                      ? 'font-semibold text-foreground'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  {item.status === 'paid'
+                    ? item.amount
+                      ? formatMoney(item.amount, currency)
+                      : 'Pagado'
+                    : 'Omitido'}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </div>
   );
 }
 
-function RenewalItem({ renewal }: { renewal: DemoRenewal }) {
-  const variantCard: Record<DemoRenewal['variant'], string> = {
-    default: 'border-border',
-    warning: 'border-amber-200 bg-amber-50/60 dark:border-amber-800/60 dark:bg-amber-950/20',
-    danger: 'border-rose-200 bg-rose-50/60 dark:border-rose-800/60 dark:bg-rose-950/20',
+function SubscriptionFormDialog({
+  token,
+  references,
+  onReferencesChange,
+  subscription,
+  onClose,
+  onSaved,
+  onUnauthorized,
+}: {
+  token: string;
+  references: References;
+  onReferencesChange: (references: References) => void;
+  subscription?: Subscription;
+  onClose: () => void;
+  onSaved: (subscription: Subscription) => void;
+  onUnauthorized: () => void;
+}) {
+  const formId = useId();
+  const [name, setName] = useState(subscription?.name ?? '');
+  const [currency, setCurrency] = useState<CurrencyCode>(subscription?.currency ?? 'CLP');
+  const [amount, setAmount] = useState(
+    subscription ? formatCanonicalMoneyInput(subscription.amount, subscription.currency) : '',
+  );
+  const [frequency, setFrequency] = useState<SubscriptionFrequency>(
+    subscription?.frequency ?? 'monthly',
+  );
+  const [interval, setInterval] = useState(String(subscription?.interval_count ?? 1));
+  const [anchorOn, setAnchorOn] = useState(subscription?.anchor_on ?? localToday());
+  const [payer, setPayer] = useState(
+    subscription?.account_id
+      ? `account:${subscription.account_id}`
+      : subscription?.card_id
+        ? `card:${subscription.card_id}`
+        : '',
+  );
+  const [categoryId, setCategoryId] = useState(String(subscription?.category_id ?? ''));
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const accounts = references.accounts.filter((item) => item.currency === currency);
+  // An account in another currency stops being valid when the currency changes.
+  const payerValue =
+    payer.startsWith('account:') && !accounts.some((item) => `account:${item.id}` === payer)
+      ? ''
+      : payer;
+  const locked = Boolean(subscription && subscription.paid_renewal_count > 0);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (!name.trim()) return setError('Escribe el nombre del servicio.');
+    const parsed = canonicalMoney(amount, currency);
+    if (!parsed.value) return setError(parsed.error);
+    const intervalCount = Number(interval);
+    if (!Number.isInteger(intervalCount) || intervalCount < 1 || intervalCount > 12) {
+      return setError('La repetición debe ser entre 1 y 12.');
+    }
+    if (!anchorOn) return setError('Elige la fecha de un cobro.');
+    const [kind, id] = payerValue.split(':');
+    const payload: SubscriptionCreate = {
+      name: name.trim(),
+      amount: parsed.value,
+      currency,
+      frequency,
+      interval_count: intervalCount,
+      anchor_on: anchorOn,
+      account_id: kind === 'account' ? Number(id) : null,
+      card_id: kind === 'card' ? Number(id) : null,
+      category_id: categoryId ? Number(categoryId) : null,
+    };
+    setSubmitting(true);
+    try {
+      onSaved(
+        subscription
+          ? await updateSubscription(token, subscription.id, payload)
+          : await createSubscription(token, payload),
+      );
+    } catch (caught) {
+      const apiError = asApiError(caught);
+      if (apiError.status === 401) return onUnauthorized();
+      setError(errorMessage(apiError));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <div className={`flex gap-3 rounded-lg border p-3 ${variantCard[renewal.variant]}`}>
-      <div className="mt-0.5 shrink-0">
-        <RenewalTypePill type={renewal.type} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-foreground">{renewal.service}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">{renewal.context}</p>
-          </div>
-          <div className="shrink-0 text-right">
-            <p className="text-sm font-bold text-foreground">{renewal.amount.display}</p>
-            <p className="text-xs text-muted-foreground">{renewal.amount.currency}</p>
-          </div>
-        </div>
-        <p className="mt-1.5 text-xs font-semibold text-muted-foreground">{renewal.dateLabel}</p>
-      </div>
-    </div>
-  );
-}
-
-function RecurrenceRow({ rec, striped }: { rec: DemoRecurrence; striped: boolean }) {
-  return (
-    <tr className={striped ? 'bg-muted/20' : undefined}>
-      <td className="px-4 py-3 font-semibold text-foreground">{rec.service}</td>
-      <td className="px-4 py-3 text-muted-foreground">{frequencyLabel(rec.frequency)}</td>
-      <td className="px-4 py-3 text-right font-semibold text-foreground">
-        {rec.amount.display}
-        <span className="ml-1 text-xs font-normal text-muted-foreground">
-          {rec.amount.currency}
-        </span>
-      </td>
-      <td className="px-4 py-3 text-muted-foreground">{rec.payer}</td>
-      <td className="px-4 py-3 text-center text-muted-foreground">{rec.participantCount}</td>
-      <td className="px-4 py-3 text-muted-foreground">{rec.nextDateLabel}</td>
-      <td className="px-4 py-3">
-        <SubscriptionStatusPill status={rec.status} />
-      </td>
-      <td className="px-4 py-3">
-        <button
-          type="button"
-          disabled
-          title="Próximamente"
-          className="text-xs font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Editar
-        </button>
-      </td>
-    </tr>
-  );
-}
-
-function ParticipantCard({ participant }: { participant: DemoParticipantSummary }) {
-  const balanceColor: Record<BalanceStatus, string> = {
-    debe: 'text-rose-600 dark:text-rose-400',
-    por_cobrar: 'text-violet-600 dark:text-violet-400',
-    al_dia: 'text-foreground',
-  };
-
-  return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-primary/10 text-sm font-bold text-primary">
-            {participant.name[0]}
-          </span>
-          <div>
-            <p className="text-sm font-bold text-foreground">{participant.name}</p>
-            <span
-              className={`inline-flex h-4 items-center rounded px-1.5 text-[10px] font-bold ${
-                participant.isPayer
-                  ? 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300'
-                  : 'bg-muted text-muted-foreground'
-              }`}
+    <DialogShell
+      title={subscription ? `Editar ${subscription.name}` : 'Nueva suscripción'}
+      description={
+        subscription
+          ? 'Los cambios aplican desde el próximo cobro. Los cobros ya registrados no cambian.'
+          : 'Registra un servicio que pagas de forma periódica.'
+      }
+      onClose={onClose}
+      closeDisabled={submitting}
+    >
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <FormField label="Servicio" htmlFor={`${formId}-name`}>
+          <input
+            id={`${formId}-name`}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={120}
+            placeholder="Ej: Netflix, gimnasio, iCloud"
+            className={INPUT_CLASS}
+            disabled={submitting}
+          />
+        </FormField>
+        <div className="grid grid-cols-[1fr_7rem] gap-3">
+          <FormField label="Monto de cada cobro" htmlFor={`${formId}-amount`}>
+            <input
+              id={`${formId}-amount`}
+              value={amount}
+              inputMode="decimal"
+              onChange={(event) => setAmount(formatMoneyInput(event.target.value, currency))}
+              className={`${INPUT_CLASS} tabular-nums`}
+              disabled={submitting}
+            />
+          </FormField>
+          <FormField label="Moneda" htmlFor={`${formId}-currency`}>
+            <select
+              id={`${formId}-currency`}
+              value={currency}
+              onChange={(event) => {
+                const next = event.target.value as CurrencyCode;
+                const parsed = canonicalMoney(amount, currency);
+                setAmount(parsed.value ? formatCanonicalMoneyInput(parsed.value, next) : '');
+                setCurrency(next);
+              }}
+              className={INPUT_CLASS}
+              disabled={submitting || locked}
+              title={locked ? 'No se puede cambiar después de registrar cobros' : undefined}
             >
-              {participant.isPayer ? 'Pagador' : 'Participante'}
-            </span>
-          </div>
+              {CURRENCIES.map((code) => (
+                <option key={code}>{code}</option>
+              ))}
+            </select>
+          </FormField>
         </div>
-        <BalanceStatusPill status={participant.balanceStatus} />
-      </div>
-
-      <div className="mt-4">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground/70">
-          Saldo
-        </p>
-        <p
-          className={`mt-0.5 text-2xl font-bold tracking-tight ${balanceColor[participant.balanceStatus]}`}
-        >
-          {participant.balance.display}
-          <span className="ml-1 text-sm font-normal text-muted-foreground">
-            {participant.balance.currency}
+        <fieldset className="grid grid-cols-[6rem_1fr] gap-3">
+          <legend className="mb-1.5 text-xs font-bold text-popover-foreground">Se cobra</legend>
+          <label className="sr-only" htmlFor={`${formId}-interval`}>
+            Cada cuántos períodos
+          </label>
+          <input
+            id={`${formId}-interval`}
+            type="number"
+            min={1}
+            max={12}
+            value={interval}
+            onChange={(event) => setInterval(event.target.value)}
+            className={INPUT_CLASS}
+            disabled={submitting}
+          />
+          <label className="sr-only" htmlFor={`${formId}-frequency`}>
+            Período
+          </label>
+          <select
+            id={`${formId}-frequency`}
+            value={frequency}
+            onChange={(event) => setFrequency(event.target.value as SubscriptionFrequency)}
+            className={INPUT_CLASS}
+            disabled={submitting}
+          >
+            <option value="weekly">{interval === '1' ? 'semana' : 'semanas'}</option>
+            <option value="monthly">{interval === '1' ? 'mes' : 'meses'}</option>
+            <option value="yearly">{interval === '1' ? 'año' : 'años'}</option>
+          </select>
+        </fieldset>
+        <FormField label="Fecha de un cobro" htmlFor={`${formId}-anchor`}>
+          <input
+            id={`${formId}-anchor`}
+            type="date"
+            value={anchorOn}
+            onChange={(event) => setAnchorOn(event.target.value)}
+            className={INPUT_CLASS}
+            disabled={submitting}
+          />
+          <span className="text-xs text-muted-foreground">
+            Puede ser el último o el próximo. Si cae el 31, en meses más cortos se cobra el último
+            día.
           </span>
-        </p>
-      </div>
-
-      <div className="mt-3">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground/70">
-          Servicios
-        </p>
-        <ul className="mt-1 flex flex-col gap-0.5">
-          {participant.services.map((s) => (
-            <li key={s} className="text-xs text-foreground">
-              {s}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </Card>
+        </FormField>
+        <FormField label="Medio de pago (opcional)" htmlFor={`${formId}-payer`}>
+          <select
+            id={`${formId}-payer`}
+            value={payerValue}
+            onChange={(event) => setPayer(event.target.value)}
+            className={INPUT_CLASS}
+            disabled={submitting}
+          >
+            <option value="">Sin definir</option>
+            {accounts.length > 0 && (
+              <optgroup label="Cuentas">
+                {accounts.map((item) => (
+                  <option key={item.id} value={`account:${item.id}`}>
+                    {item.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {references.cards.length > 0 && (
+              <optgroup label="Tarjetas">
+                {references.cards.map((item) => (
+                  <option key={item.id} value={`card:${item.id}`}>
+                    {item.last_four ? `${item.alias} •••• ${item.last_four}` : item.alias}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </FormField>
+        <CategoryField
+          id={`${formId}-category`}
+          token={token}
+          value={categoryId}
+          onChange={setCategoryId}
+          references={references}
+          onReferencesChange={onReferencesChange}
+          disabled={submitting}
+          optional
+        />
+        {error && (
+          <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className={SECONDARY_BUTTON}
+          >
+            Volver
+          </button>
+          <button type="submit" disabled={submitting} className={PRIMARY_BUTTON}>
+            {submitting ? 'Guardando…' : subscription ? 'Guardar cambios' : 'Agregar suscripción'}
+          </button>
+        </div>
+      </form>
+    </DialogShell>
   );
 }
 
-function SharedPaymentRow({ payment, striped }: { payment: DemoSharedPayment; striped: boolean }) {
+function CategoryField({
+  id,
+  token,
+  value,
+  onChange,
+  references,
+  onReferencesChange,
+  disabled,
+  optional = false,
+}: {
+  id: string;
+  token: string;
+  value: string;
+  onChange: (value: string) => void;
+  references: References;
+  onReferencesChange: (references: References) => void;
+  disabled: boolean;
+  optional?: boolean;
+}) {
   return (
-    <tr className={striped ? 'bg-muted/20' : undefined}>
-      <td className="px-4 py-3 font-semibold text-foreground">{payment.participant}</td>
-      <td className="px-4 py-3 text-muted-foreground">{payment.service}</td>
-      <td className="px-4 py-3 text-right font-semibold text-foreground">
-        {payment.amount.display}
-        <span className="ml-1 text-xs font-normal text-muted-foreground">
-          {payment.amount.currency}
-        </span>
-      </td>
-      <td className="px-4 py-3 text-muted-foreground">{payment.dueDateLabel}</td>
-      <td className="px-4 py-3">
-        <PaymentStatusPill status={payment.status} />
-      </td>
-      <td className="px-4 py-3">
-        <button
-          type="button"
-          disabled
-          title="Próximamente"
-          className="text-xs font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {payment.status === 'pendiente' ? 'Recordar' : 'Ver comprobante'}
-        </button>
-      </td>
-    </tr>
+    <FormField label={optional ? 'Categoría (opcional)' : 'Categoría'} htmlFor={id}>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className={INPUT_CLASS}
+        disabled={disabled}
+      >
+        <option value="">{optional ? 'Sin categoría' : 'Elige una categoría'}</option>
+        {references.categories.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.name}
+          </option>
+        ))}
+      </select>
+      <NewCategoryInline
+        token={token}
+        type="expense"
+        disabled={disabled}
+        onCreated={(category) => {
+          onReferencesChange({ ...references, categories: [...references.categories, category] });
+          onChange(String(category.id));
+        }}
+      />
+    </FormField>
   );
 }
 
-// ── Pills ──
+function expenseOf(event: FinancialEvent): { amount: string; currency: CurrencyCode } | null {
+  const posting = event.result_postings.find(
+    (item) => item.type === 'expense' && item.direction === 'increase',
+  );
+  return posting ? { amount: posting.amount, currency: posting.currency } : null;
+}
 
-function SubscriptionStatusPill({ status }: { status: SubscriptionStatus }) {
-  const cfg: Record<SubscriptionStatus, string> = {
-    activa: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
-    pausada: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-    cancelada: 'bg-muted text-muted-foreground',
+function PayRenewalDialog({
+  token,
+  subscription,
+  dueOn,
+  references,
+  onReferencesChange,
+  onClose,
+  onPaid,
+  onUnauthorized,
+}: {
+  token: string;
+  subscription: Subscription;
+  dueOn: string;
+  references: References;
+  onReferencesChange: (references: References) => void;
+  onClose: () => void;
+  onPaid: (subscription: Subscription) => void;
+  onUnauthorized: () => void;
+}) {
+  const formId = useId();
+  const today = localToday();
+  const accounts = references.accounts.filter((item) => item.currency === subscription.currency);
+  const [mode, setMode] = useState<'create' | 'link'>(subscription.card_id ? 'link' : 'create');
+  const [accountId, setAccountId] = useState(
+    String(subscription.account_id ?? (accounts.length === 1 ? accounts[0].id : '')),
+  );
+  const [categoryId, setCategoryId] = useState(String(subscription.category_id ?? ''));
+  const [amount, setAmount] = useState(
+    formatCanonicalMoneyInput(subscription.amount, subscription.currency),
+  );
+  const [occurredOn, setOccurredOn] = useState(dueOn < today ? dueOn : today);
+  const [eventId, setEventId] = useState('');
+  const [candidates, setCandidates] = useState<{
+    items: FinancialEvent[];
+    error: string | null;
+  } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const keyFor = useIdempotencyKey();
+  const wantsCandidates = mode === 'link' && candidates === null;
+
+  useEffect(() => {
+    if (!wantsCandidates) return;
+    let active = true;
+    const from = new Date(`${dueOn}T12:00:00`);
+    from.setDate(from.getDate() - 60);
+    listFinancialEvents(token, {
+      result: 'expense',
+      currency: subscription.currency,
+      from: from.toISOString().slice(0, 10),
+      limit: 50,
+    })
+      .then((response) => {
+        if (!active) return;
+        setCandidates({
+          items: response.items.filter(
+            (item) => item.kind === 'manual_expense' || item.kind === 'card_purchase',
+          ),
+          error: null,
+        });
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        const apiError = asApiError(caught);
+        if (apiError.status === 401) return onUnauthorized();
+        setCandidates({ items: [], error: errorMessage(apiError) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [wantsCandidates, token, dueOn, subscription.currency, onUnauthorized]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    let payload: Omit<RenewalPayRequest, 'idempotency_key'>;
+    if (mode === 'link') {
+      if (!eventId) return setError('Elige el gasto que corresponde a este cobro.');
+      payload = { due_on: dueOn, event_id: Number(eventId) };
+    } else {
+      if (!accountId) return setError('Elige la cuenta desde la que salió el pago.');
+      if (!categoryId) return setError('Elige una categoría de gasto.');
+      const parsed = canonicalMoney(amount, subscription.currency);
+      if (!parsed.value) return setError(parsed.error);
+      payload = {
+        due_on: dueOn,
+        account_id: Number(accountId),
+        category_id: Number(categoryId),
+        amount: parsed.value,
+        occurred_on: occurredOn,
+      };
+    }
+    setSubmitting(true);
+    try {
+      const result = await payRenewal(token, subscription.id, {
+        ...payload,
+        idempotency_key: keyFor({ id: subscription.id, ...payload }),
+      });
+      onPaid(result.subscription);
+    } catch (caught) {
+      const apiError = asApiError(caught);
+      if (apiError.status === 401) return onUnauthorized();
+      setError(errorMessage(apiError));
+    } finally {
+      setSubmitting(false);
+    }
   };
-  const labels: Record<SubscriptionStatus, string> = {
-    activa: 'Activa',
-    pausada: 'Pausada',
-    cancelada: 'Cancelada',
-  };
+
+  const optionClass = (active: boolean) =>
+    `rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+      active
+        ? 'bg-background text-foreground shadow-sm'
+        : 'text-muted-foreground hover:text-foreground'
+    }`;
+
   return (
-    <span
-      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}
+    <DialogShell
+      title={`Registrar pago de ${subscription.name}`}
+      description={`Cobro del ${formatDate(dueOn, true)}. Quedará como gasto en Finanzas.`}
+      onClose={onClose}
+      closeDisabled={submitting}
     >
-      {labels[status]}
-    </span>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <fieldset>
+          <legend className="mb-2 text-xs font-semibold text-foreground">
+            ¿Ya está en Finanzas?
+          </legend>
+          <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/60 p-1">
+            <button
+              type="button"
+              aria-pressed={mode === 'create'}
+              onClick={() => setMode('create')}
+              disabled={submitting}
+              className={optionClass(mode === 'create')}
+            >
+              <span className="block text-sm font-bold">No, regístralo</span>
+              <span className="mt-0.5 block text-[11px]">Crea el gasto ahora</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'link'}
+              onClick={() => setMode('link')}
+              disabled={submitting}
+              className={optionClass(mode === 'link')}
+            >
+              <span className="block text-sm font-bold">Sí, ya lo registré</span>
+              <span className="mt-0.5 block text-[11px]">Por ejemplo, una compra con tarjeta</span>
+            </button>
+          </div>
+        </fieldset>
+
+        {mode === 'create' ? (
+          <>
+            <FormField label="Cuenta" htmlFor={`${formId}-account`}>
+              <select
+                id={`${formId}-account`}
+                value={accountId}
+                onChange={(event) => setAccountId(event.target.value)}
+                className={INPUT_CLASS}
+                disabled={submitting}
+              >
+                <option value="">Elige una cuenta en {subscription.currency}</option>
+                {accounts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              {accounts.length === 0 && (
+                <span className="text-xs text-muted-foreground">
+                  No tienes cuentas activas en {subscription.currency}.
+                </span>
+              )}
+            </FormField>
+            <CategoryField
+              id={`${formId}-category`}
+              token={token}
+              value={categoryId}
+              onChange={setCategoryId}
+              references={references}
+              onReferencesChange={onReferencesChange}
+              disabled={submitting}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Monto pagado" htmlFor={`${formId}-amount`}>
+                <input
+                  id={`${formId}-amount`}
+                  value={amount}
+                  inputMode="decimal"
+                  onChange={(event) =>
+                    setAmount(formatMoneyInput(event.target.value, subscription.currency))
+                  }
+                  className={`${INPUT_CLASS} tabular-nums`}
+                  disabled={submitting}
+                />
+              </FormField>
+              <FormField label="Fecha del pago" htmlFor={`${formId}-date`}>
+                <input
+                  id={`${formId}-date`}
+                  type="date"
+                  value={occurredOn}
+                  onChange={(event) => setOccurredOn(event.target.value)}
+                  className={INPUT_CLASS}
+                  disabled={submitting}
+                />
+              </FormField>
+            </div>
+          </>
+        ) : (
+          <FormField label="Gasto registrado" htmlFor={`${formId}-event`}>
+            <select
+              id={`${formId}-event`}
+              value={eventId}
+              onChange={(event) => setEventId(event.target.value)}
+              className={INPUT_CLASS}
+              disabled={submitting || !candidates || Boolean(candidates.error)}
+            >
+              <option value="">
+                {!candidates ? 'Cargando…' : candidates.error ? 'No disponible' : 'Elige el gasto'}
+              </option>
+              {candidates?.items.map((item) => {
+                const expense = expenseOf(item);
+                return (
+                  <option key={item.id} value={item.id}>
+                    {formatDate(item.occurred_on)}, {item.description}
+                    {expense ? `, ${formatMoney(expense.amount, expense.currency)}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+            <span className="text-xs text-muted-foreground">
+              {candidates?.error ??
+                (candidates?.items.length === 0
+                  ? `No hay gastos en ${subscription.currency} de los últimos dos meses.`
+                  : 'Gastos y compras con tarjeta de los últimos dos meses.')}
+            </span>
+          </FormField>
+        )}
+
+        {error && (
+          <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className={SECONDARY_BUTTON}
+          >
+            Volver
+          </button>
+          <button type="submit" disabled={submitting} className={PRIMARY_BUTTON}>
+            {submitting ? 'Registrando…' : 'Registrar pago'}
+          </button>
+        </div>
+      </form>
+    </DialogShell>
   );
 }
 
-function PaymentStatusPill({ status }: { status: PaymentStatus }) {
-  const cfg: Record<PaymentStatus, string> = {
-    pendiente: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-    pagado: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
-    vencido: 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300',
-  };
-  const labels: Record<PaymentStatus, string> = {
-    pendiente: 'Pendiente',
-    pagado: 'Pagado',
-    vencido: 'Vencido',
-  };
+function FormField({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  children: ReactNode;
+}) {
   return (
-    <span
-      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}
-    >
-      {labels[status]}
-    </span>
-  );
-}
-
-function RenewalTypePill({ type }: { type: RenewalType }) {
-  const cfg: Record<RenewalType, string> = {
-    renovacion: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300',
-    cobro: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300',
-    confirmacion: 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300',
-  };
-  const labels: Record<RenewalType, string> = {
-    renovacion: 'Renovación',
-    cobro: 'Cobro',
-    confirmacion: 'Confirmación',
-  };
-  return (
-    <span
-      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold whitespace-nowrap ${cfg[type]}`}
-    >
-      {labels[type]}
-    </span>
-  );
-}
-
-function BalanceStatusPill({ status }: { status: BalanceStatus }) {
-  const cfg: Record<BalanceStatus, string> = {
-    debe: 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300',
-    por_cobrar: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300',
-    al_dia: 'bg-muted text-muted-foreground',
-  };
-  const labels: Record<BalanceStatus, string> = {
-    debe: 'Debe',
-    por_cobrar: 'Por cobrar',
-    al_dia: 'Al día',
-  };
-  return (
-    <span
-      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}
-    >
-      {labels[status]}
-    </span>
-  );
-}
-
-// ── Helpers ──
-
-function DemoBanner() {
-  return (
-    <div className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3.5 dark:border-amber-800/60 dark:bg-amber-950/25">
-      <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-      <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-        Datos de demostración — no reflejan suscripciones reales.
-      </p>
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={htmlFor} className="text-xs font-bold text-popover-foreground">
+        {label}
+      </label>
+      {children}
     </div>
   );
 }
 
-function InfoNote({ children }: { children: React.ReactNode }) {
+function DetailTerm({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex gap-2.5 rounded-lg border border-muted p-3 text-xs text-muted-foreground">
-      <InfoIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-      <span>{children}</span>
+    <div>
+      <dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 text-sm text-foreground">{value}</dd>
     </div>
   );
 }
-
-function frequencyLabel(f: Frequency): string {
-  const map: Record<Frequency, string> = {
-    mensual: 'Mensual',
-    anual: 'Anual',
-    trimestral: 'Trimestral',
-    semestral: 'Semestral',
-  };
-  return map[f];
-}
-
-// ── Icons ──
 
 function XIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -971,7 +1525,7 @@ function XIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-function InfoIcon(props: SVGProps<SVGSVGElement>) {
+function ChevronRightIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -982,26 +1536,7 @@ function InfoIcon(props: SVGProps<SVGSVGElement>) {
       strokeLinejoin="round"
       {...props}
     >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 16v-4" />
-      <path d="M12 8h.01" />
-    </svg>
-  );
-}
-
-function SubscriptionIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0" />
-      <path d="M12 8v4l3 3" />
+      <path d="m9 18 6-6-6-6" />
     </svg>
   );
 }
