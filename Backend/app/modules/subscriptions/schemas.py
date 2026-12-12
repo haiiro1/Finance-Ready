@@ -229,12 +229,24 @@ class ParticipantCreate(SQLModel):
         return clean_text(value, "alias", 60)
 
 
+class ParticipantDebt(SQLModel):
+    currency: str
+    amount: Decimal
+
+    @field_serializer("amount")
+    def serialize_amount(self, value: Decimal) -> str:
+        return format(value, "f")
+
+
 class ParticipantResponse(SQLModel):
     id: int
     alias: str
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+    # Filled in the list only: active subscriptions they are in, and what they owe now.
+    subscriptions: list[str] = []
+    owes: list[ParticipantDebt] = []
 
 
 class ParticipantListResponse(SQLModel):

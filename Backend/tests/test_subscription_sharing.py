@@ -326,5 +326,8 @@ def test_summary_monthly_cost_my_part_and_owed(client, session):
         "approximate": True,
     }
     assert usd["monthly_cost"] == "2.99" and usd["approximate"] is False
+    people = client.get(f"{_SUBS}/participants", headers=auth).json()["items"]
+    assert people[0]["subscriptions"] == ["Música"]
+    assert people[0]["owes"] == [{"currency": "CLP", "amount": "6000"}]
     other = _user(session, "nosy@example.com")
     assert client.get(f"{_SUBS}/summary", headers=other).json() == {"items": [], "shared_with": {}}

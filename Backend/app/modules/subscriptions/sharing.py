@@ -24,6 +24,7 @@ from app.modules.subscriptions.models import (
 )
 from app.modules.subscriptions.schemas import (
     ParticipantCreate,
+    ParticipantDebt,
     ParticipantListResponse,
     ParticipantResponse,
     ReimbursementCreate,
@@ -132,7 +133,41 @@ def list_participants(
     items = session.exec(
         query.order_by(SubscriptionParticipant.alias, SubscriptionParticipant.id)
     ).all()
-    return ParticipantListResponse(items=[_participant_response(item) for item in items])
+    names: dict[int, list[str]] = {}
+    for participant_id, name in session.exec(
+        select(SubscriptionShare.participant_id, FinancialSubscription.name)
+        .join(FinancialSubscription, FinancialSubscription.id == SubscriptionShare.subscription_id)
+        .where(
+            SubscriptionShare.user_id == user_id,
+            FinancialSubscription.status != "cancelled",
+            FinancialSubscription.archived_at.is_(None),
+        )
+        .order_by(FinancialSubscription.name)
+    ).all():
+        names.setdefault(participant_id, []).append(name)
+    owed: dict[int, dict[str, Decimal]] = {}
+    for row in list_responsibilities(
+        session,
+        user_id,
+        status=ResponsibilityStatus.pending,
+        participant_id=None,
+        subscription_id=None,
+    ).items:
+        bucket = owed.setdefault(row.participant_id, {})
+        bucket[row.currency] = bucket.get(row.currency, Decimal(0)) + row.pending_amount
+    responses = []
+    for item in items:
+        response = _participant_response(item)
+        response.subscriptions = names.get(item.id, [])
+        response.owes = [
+            ParticipantDebt(
+                currency=currency,
+                amount=amount.quantize(Decimal("1") if currency == "CLP" else Decimal("0.01")),
+            )
+            for currency, amount in sorted(owed.get(item.id, {}).items())
+        ]
+        responses.append(response)
+    return ParticipantListResponse(items=responses)
 
 
 def create_participant(
