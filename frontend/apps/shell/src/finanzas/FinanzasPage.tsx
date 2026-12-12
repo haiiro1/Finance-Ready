@@ -505,6 +505,9 @@ export function FinanzasPage() {
   const month = selectedMonth(filters);
   const currentMonth = preferences?.currentMonth ?? localToday().slice(0, 7);
   const listBusy = eventsLoading || loadingMore;
+  const allHistory = !filters.from && !filters.to;
+  const toggleAllHistory = () =>
+    setFilters((current) => ({ ...current, ...(allHistory ? monthRange(currentMonth) : { from: '', to: '' }) }));
   const goToMonth = (delta: number) =>
     setFilters((current) => ({ ...current, ...monthRange(shiftMonth(selectedMonth(current) ?? currentMonth, delta)) }));
 
@@ -528,7 +531,7 @@ export function FinanzasPage() {
               <ChevronRightIcon className="h-4 w-4 rotate-180" aria-hidden="true" />
             </button>
             <span aria-live="polite" className="min-w-36 px-1 text-center text-sm font-semibold text-foreground">
-              {month ? capitalize(formatMonth(month)) : 'Período personalizado'}
+              {month ? capitalize(formatMonth(month)) : allHistory ? 'Todo el historial' : 'Período personalizado'}
             </span>
             <button
               type="button"
@@ -540,6 +543,18 @@ export function FinanzasPage() {
               <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
+          {/* Quick overall view: everything that came in, went out and loan movements, without a period. */}
+          <button
+            type="button"
+            onClick={toggleAllHistory}
+            disabled={listBusy}
+            aria-pressed={allHistory}
+            className={`h-10 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+              allHistory ? 'border-primary bg-primary/10 text-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {allHistory ? 'Ver este mes' : 'Ver todo'}
+          </button>
         </div>
         {/* Fixed at the bottom on mobile so registering stays one tap away while scrolling. */}
         <button
@@ -1066,7 +1081,7 @@ function FinancialSummary({
           aria-controls="financial-analysis"
           className="flex h-11 w-full items-center justify-center gap-2 border-t border-border text-sm font-semibold text-primary hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          {analysisOpen ? 'Ocultar análisis del mes' : 'Ver análisis del mes'}
+          {analysisOpen ? 'Ocultar análisis' : 'Ver análisis'}
           <ChevronDownIcon className={`h-4 w-4 transition-transform ${analysisOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
       </Card>
