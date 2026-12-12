@@ -66,7 +66,10 @@ export function canonicalMoney(
   if (rawFraction.length > allowedScale) {
     return {
       value: null,
-      error: currency === 'CLP' ? 'Los montos en CLP no usan decimales.' : `Usa hasta 2 decimales para ${currency}.`,
+      error:
+        currency === 'CLP'
+          ? 'Los montos en CLP no usan decimales.'
+          : `Usa hasta 2 decimales para ${currency}.`,
     };
   }
   const integer = rawInteger.replace(/^0+(?=\d)/, '');
@@ -117,7 +120,8 @@ export function formatMoney(amount: string, currency: CurrencyCode, locale = 'es
   // Whole amounts stay short (US$ 20); cents always show two digits (US$ 86,40, not 86,4).
   const trimmed = fractionPart.replace(/0+$/, '');
   const fraction = trimmed ? trimmed.padEnd(2, '0') : '';
-  const decimal = new Intl.NumberFormat(locale).formatToParts(1.1)
-    .find((part) => part.type === 'decimal')?.value ?? ',';
+  const decimal =
+    new Intl.NumberFormat(locale).formatToParts(1.1).find((part) => part.type === 'decimal')
+      ?.value ?? ',';
   return `${negative ? '− ' : ''}${symbol}\u00a0${grouped}${fraction ? `${decimal}${fraction}` : ''}`;
 }

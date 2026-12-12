@@ -48,7 +48,9 @@ export function DialogShell({
       >
         <div className="mb-5 flex items-start justify-between gap-3">
           <div>
-            <h2 id={titleId} className="text-lg font-bold text-popover-foreground">{title}</h2>
+            <h2 id={titleId} className="text-lg font-bold text-popover-foreground">
+              {title}
+            </h2>
             <p className="mt-1 text-xs text-muted-foreground">{description}</p>
           </div>
           <button
@@ -58,7 +60,16 @@ export function DialogShell({
             className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             aria-label="Cerrar"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-4 w-4"
+              aria-hidden="true"
+            >
               <path d="M18 6 6 18" />
               <path d="m6 6 12 12" />
             </svg>

@@ -21,12 +21,7 @@ import { FinancialPreferencesPanel } from './FinancialPreferencesPanel';
 
 // ── Section definitions ──
 
-type SectionId =
-  | 'cuenta'
-  | 'preferencias'
-  | 'categorias'
-  | 'seguridad'
-  | 'riesgo';
+type SectionId = 'cuenta' | 'preferencias' | 'categorias' | 'seguridad' | 'riesgo';
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: 'cuenta', label: 'Cuenta' },
@@ -124,8 +119,7 @@ function SettingsNav({
     const idx = ids.indexOf(currentId);
     let nextId: SectionId | undefined;
 
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight')
-      nextId = ids[(idx + 1) % ids.length];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextId = ids[(idx + 1) % ids.length];
     else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft')
       nextId = ids[(idx - 1 + ids.length) % ids.length];
     else if (e.key === 'Home') nextId = ids[0];
@@ -140,16 +134,26 @@ function SettingsNav({
 
   return (
     <nav aria-label="Secciones de configuracion">
-      <div role="tablist" aria-label="Secciones de configuracion"
-        className="flex overflow-x-auto rounded-xl border bg-card p-1.5 lg:sticky lg:top-20 lg:flex-col">
+      <div
+        role="tablist"
+        aria-label="Secciones de configuracion"
+        className="flex overflow-x-auto rounded-xl border bg-card p-1.5 lg:sticky lg:top-20 lg:flex-col"
+      >
         {SECTIONS.map(({ id, label }) => (
-          <button key={id} id={`nav-${id}`} role="tab"
-            aria-selected={active === id} aria-controls={`panel-${id}`}
+          <button
+            key={id}
+            id={`nav-${id}`}
+            role="tab"
+            aria-selected={active === id}
+            aria-controls={`panel-${id}`}
             tabIndex={active === id ? 0 : -1}
-            ref={(element) => { btnRefs.current[id] = element ?? undefined; }}
+            ref={(element) => {
+              btnRefs.current[id] = element ?? undefined;
+            }}
             onClick={() => onChange(id)}
             onKeyDown={(event) => handleKeyDown(event, id)}
-            className={`h-10 shrink-0 rounded-lg px-3 text-left text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+            className={`h-10 shrink-0 rounded-lg px-3 text-left text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active === id ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+          >
             {label}
           </button>
         ))}
@@ -162,7 +166,9 @@ function SettingsNav({
 
 function CuentaPanel() {
   const { user, token, isLoading, updateUser } = useAuth();
-  const [fullName, setFullName] = React.useState(user?.full_name ?? '');
+  // null = not edited, so the field follows the signed-in user's name.
+  const [fullNameDraft, setFullName] = React.useState<string | null>(null);
+  const fullName = fullNameDraft ?? user?.full_name ?? '';
   const [profileSubmitting, setProfileSubmitting] = React.useState(false);
   const [profileError, setProfileError] = React.useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = React.useState<string | null>(null);
@@ -171,10 +177,6 @@ function CuentaPanel() {
   const [exportSubmitting, setExportSubmitting] = React.useState(false);
   const [exportError, setExportError] = React.useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    setFullName(user?.full_name ?? '');
-  }, [user?.full_name]);
 
   async function handleProfileUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -191,12 +193,12 @@ function CuentaPanel() {
         full_name: fullName.trim() || null,
       });
       updateUser(confirmedUser);
-      setFullName(confirmedUser.full_name ?? '');
+      setFullName(null);
       setProfileSuccess(
         confirmedUser.full_name ? 'Nombre actualizado correctamente.' : 'Nombre visible eliminado.',
       );
     } catch (error) {
-      setFullName(user?.full_name ?? '');
+      setFullName(null);
       setProfileError(error instanceof Error ? error.message : 'No se pudo actualizar el perfil.');
     } finally {
       setProfileSubmitting(false);
@@ -218,9 +220,7 @@ function CuentaPanel() {
       setExportConfirmation('');
       setExportSuccess('Exportacion generada y descargada correctamente.');
     } catch (error) {
-      setExportError(
-        error instanceof Error ? error.message : 'No se pudo generar la exportacion.',
-      );
+      setExportError(error instanceof Error ? error.message : 'No se pudo generar la exportacion.');
     } finally {
       setExportSubmitting(false);
     }
@@ -313,7 +313,10 @@ function CuentaPanel() {
           </p>
         )}
         {profileSuccess && (
-          <p role="status" className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+          <p
+            role="status"
+            className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400"
+          >
             {profileSuccess}
           </p>
         )}
@@ -350,8 +353,8 @@ function CuentaPanel() {
               Confirma tu correo para continuar
             </label>
             <p id="export-confirmation-help" className="mt-1 text-xs text-muted-foreground">
-              Escribe exactamente <span className="font-semibold text-foreground">{email}</span>.
-              El archivo se genera en el momento y no se almacena en el servidor.
+              Escribe exactamente <span className="font-semibold text-foreground">{email}</span>. El
+              archivo se genera en el momento y no se almacena en el servidor.
             </p>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
               <input
@@ -373,12 +376,18 @@ function CuentaPanel() {
               </button>
             </div>
             {exportError && (
-              <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+              <p
+                role="alert"
+                className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400"
+              >
                 {exportError}
               </p>
             )}
             {exportSuccess && (
-              <p role="status" className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+              <p
+                role="status"
+                className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400"
+              >
                 {exportSuccess}
               </p>
             )}
@@ -419,9 +428,7 @@ function SeguridadPanel() {
   async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const currentPassword = (
-      form.elements.namedItem('current_password') as HTMLInputElement
-    ).value;
+    const currentPassword = (form.elements.namedItem('current_password') as HTMLInputElement).value;
     const newPassword = (form.elements.namedItem('new_password') as HTMLInputElement).value;
     const newPasswordConfirmation = (
       form.elements.namedItem('new_password_confirmation') as HTMLInputElement
@@ -491,10 +498,7 @@ function SeguridadPanel() {
       </SettingsRow>
 
       {showPasswordForm && (
-        <form
-          onSubmit={handlePasswordChange}
-          className="mb-4 rounded-lg border bg-muted/20 p-4"
-        >
+        <form onSubmit={handlePasswordChange} className="mb-4 rounded-lg border bg-muted/20 p-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="text-xs font-bold text-foreground">
               Contraseña actual
@@ -538,7 +542,10 @@ function SeguridadPanel() {
             </p>
           )}
           {passwordSuccess && (
-            <p role="status" className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+            <p
+              role="status"
+              className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400"
+            >
               {passwordSuccess}
             </p>
           )}
@@ -580,7 +587,6 @@ function SeguridadPanel() {
         )}
       </SettingsRow>
 
-
       <SettingsRow
         label="Sesiones activas"
         description="Puedes cerrar las demas sesiones desde Zona de riesgo. No se muestran dispositivos ni actividad sin datos reales."
@@ -590,11 +596,9 @@ function SeguridadPanel() {
           Accion disponible
         </span>
       </SettingsRow>
-
     </Card>
   );
 }
-
 
 // ── Zona de riesgo panel ──
 
@@ -616,11 +620,16 @@ function ZonaRiesgoPanel() {
   React.useEffect(() => {
     let cancelled = false;
     getAccountDeletionPolicy()
-      .then((policy) => { if (!cancelled) setDeletionPolicy(policy); })
+      .then((policy) => {
+        if (!cancelled) setDeletionPolicy(policy);
+      })
       .catch((error: unknown) => {
-        if (!cancelled) setPolicyError(error instanceof Error ? error.message : 'Cierre no disponible');
+        if (!cancelled)
+          setPolicyError(error instanceof Error ? error.message : 'Cierre no disponible');
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function handleRevokeOtherSessions() {
@@ -683,9 +692,7 @@ function ZonaRiesgoPanel() {
         state: { accountDeletionScheduledFor: result.deletion_scheduled_for },
       });
     } catch (error) {
-      setDeletionError(
-        error instanceof Error ? error.message : 'No se pudo cerrar la cuenta.',
-      );
+      setDeletionError(error instanceof Error ? error.message : 'No se pudo cerrar la cuenta.');
     } finally {
       setDeletionSubmitting(false);
     }
@@ -720,7 +727,10 @@ function ZonaRiesgoPanel() {
           </p>
         )}
         {sessionsSuccess && (
-          <p role="status" className="py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+          <p
+            role="status"
+            className="py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400"
+          >
             {sessionsSuccess}
           </p>
         )}
@@ -749,16 +759,25 @@ function ZonaRiesgoPanel() {
 
         {(!deletionPolicy?.enabled || policyError) && (
           <p role="status" className="text-sm text-muted-foreground">
-            {policyError ?? (deletionPolicy ? 'El cierre de cuentas aun no esta habilitado.' : 'Consultando disponibilidad...')}
+            {policyError ??
+              (deletionPolicy
+                ? 'El cierre de cuentas aun no esta habilitado.'
+                : 'Consultando disponibilidad...')}
           </p>
         )}
         {showDeletionForm && deletionPolicy?.enabled && (
-          <form onSubmit={handleCloseAccount} className="rounded-lg border border-rose-200 bg-rose-50/50 p-4 dark:border-rose-900/60 dark:bg-rose-950/20">
+          <form
+            onSubmit={handleCloseAccount}
+            className="rounded-lg border border-rose-200 bg-rose-50/50 p-4 dark:border-rose-900/60 dark:bg-rose-950/20"
+          >
             <p className="m-0 text-sm font-semibold text-rose-700 dark:text-rose-300">
               Se cerraran todas las sesiones ahora. Los datos se conservaran sin acceso durante 14
               dias. Al vencer el plazo ya no podras recuperarlos y se eliminaran definitivamente.
             </p>
-            <label htmlFor="deletion-password" className="mt-4 block text-xs font-bold text-foreground">
+            <label
+              htmlFor="deletion-password"
+              className="mt-4 block text-xs font-bold text-foreground"
+            >
               Contraseña actual
             </label>
             <input
@@ -770,7 +789,10 @@ function ZonaRiesgoPanel() {
               autoComplete="current-password"
               className="mt-1 h-10 w-full rounded-lg border bg-background px-3 text-sm outline-none focus:border-rose-600 focus:ring-2 focus:ring-rose-600/20"
             />
-            <label htmlFor="deletion-confirmation" className="mt-4 block text-xs font-bold text-foreground">
+            <label
+              htmlFor="deletion-confirmation"
+              className="mt-4 block text-xs font-bold text-foreground"
+            >
               Confirmacion escrita
             </label>
             <p id="deletion-confirmation-help" className="mt-1 text-xs text-muted-foreground">
@@ -788,7 +810,10 @@ function ZonaRiesgoPanel() {
               className="mt-2 h-10 w-full rounded-lg border bg-background px-3 text-sm outline-none focus:border-rose-600 focus:ring-2 focus:ring-rose-600/20"
             />
             {deletionError && (
-              <p role="alert" className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400">
+              <p
+                role="alert"
+                className="mt-3 text-sm font-semibold text-rose-600 dark:text-rose-400"
+              >
                 {deletionError}
               </p>
             )}
@@ -839,7 +864,9 @@ function ReadField({ label, value }: { label: string; value: string }) {
       <div className="flex h-10 items-center rounded-lg border bg-muted/30 px-3 text-sm text-foreground">
         {value}
       </div>
-      <p className="text-xs text-muted-foreground/70">Correo de la cuenta. No se modifica desde esta pantalla.</p>
+      <p className="text-xs text-muted-foreground/70">
+        Correo de la cuenta. No se modifica desde esta pantalla.
+      </p>
     </div>
   );
 }
@@ -859,8 +886,9 @@ function SettingsRow({
 }) {
   return (
     <div
-      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${isLast ? '' : 'border-b border-border'
-        }`}
+      className={`flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between ${
+        isLast ? '' : 'border-b border-border'
+      }`}
     >
       <div className="min-w-0 flex-1">
         <p className={`text-sm font-bold ${labelClass || 'text-foreground'}`}>{label}</p>
@@ -870,7 +898,6 @@ function SettingsRow({
     </div>
   );
 }
-
 
 // ── React import (needed for useState) ──
 import React from 'react';

@@ -43,9 +43,7 @@ export function ForgotPasswordPage() {
 
         {success ? (
           <div>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">
-              Solicitud enviada
-            </h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Solicitud enviada</h2>
             <p className="m-0 mb-4 leading-relaxed text-muted-foreground">
               Si existe una cuenta con ese email, recibiras las instrucciones de recuperacion.
             </p>

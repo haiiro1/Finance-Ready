@@ -350,7 +350,8 @@ export function BancosTarjetasPage() {
     for (const account of activeAccounts) {
       getAccountPosition(token, account.id).then(
         (result) => {
-          if (!cancelled) setPositions((current) => ({ ...current, [account.id]: result.position }));
+          if (!cancelled)
+            setPositions((current) => ({ ...current, [account.id]: result.position }));
         },
         (error: BanksApiError) => {
           if (cancelled) return;
@@ -1076,11 +1077,7 @@ function AccountForm({
             onBlur={() =>
               onChange((current) => ({
                 ...current,
-                openingAmount: normalizeMoneyInput(
-                  current.openingAmount,
-                  current.currency,
-                  true,
-                ),
+                openingAmount: normalizeMoneyInput(current.openingAmount, current.currency, true),
               }))
             }
             className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
@@ -1229,7 +1226,9 @@ function AccountsSection({
           <ul className="divide-y rounded-xl border border-border bg-card shadow-sm">
             {accounts.map((account) => {
               const institution =
-                account.institution_id === null ? null : (institutions.get(account.institution_id) ?? null);
+                account.institution_id === null
+                  ? null
+                  : (institutions.get(account.institution_id) ?? null);
               const position = positions[account.id];
               return (
                 <li key={account.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
@@ -1264,7 +1263,10 @@ function AccountsSection({
                       formatMoney(position, account.currency)
                     )}
                   </p>
-                  <OverflowActions onEdit={() => onEdit(account)} onArchive={() => onArchive(account)} />
+                  <OverflowActions
+                    onEdit={() => onEdit(account)}
+                    onArchive={() => onArchive(account)}
+                  />
                 </li>
               );
             })}
@@ -1303,9 +1305,7 @@ function InstitutionsPanel({
         <div className="grid gap-3 sm:grid-cols-2">
           {institutions.map((institution) => {
             const count = accounts.filter((item) => item.institution_id === institution.id).length;
-            const cardCount = cards.filter(
-              (item) => item.institution_id === institution.id,
-            ).length;
+            const cardCount = cards.filter((item) => item.institution_id === institution.id).length;
             return (
               <article
                 key={institution.id}
@@ -1359,7 +1359,10 @@ function OverflowActions({ onEdit, onArchive }: { onEdit: () => void; onArchive:
       </summary>
       <div className="absolute right-0 top-full z-50 mt-1 w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg">
         <MenuButton onClick={() => select(onEdit)}>Editar</MenuButton>
-        <MenuButton className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => select(onArchive)}>
+        <MenuButton
+          className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => select(onArchive)}
+        >
           Archivar
         </MenuButton>
       </div>
@@ -1533,7 +1536,10 @@ function ArchiveConfirmation({
       closeDisabled={submitting}
     >
       {error && (
-        <p role="alert" className="mb-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+        >
           {error}
         </p>
       )}

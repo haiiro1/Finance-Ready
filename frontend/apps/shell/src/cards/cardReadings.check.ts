@@ -1,5 +1,11 @@
 import type { CardBillingCycle } from '@finance-ready/shared-types';
-import { isPositiveAmount, payableCycles, percentOf, subtractAmounts, sumAmounts } from './cardReadings';
+import {
+  isPositiveAmount,
+  payableCycles,
+  percentOf,
+  subtractAmounts,
+  sumAmounts,
+} from './cardReadings';
 import { todayIn } from '../settings/financialToday';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -14,7 +20,10 @@ export function checkCardReadings() {
   assert(subtractAmounts('1500000', '486300') === '1013700', 'available credit');
   assert(subtractAmounts('1000.00', '86.40') === '913.6', 'USD available');
   assert(subtractAmounts('100', '250') === '-150', 'over limit is negative');
-  assert(isPositiveAmount('0.0001') && !isPositiveAmount('0') && !isPositiveAmount('-5'), 'positive');
+  assert(
+    isPositiveAmount('0.0001') && !isPositiveAmount('0') && !isPositiveAmount('-5'),
+    'positive',
+  );
   assert(percentOf('486300', '1500000') === 32, 'bar width');
   assert(percentOf('2000', '1000') === 100 && percentOf('5', '0') === 0, 'bar is clamped');
 

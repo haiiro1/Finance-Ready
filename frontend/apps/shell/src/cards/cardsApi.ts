@@ -230,7 +230,10 @@ export function createCardCashAdvance(
   cardId: number,
   data: CardCashAdvanceRequest,
 ): Promise<FinancialEvent> {
-  return request(token, `/cards/${cardId}/cash-advances`, { method: 'POST', body: JSON.stringify(data) });
+  return request(token, `/cards/${cardId}/cash-advances`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export function getCardObligation(

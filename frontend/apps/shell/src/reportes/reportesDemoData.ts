@@ -55,8 +55,8 @@ export interface DemoProjectionRow {
 }
 
 export interface DemoProjectionMeta {
-  horizon: string;           // e.g. "3 meses (Jul – Sep 2026)"
-  cutoffDate: string;        // e.g. "30 Jun 2026"
+  horizon: string; // e.g. "3 meses (Jul – Sep 2026)"
+  cutoffDate: string; // e.g. "30 Jun 2026"
   currency: Currency;
   assumptions: string[];
 }

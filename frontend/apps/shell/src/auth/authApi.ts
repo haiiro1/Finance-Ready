@@ -68,7 +68,8 @@ export async function login(request: LoginRequest): Promise<AuthResponse> {
       throw new Error('El periodo de gracia termino y la cuenta ya no puede reactivarse');
     }
     if (response.status === 401) throw new Error('Credenciales invalidas');
-    if (response.status === 403) throw new Error('Debes verificar tu email antes de iniciar sesion');
+    if (response.status === 403)
+      throw new Error('Debes verificar tu email antes de iniciar sesion');
     throw new Error('Error al iniciar sesion');
   }
   return response.json() as Promise<AuthResponse>;
@@ -83,7 +84,8 @@ export async function register(request: RegisterRequest): Promise<RegisterRespon
   });
   if (!response.ok) {
     if (response.status === 409) throw new Error('El email ya está registrado');
-    if (response.status === 422) throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');
+    if (response.status === 422)
+      throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');
     throw new Error('Error al registrar');
   }
   return response.json() as Promise<RegisterResponse>;
@@ -250,7 +252,9 @@ export async function changePassword(
       throw new Error('Esta cuenta no tiene una Contraseña local. Usa la recuperacion de acceso.');
     }
     if (response.status === 422) {
-      throw new Error('La nueva Contraseña debe tener al menos 8 caracteres, una letra y un numero');
+      throw new Error(
+        'La nueva Contraseña debe tener al menos 8 caracteres, una letra y un numero',
+      );
     }
     if (response.status === 401) throw new Error('La sesion ya no es valida');
     throw new Error('No se pudo cambiar la Contraseña');
@@ -258,9 +262,7 @@ export async function changePassword(
   return response.json() as Promise<PasswordChangeResponse>;
 }
 
-export async function revokeOtherSessions(
-  token: string,
-): Promise<RevokeOtherSessionsResponse> {
+export async function revokeOtherSessions(token: string): Promise<RevokeOtherSessionsResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/sessions/revoke-others`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },

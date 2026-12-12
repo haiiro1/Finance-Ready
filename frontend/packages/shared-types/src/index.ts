@@ -617,15 +617,26 @@ export type FinancialDashboard = {
   locale: string;
   default_currency: CurrencyCode;
   accounts: { currency: CurrencyCode; position: string; account_count: number }[] | null;
-  cards: {
-    currency: CurrencyCode; obligation: string; credit_balance: string; book_count: number;
-    next_due_on: string | null; next_due_obligation: string | null;
-  }[] | null;
-  loans: {
-    currency: CurrencyCode; payable_principal: string; receivable_principal: string;
-    loan_count: number; next_payable: DashboardNextInstallment | null;
-    next_receivable: DashboardNextInstallment | null;
-  }[] | null;
+  cards:
+    | {
+        currency: CurrencyCode;
+        obligation: string;
+        credit_balance: string;
+        book_count: number;
+        next_due_on: string | null;
+        next_due_obligation: string | null;
+      }[]
+    | null;
+  loans:
+    | {
+        currency: CurrencyCode;
+        payable_principal: string;
+        receivable_principal: string;
+        loan_count: number;
+        next_payable: DashboardNextInstallment | null;
+        next_receivable: DashboardNextInstallment | null;
+      }[]
+    | null;
   activity: FinancialTransactionSummary | null;
   errors: Partial<Record<'accounts' | 'cards' | 'loans' | 'activity', string>>;
   schedule_basis: string;
