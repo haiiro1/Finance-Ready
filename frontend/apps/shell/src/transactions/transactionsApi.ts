@@ -105,7 +105,7 @@ function parseError(status: number, body: unknown): TransactionsApiError {
   };
 }
 
-async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${appConfig.apiUrl}${path}`, {
