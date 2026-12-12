@@ -13,6 +13,7 @@ import { ExpenseCategories, MonthlyEvolution } from '../finanzas/AnalysisCards';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { formatMoney } from '../transactions/money';
 import type { TransactionsApiError } from '../transactions/transactionsApi';
+import { ProjectionsPanel } from './ProjectionsPanel';
 import { getObservedReport } from './reportsApi';
 import { formatDay, localToday, presetPeriod } from './reportPeriods';
 import type { Period, PeriodPreset } from './reportPeriods';
@@ -250,13 +251,9 @@ export function ReportesPage() {
         </>
       )}
       <TabPanel id="projections" active={tab}>
-        <Card className="p-6">
-          <h3 className="text-sm font-bold text-foreground">Proyecciones aún no disponibles</h3>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            Aquí verás cuotas, suscripciones y otros compromisos futuros, siempre separados de lo
-            observado. Por ahora este reporte solo muestra datos registrados.
-          </p>
-        </Card>
+        {tab === 'projections' && token && (
+          <ProjectionsPanel token={token} currency={currency} onUnauthorized={logout} />
+        )}
       </TabPanel>
     </div>
   );
