@@ -230,13 +230,16 @@ test('a new subscription can be shared from the start, even if the owner does no
   await flush();
   await change(byLabel(container, 'Servicio'), 'Spotify');
   await change(byLabel(container, 'Monto de cada cobro'), '10000');
-  await change(byLabel(container, 'Agregar persona'), 'Beto');
-  await click(button(container, 'Agregar'));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await change(byLabel(dialog, 'Agregar persona'), 'Beto');
+  await click(button(dialog, 'Agregar'));
   await flush();
   const yoNoPago = [...container.querySelectorAll('label')]
-    .find((label) => label.textContent?.includes('Yo no pago'))!
+    .find((label) => label.textContent?.includes('Yo también pago una parte'))!
     .querySelector('input')!;
+  expect(container.textContent?.replace(/\s/g, '')).toContain('Tú$5.000Beto$5.000');
   await click(yoNoPago);
+  expect(container.textContent?.replace(/\s/g, '')).toContain('Beto$10.000');
   await click(button(container, 'Agregar suscripción'));
   await flush();
   expect(createParticipant).toHaveBeenCalledWith('token', 'Beto');

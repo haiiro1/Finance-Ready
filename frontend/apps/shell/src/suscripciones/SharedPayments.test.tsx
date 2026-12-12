@@ -77,12 +77,13 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   expect(plain(container.textContent)).toContain('Tedebe$1.333');
   expect(plain(container.textContent)).toContain('yadevolvió$2.000');
 
-  await click(button(container, 'Registrar reembolso'));
+  await click(button(container, 'Registrar devolución'));
   const dialog = document.querySelector('[role="dialog"]')!;
   const options = [...dialog.querySelectorAll('option')].map((option) => option.textContent);
   expect(options).toEqual(['Cuenta CLP']);
+  expect(dialog.textContent?.replace(/\s/g, '')).toContain('Falta$1.333');
   const submit = [...dialog.querySelectorAll('button')].find(
-    (item) => item.textContent === 'Registrar reembolso',
+    (item) => item.textContent === 'Registrar devolución',
   )!;
   await click(submit);
   await flush();
@@ -92,7 +93,7 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   const [first, second] = vi.mocked(reimburse).mock.calls;
   expect(first[2]).toMatchObject({ account_id: 1, amount: '1333' });
   expect(second[2].idempotency_key).toBe(first[2].idempotency_key);
-  expect(container.textContent).toContain('Registraste el reembolso de Ana');
+  expect(container.textContent).toContain('Registraste que Ana te devolvió');
   expect(listResponsibilities).toHaveBeenCalledTimes(2);
 });
 
@@ -106,7 +107,7 @@ test('adding a person sends only the alias', async () => {
   await flush();
   expect(container.textContent).toContain('Nadie te debe nada');
   await change(container.querySelector('input[placeholder="Ej: Ana"]')!, '  Ana  ');
-  await click(button(container, 'Agregar persona'));
+  await click(button(container, 'Agregar'));
   await flush();
   expect(createParticipant).toHaveBeenCalledWith('t', 'Ana');
 });
@@ -123,7 +124,13 @@ test('the split rule is edited as parts and saved for future payments', async ()
   vi.mocked(listParticipants).mockResolvedValue({ items: [ana] });
   vi.mocked(setShareRule).mockResolvedValue(saved);
   const onSaved = vi.fn();
-  const subscription = { id: 1, status: 'active', archived_at: null } as Subscription;
+  const subscription = {
+    id: 1,
+    status: 'active',
+    archived_at: null,
+    amount: '9000',
+    currency: 'CLP',
+  } as Subscription;
   const { container } = await render(
     <ShareRuleSection
       token="t"
@@ -135,13 +142,11 @@ test('the split rule is edited as parts and saved for future payments', async ()
   await flush();
   expect(container.textContent).toContain('La pagas completa tú');
   await click(button(container, 'Repartir'));
-  const checkbox = (text: string) =>
-    [...container.querySelectorAll('label')]
-      .find((label) => label.textContent?.includes(text))!
-      .querySelector('input')!;
-  await click(checkbox('Ana'));
+  await click(button(container, 'Incluir'));
   const weight = [...container.querySelectorAll('input[type="number"]')][1];
   await change(weight, '2');
+  expect(plain(container.textContent)).toContain('Tú$3.000');
+  expect(plain(container.textContent)).toContain('Ana$6.000');
   await click(button(container, 'Guardar reparto'));
   await flush();
   expect(setShareRule).toHaveBeenCalledWith('t', 1, {
@@ -149,7 +154,7 @@ test('the split rule is edited as parts and saved for future payments', async ()
     shares: [{ participant_id: 5, weight: 2 }],
   });
   expect(onSaved).toHaveBeenCalled();
-  expect(container.textContent).toContain('Ana: 2 partes de 3');
+  expect(plain(container.textContent)).toContain('Ana2partesde3');
 });
 
 test('the owner can stay out of the split when it is only charged to their card', async () => {
@@ -164,7 +169,13 @@ test('the owner can stay out of the split when it is only charged to their card'
     .mockResolvedValue(saved);
   vi.mocked(listParticipants).mockResolvedValue({ items: [ana] });
   vi.mocked(setShareRule).mockResolvedValue(saved);
-  const subscription = { id: 1, status: 'active', archived_at: null } as Subscription;
+  const subscription = {
+    id: 1,
+    status: 'active',
+    archived_at: null,
+    amount: '9000',
+    currency: 'CLP',
+  } as Subscription;
   const { container } = await render(
     <ShareRuleSection
       token="t"
@@ -179,13 +190,13 @@ test('the owner can stay out of the split when it is only charged to their card'
     [...container.querySelectorAll('label')]
       .find((label) => label.textContent?.includes(text))!
       .querySelector('input')!;
-  await click(checkbox('Yo no pago'));
-  await click(checkbox('Ana'));
+  await click(checkbox('Yo también pago una parte'));
+  await click(button(container, 'Incluir'));
   await click(button(container, 'Guardar reparto'));
   await flush();
   expect(setShareRule).toHaveBeenCalledWith('t', 1, {
     owner_weight: 0,
     shares: [{ participant_id: 5, weight: 1 }],
   });
-  expect(container.textContent).toContain('Tú no pagas');
+  expect(container.textContent).toContain('No pagas');
 });

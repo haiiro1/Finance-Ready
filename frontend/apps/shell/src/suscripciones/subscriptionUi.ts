@@ -59,3 +59,70 @@ export function relativeDay(days: number): string {
   if (days < 0) return days === -1 ? 'ayer' : `hace ${-days} días`;
   return `en ${days} días`;
 }
+
+const MINOR_DIGITS: Record<string, number> = { CLP: 0 };
+
+function toMinor(amount: string, digits: number): bigint {
+  const [whole, fraction = ''] = amount.replace('-', '').split('.');
+  return BigInt(whole + fraction.padEnd(digits, '0').slice(0, digits));
+}
+
+function fromMinor(value: bigint, digits: number): string {
+  if (!digits) return value.toString();
+  const text = value.toString().padStart(digits + 1, '0');
+  return `${text.slice(0, -digits)}.${text.slice(-digits)}`;
+}
+
+/**
+ * Preview of the backend's split (subscriptions/sharing.py `split`): each part is rounded down
+ * to the currency unit; the residue stays with the owner, or goes to the first participants
+ * when the owner pays nothing. The backend still computes the real amounts when a charge is paid.
+ */
+export function splitPreview(
+  amount: string,
+  currency: string,
+  ownerWeight: number,
+  weights: number[],
+): { owner: string; parts: string[] } {
+  const digits = MINOR_DIGITS[currency] ?? 2;
+  const total = toMinor(amount, digits);
+  const sum = BigInt(ownerWeight + weights.reduce((a, b) => a + b, 0));
+  if (!sum || !weights.length) return { owner: fromMinor(total, digits), parts: [] };
+  const parts = weights.map((weight) => (total * BigInt(weight)) / sum);
+  let residue = total - parts.reduce((a, b) => a + b, 0n);
+  if (ownerWeight === 0) {
+    for (let index = 0; residue > 0n; index = (index + 1) % parts.length, residue -= 1n) {
+      parts[index] += 1n;
+    }
+  }
+  return {
+    owner: fromMinor(ownerWeight === 0 ? 0n : residue, digits),
+    parts: parts.map((part) => fromMinor(part, digits)),
+  };
+}
+
+/** Next `count` charge dates from today, mirroring the backend calendar (month ends clamp). */
+export function nextCharges(
+  anchor: string,
+  frequency: 'weekly' | 'monthly' | 'yearly',
+  interval: number,
+  today: string,
+  count = 3,
+): string[] {
+  const [y, m, d] = anchor.split('-').map(Number);
+  const at = (step: number): string => {
+    if (frequency === 'weekly') {
+      return new Date(Date.UTC(y, m - 1, d + step * 7 * interval)).toISOString().slice(0, 10);
+    }
+    const months = m - 1 + step * interval * (frequency === 'yearly' ? 12 : 1);
+    const year = y + Math.floor(months / 12);
+    const month = ((months % 12) + 12) % 12;
+    const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, month, Math.min(d, last))).toISOString().slice(0, 10);
+  };
+  let step = 0;
+  // Walk back to the first charge on or after today, whether the anchor is past or future.
+  while (step > -5000 && at(step - 1) >= today) step -= 1;
+  while (at(step) < today) step += 1;
+  return Array.from({ length: count }, (_, index) => at(step + index));
+}

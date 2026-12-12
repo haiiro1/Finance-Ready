@@ -34,8 +34,10 @@ import {
   asApiError,
   formatDate,
   localToday,
+  splitPreview,
   useIdempotencyKey,
 } from './subscriptionUi';
+import { Avatar, FormSection, SplitPreview, Toggle } from './formParts';
 
 type Loaded<T> = { key: string; data: T | null; error: string | null };
 
@@ -229,9 +231,9 @@ function ResponsibilityRow({
             type="button"
             onClick={onReimburse}
             className={SECONDARY_BUTTON}
-            aria-label={`Registrar reembolso de ${item.participant_alias} por ${item.subscription_name}`}
+            aria-label={`Registrar devolución de ${item.participant_alias} por ${item.subscription_name}`}
           >
-            Registrar reembolso
+            Registrar devolución
           </button>
         )}
       </div>
@@ -251,7 +253,6 @@ function ParticipantsEditor({
   onUnauthorized: () => void;
 }) {
   const inputId = useId();
-  const [alias, setAlias] = useState('');
   const [editing, setEditing] = useState<{ id: number; alias: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -273,24 +274,17 @@ function ParticipantsEditor({
     }
   };
 
-  const add = async (event: FormEvent) => {
-    event.preventDefault();
-    const value = alias.trim();
-    if (!value) return;
-    if (await run(() => createParticipant(token, value), `Agregaste a ${value}.`)) setAlias('');
-  };
-
   return (
     <section className="mt-5 border-t border-border pt-4" aria-labelledby={`${inputId}-title`}>
       <h4 id={`${inputId}-title`} className="text-xs font-bold text-foreground">
-        Personas con las que compartes
+        Personas con las que compartes{participants.length ? ` (${participants.length})` : ''}
       </h4>
       <p className="mt-1 text-xs text-muted-foreground">
         Solo un nombre para reconocerlas. No reciben acceso ni avisos.
       </p>
       {participants.length > 0 && (
         <ul className="mt-3 flex flex-col gap-2">
-          {participants.map((person) =>
+          {participants.map((person, index) =>
             editing?.id === person.id ? (
               <li key={person.id}>
                 <form
@@ -328,9 +322,15 @@ function ParticipantsEditor({
                 </form>
               </li>
             ) : (
-              <li key={person.id} className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm text-foreground">{person.alias}</span>
-                <span className="flex gap-2">
+              <li key={person.id} className="flex flex-wrap items-center gap-3">
+                <Avatar name={person.alias} tone={index + 1} />
+                <span className="min-w-[12rem] flex-1 text-sm">
+                  <span className="block font-semibold text-foreground">{person.alias}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {describePerson(person)}
+                  </span>
+                </span>
+                <span className="ml-11 flex gap-2 sm:ml-0">
                   <button
                     type="button"
                     disabled={busy}
@@ -365,24 +365,17 @@ function ParticipantsEditor({
           )}
         </ul>
       )}
-      <form onSubmit={add} className="mt-3 flex flex-wrap items-end gap-2">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={inputId} className="text-xs font-bold text-foreground">
-            Nombre
-          </label>
-          <input
-            id={inputId}
-            value={alias}
-            maxLength={60}
-            onChange={(event) => setAlias(event.target.value)}
-            placeholder="Ej: Ana"
-            className={`${INPUT_CLASS} max-w-56`}
-          />
-        </div>
-        <button type="submit" disabled={busy || !alias.trim()} className={SECONDARY_BUTTON}>
-          Agregar persona
-        </button>
-      </form>
+      <div className="mt-3">
+        <AddPersonInline
+          token={token}
+          disabled={busy}
+          onUnauthorized={onUnauthorized}
+          onAdded={(person) => onChanged(`Agregaste a ${person.alias}.`)}
+        />
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">
+        Archivar no borra lo que te deben: solo deja de aparecer al repartir.
+      </p>
       {error && (
         <p role="alert" className="mt-2 text-sm font-medium text-rose-700 dark:text-rose-300">
           {error}
@@ -416,6 +409,8 @@ function ReimbursementDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keyFor = useIdempotencyKey();
+  // Half rounded down to the currency unit, like the backend split.
+  const half = splitPreview(item.pending_amount, item.currency, 1, [1]).parts[0];
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -432,7 +427,7 @@ function ReimbursementDialog({
         idempotency_key: keyFor({ id: item.id, ...payload }),
       });
       onDone(
-        `Registraste el reembolso de ${item.participant_alias}: ${formatMoney(canonical, item.currency)}.`,
+        `Registraste que ${item.participant_alias} te devolvió ${formatMoney(canonical, item.currency)}.`,
       );
     } catch (caught) {
       const apiError = asApiError(caught);
@@ -445,68 +440,101 @@ function ReimbursementDialog({
 
   return (
     <DialogShell
-      title={`Reembolso de ${item.participant_alias}`}
-      description={`${item.subscription_name}, cobro del ${formatDate(item.due_on, true)}. Falta ${formatMoney(
-        item.pending_amount,
-        item.currency,
-      )}.`}
+      title={`${item.participant_alias} te devuelve`}
+      description={`${item.subscription_name}, cobro del ${formatDate(item.due_on, true)}.`}
       onClose={onClose}
       closeDisabled={busy}
     >
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <p className="text-sm text-muted-foreground">
-          Registra solo dinero que ya recibiste. Entra a la cuenta que elijas y baja tu gasto en la
-          suscripción; no cuenta como ingreso.
-        </p>
-        {accounts.length === 0 ? (
-          <p role="alert" className="text-sm text-foreground">
-            Necesitas una cuenta activa en {item.currency} para registrar el reembolso.
+        <div className="flex items-center justify-between gap-4 rounded-lg bg-amber-50 px-4 py-3 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <p className="text-sm">
+            Le tocaba {formatMoney(item.amount, item.currency)}
+            {/[1-9]/.test(item.reimbursed_amount) && (
+              <>
+                <br />
+                ya devolvió {formatMoney(item.reimbursed_amount, item.currency)}
+              </>
+            )}
           </p>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`${ids}-account`} className="text-xs font-bold text-popover-foreground">
-              Cuenta donde lo recibiste
-            </label>
-            <select
-              id={`${ids}-account`}
-              value={accountId}
-              onChange={(event) => setAccountId(event.target.value)}
-              className={INPUT_CLASS}
-            >
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <p className="text-right">
+            <span className="block text-xs">Falta</span>
+            <span className="text-xl font-bold tabular-nums">
+              {formatMoney(item.pending_amount, item.currency)}
+            </span>
+          </p>
+        </div>
+        <FormSection
+          title="Lo que te devolvió"
+          note="Registra solo dinero que ya recibiste. Entra a tu cuenta y baja tu gasto en la suscripción; no cuenta como ingreso."
+        >
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${ids}-amount`} className="text-xs font-bold text-popover-foreground">
-              Monto recibido ({item.currency as CurrencyCode})
+              Monto ({item.currency as CurrencyCode})
             </label>
             <input
               id={`${ids}-amount`}
               inputMode="decimal"
               value={amount}
               onChange={(event) => setAmount(formatMoneyInput(event.target.value, item.currency))}
-              className={INPUT_CLASS}
+              className={`${INPUT_CLASS} text-base font-semibold tabular-nums`}
             />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`${ids}-date`} className="text-xs font-bold text-popover-foreground">
-              Fecha
-            </label>
-            <input
-              id={`${ids}-date`}
-              type="date"
-              value={occurredOn}
-              onChange={(event) => setOccurredOn(event.target.value)}
-              className={INPUT_CLASS}
-            />
+          <div className="flex flex-wrap gap-2">
+            {[
+              { label: 'Todo lo que falta', value: item.pending_amount },
+              { label: 'La mitad', value: half },
+            ].map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                onClick={() => setAmount(formatCanonicalMoneyInput(option.value, item.currency))}
+                className="inline-flex min-h-9 items-center rounded-full border border-border bg-card px-3.5 text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
-        </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {accounts.length === 0 ? (
+              <p role="alert" className="text-sm text-foreground">
+                Necesitas una cuenta activa en {item.currency} para registrarlo.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor={`${ids}-account`}
+                  className="text-xs font-bold text-popover-foreground"
+                >
+                  Llegó a
+                </label>
+                <select
+                  id={`${ids}-account`}
+                  value={accountId}
+                  onChange={(event) => setAccountId(event.target.value)}
+                  className={INPUT_CLASS}
+                >
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={`${ids}-date`} className="text-xs font-bold text-popover-foreground">
+                Fecha
+              </label>
+              <input
+                id={`${ids}-date`}
+                type="date"
+                value={occurredOn}
+                onChange={(event) => setOccurredOn(event.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+          </div>
+        </FormSection>
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
             {error}
@@ -514,10 +542,10 @@ function ReimbursementDialog({
         )}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
-            Volver
+            Cancelar
           </button>
           <button type="submit" disabled={busy || accounts.length === 0} className={PRIMARY_BUTTON}>
-            {busy ? 'Registrando…' : 'Registrar reembolso'}
+            {busy ? 'Registrando…' : 'Registrar devolución'}
           </button>
         </div>
       </form>
@@ -530,11 +558,14 @@ export function ShareRuleSection({
   token,
   subscription,
   onSaved,
+  onRule,
   onUnauthorized,
 }: {
   token: string;
   subscription: Subscription;
   onSaved: (message: string) => void;
+  /** Gets each loaded rule, so the detail can show the user's own part. */
+  onRule?: (rule: SubscriptionShareRule) => void;
   onUnauthorized: () => void;
 }) {
   const ids = useId();
@@ -554,8 +585,9 @@ export function ShareRuleSection({
     let active = true;
     Promise.all([getShareRule(token, subscription.id), listParticipants(token)])
       .then(([rule, participants]) => {
-        if (active)
-          setState({ key, data: { rule, participants: participants.items }, error: null });
+        if (!active) return;
+        setState({ key, data: { rule, participants: participants.items }, error: null });
+        onRule?.(rule);
       })
       .catch((caught: unknown) => {
         if (!active) return;
@@ -566,7 +598,7 @@ export function ShareRuleSection({
     return () => {
       active = false;
     };
-  }, [token, subscription.id, key, onUnauthorized]);
+  }, [token, subscription.id, key, onRule, onUnauthorized]);
 
   const data = loading ? null : (state?.data ?? null);
   const rule = data?.rule;
@@ -584,6 +616,26 @@ export function ShareRuleSection({
       ),
     });
   };
+
+  const draftPreview = (() => {
+    if (!draft || !data) return null;
+    const owner = Number(draft.owner);
+    const people = data.participants.filter((person) => person.id in draft.weights);
+    const weights = people.map((person) => Number(draft.weights[person.id]));
+    const ok = (value: number) => Number.isInteger(value) && value >= 1 && value <= 100;
+    if (!people.length || !weights.every(ok) || !(owner === 0 || ok(owner))) return null;
+    const split = splitPreview(subscription.amount, subscription.currency, owner, weights);
+    const money = (value: string) => formatMoney(value, subscription.currency);
+    return [
+      ...(owner ? [{ name: 'Tú', amount: money(split.owner), weight: owner, tone: 0 }] : []),
+      ...people.map((person, index) => ({
+        name: person.alias,
+        amount: money(split.parts[index]),
+        weight: weights[index],
+        tone: data.participants.indexOf(person) + 1,
+      })),
+    ];
+  })();
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -648,57 +700,80 @@ export function ShareRuleSection({
       ) : draft ? (
         <form onSubmit={save} className="mt-3 flex flex-col gap-3" noValidate>
           <p className="text-sm text-muted-foreground">
-            Indica cuántas partes paga cada uno: 1 y 1 es mitad y mitad. Al registrar cada pago,
-            Finance Ready calcula los montos.
+            Cada cobro se divide según las partes: 1 y 1 es mitad y mitad. Aplica desde el próximo
+            pago que registres.
           </p>
-          <label className="flex items-center gap-2 text-sm text-foreground">
-            <input
-              type="checkbox"
-              checked={draft.owner === '0'}
-              onChange={(event) => setDraft({ ...draft, owner: event.target.checked ? '0' : '1' })}
-              className="h-4 w-4 rounded border-input"
-            />
-            Yo no pago: solo se cobra en mi tarjeta o cuenta
-          </label>
-          {draft.owner !== '0' && (
-            <WeightField
-              id={`${ids}-owner`}
-              label="Tus partes"
-              value={draft.owner}
-              onChange={(value) => setDraft({ ...draft, owner: value })}
-            />
-          )}
-          {data.participants.map((person) => {
-            const included = person.id in draft.weights;
-            return (
-              <div key={person.id} className="flex flex-wrap items-end gap-3">
-                <label className="flex h-10 items-center gap-2 text-sm text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={included}
-                    onChange={(event) => {
-                      const weights = { ...draft.weights };
-                      if (event.target.checked) weights[person.id] = '1';
-                      else delete weights[person.id];
-                      setDraft({ ...draft, weights });
-                    }}
-                    className="h-4 w-4 rounded border-input"
-                  />
-                  {person.alias}
-                </label>
-                {included && (
-                  <WeightField
-                    id={`${ids}-p${person.id}`}
-                    label={`Partes de ${person.alias}`}
-                    value={draft.weights[person.id]}
-                    onChange={(value) =>
-                      setDraft({ ...draft, weights: { ...draft.weights, [person.id]: value } })
-                    }
-                  />
-                )}
-              </div>
-            );
-          })}
+          <Toggle
+            label="Yo también pago una parte"
+            hint="Apágalo si solo se cobra en tu tarjeta o cuenta."
+            checked={draft.owner !== '0'}
+            onChange={(on) => setDraft({ ...draft, owner: on ? '1' : '0' })}
+          />
+          <ul className="flex flex-col gap-2">
+            {draft.owner !== '0' && (
+              <li className="flex items-center gap-3">
+                <Avatar name="Tú" />
+                <span className="flex-1 text-sm text-foreground">Tú</span>
+                <WeightField
+                  id={`${ids}-owner`}
+                  label="Tus partes"
+                  value={draft.owner}
+                  min={1}
+                  onChange={(value) => setDraft({ ...draft, owner: value })}
+                />
+                <span aria-hidden="true" className="w-8" />
+              </li>
+            )}
+            {data.participants.map((person, index) => {
+              const included = person.id in draft.weights;
+              return (
+                <li key={person.id} className="flex items-center gap-3">
+                  <Avatar name={person.alias} tone={index + 1} />
+                  <span
+                    className={`flex-1 text-sm ${included ? 'text-foreground' : 'text-muted-foreground'}`}
+                  >
+                    {person.alias}
+                  </span>
+                  {included ? (
+                    <>
+                      <WeightField
+                        id={`${ids}-p${person.id}`}
+                        label={`Partes de ${person.alias}`}
+                        value={draft.weights[person.id]}
+                        min={1}
+                        onChange={(value) =>
+                          setDraft({ ...draft, weights: { ...draft.weights, [person.id]: value } })
+                        }
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Quitar a ${person.alias} del reparto`}
+                        onClick={() => {
+                          const weights = { ...draft.weights };
+                          delete weights[person.id];
+                          setDraft({ ...draft, weights });
+                        }}
+                        className="h-8 w-8 rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        ×
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Incluir a ${person.alias}`}
+                      onClick={() =>
+                        setDraft({ ...draft, weights: { ...draft.weights, [person.id]: '1' } })
+                      }
+                      className={SECONDARY_BUTTON}
+                    >
+                      Incluir
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
           <AddPersonInline
             token={token}
             disabled={busy}
@@ -718,6 +793,17 @@ export function ShareRuleSection({
               setDraft({ ...draft, weights: { ...draft.weights, [person.id]: '1' } });
             }}
           />
+          {draftPreview && (
+            <SplitPreview
+              caption={`Así queda cada cobro de ${formatMoney(subscription.amount, subscription.currency)}`}
+              note={
+                draft.owner !== '0'
+                  ? 'Si no da exacto, la diferencia de redondeo la pagas tú.'
+                  : 'Si no da exacto, la diferencia de redondeo la pagan los primeros de la lista.'
+              }
+              rows={draftPreview}
+            />
+          )}
           {error && (
             <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
               {error}
@@ -740,15 +826,21 @@ export function ShareRuleSection({
       ) : rule.shares.length === 0 ? (
         <p className="mt-2 text-sm text-muted-foreground">La pagas completa tú.</p>
       ) : (
-        <ul className="mt-2 flex flex-col gap-1 text-sm text-foreground">
-          <li>
-            {rule.owner_weight
-              ? `Tú: ${partsLabel(rule.owner_weight)} de ${totalParts}`
-              : 'Tú no pagas: solo se cobra en tu medio de pago.'}
+        <ul className="mt-3 flex flex-col gap-2 text-sm text-foreground">
+          <li className="flex items-center gap-3">
+            <Avatar name="Tú" />
+            <span className="flex-1">Tú</span>
+            <span className="font-semibold">
+              {rule.owner_weight ? `${partsLabel(rule.owner_weight)} de ${totalParts}` : 'No pagas'}
+            </span>
           </li>
-          {rule.shares.map((item) => (
-            <li key={item.participant_id}>
-              {item.alias}: {partsLabel(item.weight)} de {totalParts}
+          {rule.shares.map((item, index) => (
+            <li key={item.participant_id} className="flex items-center gap-3">
+              <Avatar name={item.alias} tone={index + 1} />
+              <span className="flex-1">{item.alias}</span>
+              <span className="font-semibold">
+                {partsLabel(item.weight)} de {totalParts}
+              </span>
             </li>
           ))}
         </ul>
@@ -765,30 +857,57 @@ function WeightField({
   id,
   label,
   value,
+  min,
   onChange,
 }: {
   id: string;
   label: string;
   value: string;
+  min: number;
   onChange: (value: string) => void;
 }) {
+  const number = Number(value);
+  const step = (delta: number) =>
+    onChange(
+      String(Math.min(100, Math.max(min, (Number.isFinite(number) ? number : min) + delta))),
+    );
+  const buttonClass =
+    'h-8 w-8 rounded-lg border border-input text-base font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40';
   return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-xs font-bold text-popover-foreground">
+    <span className="flex items-center gap-1.5">
+      <button
+        type="button"
+        aria-label={`Una parte menos (${label})`}
+        disabled={number <= min}
+        onClick={() => step(-1)}
+        className={buttonClass}
+      >
+        −
+      </button>
+      <label htmlFor={id} className="sr-only">
         {label}
       </label>
       <input
         id={id}
         type="number"
         inputMode="numeric"
-        min={0}
+        min={min}
         max={100}
         step={1}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className={`${INPUT_CLASS} w-24`}
+        className="h-8 w-12 rounded-lg border border-input bg-background text-center text-sm font-semibold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
-    </div>
+      <button
+        type="button"
+        aria-label={`Una parte más (${label})`}
+        disabled={number >= 100}
+        onClick={() => step(1)}
+        className={buttonClass}
+      >
+        +
+      </button>
+    </span>
   );
 }
 
@@ -799,12 +918,17 @@ export function ShareOnCreate({
   token,
   value,
   onChange,
+  amount,
+  currency,
   disabled,
   onUnauthorized,
 }: {
   token: string;
   value: NewShare;
   onChange: (value: NewShare) => void;
+  /** Canonical amount of one charge, or null while it isn't valid yet. */
+  amount: string | null;
+  currency: CurrencyCode;
   disabled: boolean;
   onUnauthorized: () => void;
 }) {
@@ -829,33 +953,52 @@ export function ShareOnCreate({
     };
   }, [token, onUnauthorized]);
 
-  const toggle = (id: number, checked: boolean) =>
+  const toggle = (id: number) =>
     onChange({
       ...value,
-      people: checked ? [...value.people, id] : value.people.filter((item) => item !== id),
+      people: value.people.includes(id)
+        ? value.people.filter((item) => item !== id)
+        : [...value.people, id],
     });
+  const chosen = (people ?? []).filter((person) => value.people.includes(person.id));
+  const preview =
+    amount && chosen.length
+      ? splitPreview(
+          amount,
+          currency,
+          value.mePays ? 1 : 0,
+          chosen.map(() => 1),
+        )
+      : null;
 
-  const shared = value.people.length > 0;
   return (
-    <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
-      <legend className="px-1 text-xs font-bold text-popover-foreground">
-        ¿La compartes? (opcional)
-      </legend>
+    <div className="flex flex-col gap-3">
       {people === null ? (
-        <div aria-busy="true" className="h-8 animate-pulse rounded bg-muted" />
+        <div aria-busy="true" className="h-9 animate-pulse rounded bg-muted" />
       ) : (
-        people.map((person) => (
-          <label key={person.id} className="flex items-center gap-2 text-sm text-foreground">
-            <input
-              type="checkbox"
-              checked={value.people.includes(person.id)}
-              onChange={(event) => toggle(person.id, event.target.checked)}
-              disabled={disabled}
-              className="h-4 w-4 rounded border-input"
-            />
-            {person.alias}
-          </label>
-        ))
+        people.length > 0 && (
+          <div role="group" aria-label="Personas" className="flex flex-wrap gap-2">
+            {people.map((person) => {
+              const on = value.people.includes(person.id);
+              return (
+                <button
+                  key={person.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(person.id)}
+                  disabled={disabled}
+                  className={`inline-flex min-h-9 items-center rounded-full border px-3.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    on
+                      ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {person.alias}
+                </button>
+              );
+            })}
+          </div>
+        )
       )}
       <AddPersonInline
         token={token}
@@ -866,29 +1009,38 @@ export function ShareOnCreate({
           onChange({ ...value, people: [...value.people, person.id] });
         }}
       />
-      {shared && (
-        <label className="flex items-center gap-2 text-sm text-foreground">
-          <input
-            type="checkbox"
-            checked={!value.mePays}
-            onChange={(event) => onChange({ ...value, mePays: !event.target.checked })}
-            disabled={disabled}
-            className="h-4 w-4 rounded border-input"
-          />
-          Yo no pago: solo se cobra en mi tarjeta o cuenta
-        </label>
+      {chosen.length > 0 && (
+        <Toggle
+          label="Yo también pago una parte"
+          hint="Apágalo si solo se cobra en tu tarjeta o cuenta."
+          checked={value.mePays}
+          onChange={(mePays) => onChange({ ...value, mePays })}
+          disabled={disabled}
+        />
       )}
-      <p className="text-xs text-muted-foreground">
-        {shared
-          ? `Se divide en partes iguales entre ${value.people.length + (value.mePays ? 1 : 0)}. Puedes cambiar las partes después en el detalle.`
-          : 'Si la pagas con otras personas, márcalas para saber cuánto te debe cada una.'}
-      </p>
+      {preview && amount && (
+        <SplitPreview
+          caption={`Así queda cada cobro de ${formatMoney(amount, currency)}`}
+          note="En partes iguales. Lo puedes ajustar después en Repartir."
+          rows={[
+            ...(value.mePays
+              ? [{ name: 'Tú', amount: formatMoney(preview.owner, currency), weight: 1, tone: 0 }]
+              : []),
+            ...chosen.map((person, index) => ({
+              name: person.alias,
+              amount: formatMoney(preview.parts[index], currency),
+              weight: 1,
+              tone: index + 1,
+            })),
+          ]}
+        />
+      )}
       {error && (
         <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
           {error}
         </p>
       )}
-    </fieldset>
+    </div>
   );
 }
 
@@ -965,4 +1117,17 @@ function AddPersonInline({
       )}
     </div>
   );
+}
+
+function describePerson(person: SubscriptionParticipant): string {
+  const shares = person.subscriptions ?? [];
+  const owes = (person.owes ?? []).map((item) => formatMoney(item.amount, item.currency));
+  const where = shares.length
+    ? `En ${shares.length > 2 ? `${shares.slice(0, 2).join(', ')} y ${shares.length - 2} más` : shares.join(' y ')}`
+    : 'No comparte nada ahora';
+  return owes.length
+    ? `${where}, te debe ${owes.join(' y ')}`
+    : shares.length
+      ? `${where}, al día`
+      : where;
 }

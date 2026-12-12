@@ -924,6 +924,9 @@ export type SubscriptionParticipant = {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  /** Only in the list: active subscriptions they share, and what they owe you now. */
+  subscriptions?: string[];
+  owes?: Array<{ currency: CurrencyCode; amount: string }>;
 };
 
 export type SubscriptionShareRule = {
