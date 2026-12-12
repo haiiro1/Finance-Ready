@@ -517,3 +517,41 @@ def test_logout_ignores_invalid_cookies_and_revokes_bearer_session(client, regis
         client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
         == 401
     )
+
+
+def _auth_cookie_headers(response) -> list[str]:
+    return [
+        value
+        for name, value in response.headers.multi_items()
+        if name == "set-cookie"
+        and (
+            value.startswith(f"{settings.refresh_cookie_name}=")
+            or value.startswith(f"{settings.csrf_cookie_name}=")
+        )
+    ]
+
+
+def test_login_without_remember_me_uses_browser_session_cookies(client, registered_user):
+    response = client.post("/api/v1/auth/login", json=_LOGIN_PAYLOAD)
+    assert response.status_code == 200
+    cookies = _auth_cookie_headers(response)
+    assert len(cookies) == 2
+    assert all("max-age" not in value.lower() for value in cookies)
+
+    csrf_token = response.cookies.get(settings.csrf_cookie_name)
+    refreshed = client.post("/api/v1/auth/refresh", headers={"X-CSRF-Token": csrf_token})
+    assert refreshed.status_code == 200
+    assert all("max-age" not in value.lower() for value in _auth_cookie_headers(refreshed))
+
+
+def test_login_with_remember_me_keeps_cookies_after_browser_closes(client, registered_user):
+    response = client.post("/api/v1/auth/login", json={**_LOGIN_PAYLOAD, "remember_me": True})
+    assert response.status_code == 200
+    cookies = _auth_cookie_headers(response)
+    assert len(cookies) == 2
+    assert all("max-age=" in value.lower() for value in cookies)
+
+    csrf_token = response.cookies.get(settings.csrf_cookie_name)
+    refreshed = client.post("/api/v1/auth/refresh", headers={"X-CSRF-Token": csrf_token})
+    assert refreshed.status_code == 200
+    assert all("max-age=" in value.lower() for value in _auth_cookie_headers(refreshed))

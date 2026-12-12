@@ -109,6 +109,7 @@ class SessionTokens:
     absolute_expires_at: datetime
     refresh_token: str
     csrf_token: str
+    persistent: bool = True
 
 
 def _user_response(user: User) -> UserResponse:
@@ -144,7 +145,7 @@ def update_profile(
     return _user_response(locked_user)
 
 
-def _create_auth_session(user: User, session: Session) -> SessionTokens:
+def _create_auth_session(user: User, session: Session, persistent: bool = True) -> SessionTokens:
     if user.id is None:
         raise ValueError("Cannot create a session for an unpersisted user")
 
@@ -165,6 +166,7 @@ def _create_auth_session(user: User, session: Session) -> SessionTokens:
         absolute_expires_at=absolute_expires_at,
         last_activity_at=now,
         created_at=now,
+        persistent=persistent,
     )
     refresh_token = generate_refresh_token(auth_session.id)
     csrf_token = generate_csrf_token()
@@ -192,6 +194,7 @@ def _create_auth_session(user: User, session: Session) -> SessionTokens:
         absolute_expires_at=absolute_expires_at,
         refresh_token=refresh_token,
         csrf_token=csrf_token,
+        persistent=persistent,
     )
 
 
@@ -313,7 +316,7 @@ def login_user(request: UserLoginRequest, session: Session) -> tuple[AuthRespons
         session,
         reactivate_account=request.reactivate_account,
     )
-    tokens = _create_auth_session(user, session)
+    tokens = _create_auth_session(user, session, persistent=request.remember_me)
     if request.reactivate_account:
         logger.info("auth.account_reactivated user_id=%s", user.id)
     return _auth_response(user, tokens), tokens
@@ -741,6 +744,7 @@ def refresh_auth_session(
         absolute_expires_at=absolute_expires_at,
         refresh_token=next_refresh_token,
         csrf_token=csrf_token,
+        persistent=auth_session.persistent,
     )
     return _auth_response(user, tokens), tokens
 

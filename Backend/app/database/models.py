@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, true
 from sqlmodel import Field, SQLModel
 
 
@@ -51,6 +51,10 @@ class AuthSession(SQLModel, table=True):
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
     csrf_token_hash: str | None = Field(default=None, max_length=64)
+    # False when the user did not tick "Recordarme": cookies then end with the browser session.
+    persistent: bool = Field(
+        default=True, sa_column=Column(Boolean, nullable=False, server_default=true())
+    )
     revoked_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )

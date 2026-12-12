@@ -51,6 +51,7 @@ class UserLoginRequest(SQLModel):
     email: EmailStr
     password: str
     reactivate_account: bool = False
+    remember_me: bool = False
 
 
 class UserResponse(SQLModel):
