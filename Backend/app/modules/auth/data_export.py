@@ -15,6 +15,7 @@ from app.modules.loans.models import (
     LoanScheduleRevision,
 )
 from app.modules.settings.models import FinancialPreferences
+from app.modules.subscriptions.models import FinancialSubscription, SubscriptionRenewal
 from app.modules.transactions.models import (
     AccountPosting,
     CardPosting,
@@ -266,6 +267,34 @@ _DOMAIN_COLLECTIONS: dict[
             ),
         ),
     },
+    "subscriptions": {
+        "subscriptions": (
+            FinancialSubscription,
+            (
+                "id",
+                "name",
+                "amount",
+                "currency",
+                "frequency",
+                "interval_count",
+                "anchor_on",
+                "next_renewal_on",
+                "status",
+                "account_id",
+                "card_id",
+                "category_id",
+                "paused_at",
+                "cancelled_at",
+                "created_at",
+                "updated_at",
+                "archived_at",
+            ),
+        ),
+        "renewals": (
+            SubscriptionRenewal,
+            ("id", "subscription_id", "due_on", "status", "event_id", "created_at"),
+        ),
+    },
 }
 
 
@@ -356,7 +385,7 @@ def build_personal_data_export(
                 "collections": exported_collections,
             }
 
-        for domain in ("subscriptions", "reports", "notifications"):
+        for domain in ("reports", "notifications"):
             domains[domain] = {
                 "status": "not_available",
                 "reason": "module_has_no_persisted_user_data",

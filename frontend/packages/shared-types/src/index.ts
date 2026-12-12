@@ -798,3 +798,86 @@ export type EmailVerificationResendResponse = {
   verification_code?: string;
   email_sent: boolean;
 };
+
+export type SubscriptionFrequency = 'weekly' | 'monthly' | 'yearly';
+export type SubscriptionStatus = 'active' | 'paused' | 'cancelled';
+export type RenewalStatus = 'pending' | 'paid' | 'skipped';
+
+export type Subscription = {
+  id: number;
+  name: string;
+  amount: string;
+  currency: CurrencyCode;
+  frequency: SubscriptionFrequency;
+  interval_count: number;
+  anchor_on: string;
+  next_renewal_on: string | null;
+  is_overdue: boolean;
+  status: SubscriptionStatus;
+  account_id: number | null;
+  card_id: number | null;
+  category_id: number | null;
+  paid_renewal_count: number;
+  last_paid_on: string | null;
+  paused_at: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type SubscriptionCreate = {
+  name: string;
+  amount: string;
+  currency: CurrencyCode;
+  frequency: SubscriptionFrequency;
+  interval_count?: number;
+  anchor_on: string;
+  account_id?: number | null;
+  card_id?: number | null;
+  category_id?: number | null;
+};
+
+export type SubscriptionUpdate = Partial<SubscriptionCreate>;
+
+export type SubscriptionListResponse = {
+  items: Subscription[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type SubscriptionRenewal = {
+  id: number | null;
+  subscription_id: number;
+  due_on: string;
+  status: RenewalStatus;
+  amount: string | null;
+  currency: CurrencyCode;
+  event_id: number | null;
+};
+
+export type SubscriptionRenewalList = {
+  recorded: SubscriptionRenewal[];
+  upcoming: SubscriptionRenewal[];
+};
+
+export type RenewalPayRequest = {
+  due_on: string;
+  idempotency_key: string;
+  event_id?: number;
+  account_id?: number;
+  category_id?: number;
+  amount?: string;
+  occurred_on?: string;
+  description?: string;
+};
+
+export type RenewalSkipRequest = {
+  due_on: string;
+  idempotency_key: string;
+};
+
+export type RenewalActionResponse = {
+  renewal: SubscriptionRenewal;
+  subscription: Subscription;
+};
