@@ -25,9 +25,9 @@ import {
   loadBookReading,
   percentOf,
   subtractAmounts,
-  todayIso,
   type BookReading,
 } from './cardReadings';
+import { useFinancialToday } from '../settings/financialToday';
 import {
   archiveCard,
   archiveCurrencyBook,
@@ -54,6 +54,9 @@ type Props = {
     cards: FinancialCard[],
     booksByCard: Record<number, CardCurrencyBook[]>,
   ) => void;
+  /** Currency from the Dashboard due link (?pagar=CLP). */
+  payCurrency?: string | null;
+  onPayRequestHandled?: () => void;
 };
 
 type CardFormState = {
@@ -206,7 +209,10 @@ export function CardsPanel({
   accounts,
   createRequestId = 0,
   onDataChange,
+  payCurrency = null,
+  onPayRequestHandled,
 }: Props) {
+  const today = useFinancialToday(token);
   const [phase, setPhase] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [cards, setCards] = useState<FinancialCard[]>([]);
   const [booksByCard, setBooksByCard] = useState<Record<number, CardCurrencyBook[]>>({});
@@ -226,6 +232,7 @@ export function CardsPanel({
   const [error, setError] = useState<string | null>(null);
   const aliasRef = useRef<HTMLInputElement>(null);
   const handledCreateRequestId = useRef(0);
+  const creditSectionRef = useRef<HTMLElement>(null);
 
   const activeInstitutions = useMemo(
     () => institutions.filter((item) => item.archived_at === null),
@@ -317,7 +324,6 @@ export function CardsPanel({
           .filter((book) => book.archived_at === null && book.book_type === 'credit')
           .map((book) => ({ card, book })),
       );
-    setReadings({});
     for (const { card, book } of creditBooks) {
       loadBookReading(token, card.id, book)
         .then((reading) => {
@@ -333,6 +339,50 @@ export function CardsPanel({
       cancelled = true;
     };
   }, [token, logout, cards, booksByCard]);
+
+  const retryReading = (card: FinancialCard, book: CardCurrencyBook) => {
+    setReadings((current) => {
+      const next = { ...current };
+      delete next[book.id];
+      return next;
+    });
+    loadBookReading(token, card.id, book)
+      .then((reading) => setReadings((current) => ({ ...current, [book.id]: reading })))
+      .catch((caught: CardsApiError) => {
+        if (caught.status === 401) return logout();
+        setReadings((current) => ({ ...current, [book.id]: 'error' }));
+      });
+  };
+
+  // Dashboard due link: the summary groups by currency, so a single billed card opens its payment
+  // and anything else points at the credit cards section.
+  const payRequest = (() => {
+    if (!payCurrency || phase !== 'loaded') return null;
+    const books = activeCards
+      .filter((card) => card.type === 'credit')
+      .flatMap((card) =>
+        (booksByCard[card.id] ?? [])
+          .filter((book) => book.archived_at === null && book.book_type === 'credit' && book.currency === payCurrency)
+          .map((book) => ({ card, book })),
+      );
+    if (books.some(({ book }) => readings[book.id] === undefined)) return null;
+    const billed = books.filter(({ book }) => {
+      const reading = readings[book.id];
+      return reading !== 'error' && reading?.billed;
+    });
+    return billed.length === 1 ? billed[0] : 'section';
+  })();
+  useEffect(() => {
+    if (payRequest !== 'section') return;
+    creditSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    creditSectionRef.current?.focus({ preventScroll: true });
+    onPayRequestHandled?.();
+  }, [payRequest, onPayRequestHandled]);
+  const activePay = payTarget ?? (payRequest === 'section' ? null : payRequest);
+  const closePay = () => {
+    setPayTarget(null);
+    if (payRequest) onPayRequestHandled?.();
+  };
 
   useEffect(() => {
     if (cardForm.mode !== 'closed') aliasRef.current?.focus();
@@ -681,12 +731,12 @@ export function CardsPanel({
       setPayTarget({ card, book });
     },
   });
-  const payCycles = payTarget
+  const payCycles = activePay
     ? (() => {
-        const reading = readings[payTarget.book.id];
+        const reading = readings[activePay.book.id];
         return reading && reading !== 'error'
           ? reading.cycles
-          : (cyclesByBook[payTarget.book.id] ?? NO_CYCLES);
+          : (cyclesByBook[activePay.book.id] ?? NO_CYCLES);
       })()
     : [];
 
@@ -722,7 +772,12 @@ export function CardsPanel({
       ) : (
         <>
           {creditCards.length > 0 && (
-            <section aria-labelledby="credit-cards-title" className="flex flex-col gap-3">
+            <section
+              ref={creditSectionRef}
+              tabIndex={-1}
+              aria-labelledby="credit-cards-title"
+              className="flex scroll-mt-4 flex-col gap-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-4 focus:ring-offset-background"
+            >
               <h2 id="credit-cards-title" className="text-lg font-bold text-foreground">Tarjetas de crédito</h2>
               {creditCards.map((card) => (
                 <CreditCardRow
@@ -731,8 +786,10 @@ export function CardsPanel({
                   issuer={institutionLabel(card)}
                   books={booksByCard[card.id] ?? []}
                   readings={readings}
+                  today={today}
                   onManage={() => toggleManagement(card.id)}
                   onPay={(book) => setPayTarget({ card, book })}
+                  onRetry={(book) => retryReading(card, book)}
                 />
               ))}
             </section>
@@ -871,17 +928,18 @@ export function CardsPanel({
         </DialogShell>
       )}
 
-      {payTarget && (
+      {activePay && (
         <CardPaymentDialog
           token={token}
-          card={payTarget.card}
-          book={payTarget.book}
+          card={activePay.card}
+          book={activePay.book}
           cycles={payCycles}
           accounts={activeAccounts}
-          onClose={() => setPayTarget(null)}
+          today={today}
+          onClose={closePay}
           onUnauthorized={logout}
           onPaid={(message) => {
-            setPayTarget(null);
+            closePay();
             setExpandedBooks(new Set());
             setSuccess(message);
             void reload(false);
@@ -1159,15 +1217,19 @@ function CreditCardRow({
   issuer,
   books,
   readings,
+  today,
   onManage,
   onPay,
+  onRetry,
 }: {
   card: FinancialCard;
   issuer: string;
   books: CardCurrencyBook[];
   readings: Record<number, BookReading | 'error'>;
+  today: string;
   onManage: () => void;
   onPay: (book: CardCurrencyBook) => void;
+  onRetry: (book: CardCurrencyBook) => void;
 }) {
   const creditBooks = books.filter((book) => book.archived_at === null && book.book_type === 'credit');
   return (
@@ -1202,7 +1264,9 @@ function CreditCardRow({
               book={book}
               reading={readings[book.id]}
               showCurrency={creditBooks.length > 1}
+              today={today}
               onPay={() => onPay(book)}
+              onRetry={() => onRetry(book)}
             />
           ))}
         </div>
@@ -1215,12 +1279,16 @@ function BookSummary({
   book,
   reading,
   showCurrency,
+  today,
   onPay,
+  onRetry,
 }: {
   book: CardCurrencyBook;
   reading: BookReading | 'error' | undefined;
   showCurrency: boolean;
+  today: string;
   onPay: () => void;
+  onRetry: () => void;
 }) {
   const currency = book.currency;
   const limit = book.credit_limit ?? '0';
@@ -1228,12 +1296,19 @@ function BookSummary({
     return <p role="status" className="text-sm text-muted-foreground">Cargando deuda en {currency}…</p>;
   }
   if (reading === 'error') {
-    return <p className="text-sm text-muted-foreground">No pudimos cargar la deuda en {currency}.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        No pudimos cargar la deuda en {currency}.{' '}
+        <button type="button" onClick={onRetry} className="min-h-11 font-semibold text-primary hover:underline sm:min-h-0">
+          Reintentar
+        </button>
+      </p>
+    );
   }
   const used = reading.obligation;
   const available = subtractAmounts(limit, used);
   const openCycle = reading.cycles.find((cycle) => cycle.status === 'open');
-  const overdue = reading.billed !== null && reading.billed.cycle.due_on < todayIso();
+  const overdue = reading.billed !== null && reading.billed.cycle.due_on < today;
   return (
     <section aria-label={`Deuda en ${currency}`} className="flex flex-col gap-3">
       {showCurrency && <p className="text-xs font-semibold text-muted-foreground">{CURRENCY_NAMES[currency]}</p>}
@@ -1911,7 +1986,7 @@ function CardBrandMark({ network }: { network: string | null }) {
     );
   }
   return (
-    <span className="max-w-24 truncate text-[10px] font-black uppercase tracking-wider text-white">
+    <span className="max-w-24 truncate text-xs font-bold text-white">
       {network?.trim() || 'Finance Ready'}
     </span>
   );

@@ -7,6 +7,7 @@ import type {
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import type { BanksApiError } from '../banks/banksApi';
 import {
@@ -238,6 +239,18 @@ function mutationMessage(error: BanksApiError): string {
 
 export function BancosTarjetasPage() {
   const { token, logout } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const clearPayRequest = useCallback(
+    () =>
+      setSearchParams(
+        (current) => {
+          current.delete('pagar');
+          return current;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
@@ -350,6 +363,21 @@ export function BancosTarjetasPage() {
       cancelled = true;
     };
   }, [token, logout, activeAccounts, cards]);
+  const retryPosition = (accountId: number) => {
+    if (!token) return;
+    setPositions((current) => {
+      const next = { ...current };
+      delete next[accountId];
+      return next;
+    });
+    getAccountPosition(token, accountId).then(
+      (result) => setPositions((current) => ({ ...current, [accountId]: result.position })),
+      (error: BanksApiError) => {
+        if (error.status === 401) return logout();
+        setPositions((current) => ({ ...current, [accountId]: 'error' }));
+      },
+    );
+  };
   useEffect(() => {
     if (institutionForm.mode !== 'closed') institutionNameRef.current?.focus();
   }, [institutionForm.mode]);
@@ -611,6 +639,7 @@ export function BancosTarjetasPage() {
         accounts={activeAccounts}
         institutions={institutionById}
         positions={positions}
+        onRetryPosition={retryPosition}
         onCreate={openCreateAccount}
         onEdit={openEditAccount}
         onArchive={(account) => {
@@ -635,6 +664,8 @@ export function BancosTarjetasPage() {
           accounts={accounts}
           createRequestId={cardCreateRequestId}
           onDataChange={handleCardData}
+          payCurrency={searchParams.get('pagar')}
+          onPayRequestHandled={clearPayRequest}
         />
       )}
 
@@ -1146,6 +1177,7 @@ function AccountsSection({
   accounts,
   institutions,
   positions,
+  onRetryPosition,
   onCreate,
   onEdit,
   onArchive,
@@ -1153,6 +1185,7 @@ function AccountsSection({
   accounts: FinancialAccount[];
   institutions: Map<number, FinancialInstitution>;
   positions: Record<number, string | 'error'>;
+  onRetryPosition: (accountId: number) => void;
   onCreate: () => void;
   onEdit: (account: FinancialAccount) => void;
   onArchive: (account: FinancialAccount) => void;
@@ -1216,7 +1249,17 @@ function AccountsSection({
                     {position === undefined ? (
                       <span className="font-normal text-muted-foreground">Calculando…</span>
                     ) : position === 'error' ? (
-                      <span className="font-normal text-muted-foreground">No disponible</span>
+                      <span className="flex flex-col items-end font-normal text-muted-foreground">
+                        No disponible
+                        <button
+                          type="button"
+                          onClick={() => onRetryPosition(account.id)}
+                          aria-label={`Reintentar saldo de ${account.name}`}
+                          className="min-h-11 text-sm font-semibold text-primary hover:underline sm:min-h-0"
+                        >
+                          Reintentar
+                        </button>
+                      </span>
                     ) : (
                       formatMoney(position, account.currency)
                     )}

@@ -250,7 +250,7 @@ function collectDues(data: FinancialDashboard): Due[] {
   for (const row of data.cards ?? []) {
     if (row.next_due_on && row.next_due_obligation !== null) {
       dues.push({ key: `card-${row.currency}`, kind: 'card', title: `Tarjeta de crédito${row.currency === data.default_currency ? '' : ` ${row.currency}`}`,
-        on: row.next_due_on, overdue: row.next_due_on < data.cutoff_on, amount: row.next_due_obligation, currency: row.currency, to: '/bancos-tarjetas' });
+        on: row.next_due_on, overdue: row.next_due_on < data.cutoff_on, amount: row.next_due_obligation, currency: row.currency, to: `/bancos-tarjetas?pagar=${row.currency}` });
     }
   }
   const pushLoan = (item: DashboardNextInstallment | null, currency: CurrencyCode, kind: DueKind) => {
