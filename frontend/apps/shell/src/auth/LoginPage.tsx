@@ -27,13 +27,14 @@ export function LoginPage() {
     const form = e.currentTarget;
     const email = (form.elements.namedItem('email') as HTMLInputElement).value;
     const password = (form.elements.namedItem('password') as HTMLInputElement).value;
+    const rememberMe = (form.elements.namedItem('remember') as HTMLInputElement).checked;
     const reactivateAccount = pendingDeletion !== null;
     setError(null);
     setUnverifiedEmail(null);
     setPendingDeletion(null);
     setSubmitting(true);
     try {
-      await login(email, password, reactivateAccount);
+      await login(email, password, reactivateAccount, rememberMe);
       navigate('/dashboard', { replace: true });
     } catch (err) {
       if (err instanceof AccountPendingDeletionError) {
@@ -142,6 +143,7 @@ export function LoginPage() {
               <label className="flex cursor-pointer select-none items-center gap-2 text-muted-foreground">
                 <input
                   type="checkbox"
+                  name="remember"
                   className="h-3.75 w-3.75 cursor-pointer accent-teal-600 dark:scheme-dark"
                 />
                 Recordarme

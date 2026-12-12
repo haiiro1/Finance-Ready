@@ -726,6 +726,7 @@ export type LoginRequest = {
   email: string;
   password: string;
   reactivate_account?: boolean;
+  remember_me?: boolean;
 };
 
 export type RegisterRequest = {

@@ -142,11 +142,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clearSession, refreshCurrentSession, user]);
 
   const login = useCallback(
-    async (email: string, password: string, reactivateAccount = false) => {
+    async (email: string, password: string, reactivateAccount = false, rememberMe = false) => {
       const response = await apiLogin({
         email,
         password,
         reactivate_account: reactivateAccount,
+        remember_me: rememberMe,
       });
       applyAuthResponse(response);
     },

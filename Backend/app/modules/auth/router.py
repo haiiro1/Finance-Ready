@@ -76,9 +76,14 @@ router = APIRouter()
 
 
 def _set_auth_cookies(response: Response, tokens: SessionTokens) -> None:
-    max_age = max(
-        0,
-        int((tokens.absolute_expires_at - datetime.now(timezone.utc)).total_seconds()),
+    # Without "Recordarme" no max_age: session cookies the browser drops when it closes.
+    max_age = (
+        max(
+            0,
+            int((tokens.absolute_expires_at - datetime.now(timezone.utc)).total_seconds()),
+        )
+        if tokens.persistent
+        else None
     )
     cookie_path = f"{settings.api_prefix}/auth"
     response.set_cookie(
