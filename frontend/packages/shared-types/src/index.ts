@@ -969,3 +969,34 @@ export type SubscriptionReimbursement = {
   amount: string;
   responsibility: SubscriptionResponsibility;
 };
+
+/** One known future amount, traceable to its source record. */
+export type ProjectedCommitment = {
+  source: 'loan_installment' | 'card_cycle' | 'subscription_renewal';
+  source_id: number;
+  parent_id: number;
+  label: string;
+  due_on: string;
+  amount: string;
+  currency: CurrencyCode;
+  /** payable: you pay it; receivable: someone pays you. */
+  direction: 'payable' | 'receivable';
+  overdue: boolean;
+};
+
+export type ProjectedTotals = { currency: CurrencyCode; payable: string; receivable: string };
+
+/** Known commitments only: no averages, estimates, conversions or future balances. */
+export type ProjectionReport = {
+  generated_at: string;
+  timezone: string;
+  cutoff_on: string;
+  horizon_months: number;
+  horizon_end: string;
+  sources: Array<'loans' | 'cards' | 'subscriptions'>;
+  errors: Partial<Record<'loans' | 'cards' | 'subscriptions', string>>;
+  items: ProjectedCommitment[];
+  overdue: ProjectedTotals[];
+  months: Array<ProjectedTotals & { month: string }>;
+  limitations: string[];
+};

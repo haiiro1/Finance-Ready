@@ -5,8 +5,8 @@ from sqlmodel import Session
 
 from app.database.models import User
 from app.database.session import get_session
-from app.modules.reports import service
-from app.modules.reports.schemas import ObservedReportResponse
+from app.modules.reports import projections, service
+from app.modules.reports.schemas import ObservedReportResponse, ProjectionResponse
 from app.modules.settings.dependencies import get_financial_user
 
 router = APIRouter()
@@ -26,3 +26,12 @@ def observed_report(
             status_code=422,
             detail={"code": "invalid_period", "message": exc.message, "field": exc.field},
         ) from None
+
+
+@router.get("/projections", response_model=ProjectionResponse)
+def projected_commitments(
+    horizon_months: int = Query(default=3, ge=1, le=projections.MAX_HORIZON_MONTHS),
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return projections.projections(session, current_user.id, horizon_months)
