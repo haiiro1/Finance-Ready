@@ -1428,7 +1428,7 @@ function ManualEventDialog({
   const initialCurrency = references.accounts.find((account) => account.id === initialAccountId)?.currency ?? 'CLP';
   const [kind, setKind] = useState<'manual_income' | 'manual_expense'>(initialKind);
   const [accountId, setAccountId] = useState(initialAccountId);
-  const [targetId, setTargetId] = useState(
+  const [chosenTargetId, setTargetId] = useState(
     event?.kind === 'account_transfer'
       ? (event.account_postings.find((posting) => posting.direction === 'inflow')?.account_id ?? 0)
       : 0,
@@ -1441,6 +1441,8 @@ function ManualEventDialog({
   const [description, setDescription] = useState(event?.description ?? '');
   const [note, setNote] = useState(event?.note ?? '');
   const [error, setError] = useState<string | null>(null);
+  // Transfer errors from the backend, shown next to the field they belong to.
+  const [fieldError, setFieldError] = useState<{ field: 'amount' | 'target'; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const firstFieldRef = useRef<HTMLButtonElement>(null);
   const currency = references.accounts.find((account) => account.id === accountId)?.currency ?? 'CLP';
@@ -1448,15 +1450,14 @@ function ManualEventDialog({
   const categories = references.categories.filter((category) => category.deleted_at === null && category.type === categoryType);
   const activeAccounts = references.accounts.filter((account) => account.archived_at === null);
   const targetAccounts = activeAccounts.filter((account) => account.id !== accountId && account.currency === currency);
+  // Falls back to the first compatible account when the source changes and the chosen one no longer fits.
+  const targetId = targetAccounts.some((account) => account.id === chosenTargetId)
+    ? chosenTargetId
+    : (targetAccounts[0]?.id ?? 0);
 
   useEffect(() => {
     firstFieldRef.current?.focus();
   }, []);
-
-  useEffect(() => {
-    if (targetAccounts.some((account) => account.id === targetId)) return;
-    setTargetId(targetAccounts[0]?.id ?? 0);
-  }, [targetId, targetAccounts]);
 
   useEffect(() => {
     if (!bookKey && creditBooks.books[0]) setBookKey(creditBooks.books[0].key);
@@ -1484,6 +1485,7 @@ function ManualEventDialog({
   const submit = async (formEvent: FormEvent) => {
     formEvent.preventDefault();
     setError(null);
+    setFieldError(null);
     const selectedAccount = references.accounts.find((account) => account.id === accountId);
     if (!selectedAccount || (isTransfer ? !targetId : !categoryId)) {
       setError(
@@ -1517,13 +1519,18 @@ function ManualEventDialog({
         await onSave(event ? transfer : { kind: 'account_transfer' as const, ...transfer }, event?.id ?? null);
       } catch (caught) {
         const apiError = asApiError(caught);
-        setError(
-          apiError.code === 'currency_mismatch'
-            ? 'Las dos cuentas deben usar la misma moneda.'
-            : apiError.status === 409
-              ? conflictMessage(apiError.code)
-              : apiError.message,
-        );
+        const message = apiError.code === 'currency_mismatch'
+          ? 'Las dos cuentas deben usar la misma moneda.'
+          : apiError.status === 409
+            ? conflictMessage(apiError.code)
+            : apiError.message;
+        const field = apiError.field === 'amount'
+          ? 'amount'
+          : apiError.code === 'currency_mismatch' || apiError.field?.endsWith('account_id')
+            ? 'target'
+            : null;
+        if (field) setFieldError({ field, message });
+        else setError(message);
       } finally {
         setSubmitting(false);
       }
@@ -1688,12 +1695,19 @@ function ManualEventDialog({
               autoComplete="off"
               placeholder={currency === 'CLP' ? '50.000' : '1.250,50'}
               required
+              aria-invalid={fieldError?.field === 'amount'}
+              aria-describedby={fieldError?.field === 'amount' ? 'event-amount-error' : undefined}
               className={`${FIELD_CLASS} pr-16 text-base font-bold`}
             />
             <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-bold text-muted-foreground">
               {currency}
             </span>
           </div>
+          {fieldError?.field === 'amount' && (
+            <p id="event-amount-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+              {fieldError.message}
+            </p>
+          )}
           <p className="text-xs font-normal text-muted-foreground">
             Los miles y, cuando corresponde, los centavos se formatean automáticamente.
           </p>
@@ -1725,13 +1739,19 @@ function ManualEventDialog({
                 disabled={submitting || targetAccounts.length === 0}
                 onChange={(input) => setTargetId(Number(input.target.value))}
                 required
-                aria-describedby="target-account-hint"
+                aria-invalid={fieldError?.field === 'target'}
+                aria-describedby={fieldError?.field === 'target' ? 'target-account-error target-account-hint' : 'target-account-hint'}
                 className={FIELD_CLASS}
               >
                 {targetAccounts.map((account) => (
                   <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>
                 ))}
               </select>
+              {fieldError?.field === 'target' && (
+                <p id="target-account-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {fieldError.message}
+                </p>
+              )}
               <p id="target-account-hint" className="text-xs font-normal text-muted-foreground">
                 {targetAccounts.length === 0
                   ? `No tienes otra cuenta activa en ${currency}.`
@@ -1877,11 +1897,8 @@ function EventDetailDialog({
   const money = primaryMoney(event);
   const resultType = event.result_postings[0]?.type;
   const eventLabel = resultType === 'income' ? 'Ingreso' : resultType === 'expense' ? 'Gasto' : KIND_LABELS[event.kind];
-  const amountTone = resultType === 'income'
-    ? 'text-teal-700 dark:text-teal-300'
-    : resultType === 'expense'
-      ? 'text-rose-600 dark:text-rose-300'
-      : 'text-foreground';
+  // Expenses stay neutral: red is reserved for overdue amounts.
+  const amountTone = resultType === 'income' ? 'text-emerald-700 dark:text-emerald-300' : 'text-foreground';
   const isReviewed = event.reconciliation_status === 'reconciled';
   // Shown next to the active action so it is visible without scrolling the dialog.
   const errorAlert = error && (
