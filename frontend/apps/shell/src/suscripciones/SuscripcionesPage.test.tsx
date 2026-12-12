@@ -134,7 +134,8 @@ test('lists real subscriptions and shows upcoming renewals as not yet spent', as
   expect(container.textContent).toContain('Mensual');
   await click(button(container, /Streaming/));
   await flush();
-  expect(container.textContent).toContain('Todavía no son gastos');
+  expect(container.textContent).toMatch(/Mensual,\s*se cobra el día \d+/);
+  expect(container.textContent).not.toContain('Todavía no son gastos');
   expect(container.textContent).toContain('Aún no registras cobros');
 });
 

@@ -742,9 +742,12 @@ function SubscriptionDialog({
           </div>
         )}
 
-        <p className="text-xs text-muted-foreground">
-          {frequencyLabel(subscription.frequency, subscription.interval_count)}, en{' '}
-          {instrumentLabel(subscription, references)}. Categoría:{' '}
+        <p className="text-sm font-semibold text-foreground">
+          {frequencyLabel(subscription.frequency, subscription.interval_count)},{' '}
+          {billingDay(subscription.frequency, subscription.anchor_on)}.
+        </p>
+        <p className="-mt-3 text-xs text-muted-foreground">
+          En {instrumentLabel(subscription, references)}. Categoría:{' '}
           {category?.name ?? 'sin categoría'}.{' '}
           {subscription.paid_renewal_count === 0 || !subscription.last_paid_on
             ? 'Aún no registras pagos.'
@@ -761,7 +764,7 @@ function SubscriptionDialog({
 
         <section aria-labelledby="renewals-title" className="border-t border-border pt-4">
           <h3 id="renewals-title" className="text-sm font-semibold text-foreground">
-            Cobros
+            Pagos registrados
           </h3>
           {renewalsLoading ? (
             <div aria-busy="true" className="mt-3 h-16 animate-pulse rounded-lg bg-muted" />
@@ -839,6 +842,16 @@ function SubscriptionDialog({
   );
 }
 
+/** When it is billed, from the anchor date: "se cobra el día 8". */
+function billingDay(frequency: Subscription['frequency'], anchorOn: string): string {
+  const date = new Date(`${anchorOn}T12:00:00`);
+  if (frequency === 'weekly')
+    return `se cobra los ${date.toLocaleDateString('es-CL', { weekday: 'long' })}`;
+  if (frequency === 'yearly')
+    return `se cobra cada ${date.toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}`;
+  return `se cobra el día ${date.getDate()}`;
+}
+
 function RenewalLists({
   data,
   currency,
@@ -848,31 +861,8 @@ function RenewalLists({
 }) {
   if (!data) return null;
   return (
-    <div className="mt-3 grid grid-cols-1 gap-5 sm:grid-cols-2">
+    <div className="mt-3">
       <div>
-        <h4 className="text-xs font-semibold text-muted-foreground">Próximos</h4>
-        {data.upcoming.length === 0 ? (
-          <p className="mt-2 text-sm text-muted-foreground">Sin cobros programados.</p>
-        ) : (
-          <>
-            <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
-              {data.upcoming.map((item) => (
-                <li key={item.due_on} className="flex justify-between px-3 py-2 text-sm">
-                  <span className="text-foreground">{formatDate(item.due_on, true)}</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {item.amount ? formatMoney(item.amount, currency) : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Todavía no son gastos. Pasan a Finanzas cuando registras el pago.
-            </p>
-          </>
-        )}
-      </div>
-      <div>
-        <h4 className="text-xs font-semibold text-muted-foreground">Registrados</h4>
         {data.recorded.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">Aún no registras cobros.</p>
         ) : (
