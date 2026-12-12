@@ -101,6 +101,8 @@ export function SharedPaymentsPanel({
   const data = loading ? null : (state?.data ?? null);
   // Kept while reloading so the people dialog doesn't flicker.
   const participants = state?.data?.participants ?? [];
+  // Same color for a person everywhere in the panel (0 is reserved for "Tú").
+  const toneOf = (alias: string) => participants.findIndex((item) => item.alias === alias) + 1;
   const currencies = [...new Set((data?.items ?? []).map((item) => item.currency))].sort();
 
   return (
@@ -154,7 +156,7 @@ export function SharedPaymentsPanel({
         <>
           {data.items.length === 0 ? (
             <>
-              <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">
+              <p className="mt-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-900 dark:bg-teal-950/40 dark:text-teal-200">
                 {showSettled
                   ? 'Todavía no hay pagos compartidos registrados.'
                   : upcoming.length
@@ -164,30 +166,48 @@ export function SharedPaymentsPanel({
               {!showSettled && upcoming.length > 0 && (
                 <section aria-label="Próximos cobros compartidos" className="mt-3">
                   <ul className="divide-y divide-border rounded-lg border border-border">
-                    {upcoming.map((charge) => (
-                      <li
-                        key={charge.subscription_id}
-                        className="flex flex-wrap items-center justify-between gap-3 p-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-foreground">{charge.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            Cobro del {formatDate(charge.due_on, true)},{' '}
-                            {relativeDay(daysBetween(localToday(), charge.due_on))}
-                          </p>
-                        </div>
-                        <p className="text-right text-sm text-foreground">
-                          {charge.parts.map((part) => (
-                            <span key={part.alias} className="block">
-                              {part.alias}{' '}
-                              <span className="font-bold tabular-nums">
-                                {formatMoney(part.amount, charge.currency)}
-                              </span>
+                    {upcoming.map((charge) => {
+                      const due = new Date(`${charge.due_on}T12:00:00`);
+                      return (
+                        <li
+                          key={charge.subscription_id}
+                          className="flex flex-wrap items-center gap-3 p-3"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-lg bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300"
+                          >
+                            <span className="text-base font-bold leading-none">
+                              {due.getDate()}
                             </span>
-                          ))}
-                        </p>
-                      </li>
-                    ))}
+                            <span className="text-[0.65rem] leading-tight">
+                              {due.toLocaleDateString('es-CL', { month: 'short' }).replace('.', '')}
+                            </span>
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-foreground">{charge.name}</p>
+                            <p className="text-xs text-muted-foreground">
+                              Cobro del {formatDate(charge.due_on, true)},{' '}
+                              {relativeDay(daysBetween(localToday(), charge.due_on))}
+                            </p>
+                          </div>
+                          <ul className="flex flex-wrap gap-2">
+                            {charge.parts.map((part) => (
+                              <li
+                                key={part.alias}
+                                className="flex items-center gap-2 rounded-full bg-muted/60 py-1 pl-1 pr-3 text-sm text-foreground"
+                              >
+                                <Avatar name={part.alias} tone={toneOf(part.alias)} />
+                                {part.alias}
+                                <span className="font-bold tabular-nums">
+                                  {formatMoney(part.amount, charge.currency)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               )}
@@ -207,6 +227,7 @@ export function SharedPaymentsPanel({
                       <ResponsibilityRow
                         key={item.id}
                         item={item}
+                        tone={toneOf(item.participant_alias)}
                         onReimburse={() => {
                           setFeedback(null);
                           setReimbursing(item);
@@ -266,16 +287,19 @@ export function SharedPaymentsPanel({
 
 function ResponsibilityRow({
   item,
+  tone,
   onReimburse,
 }: {
   item: SubscriptionResponsibility;
+  tone: number;
   onReimburse: () => void;
 }) {
   const settled = item.status === 'settled';
   const partial = !settled && item.reimbursed_amount !== '0';
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 p-3">
-      <div className="min-w-0">
+    <li className="flex flex-wrap items-center gap-3 p-3">
+      <Avatar name={item.participant_alias} tone={tone} />
+      <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-foreground">
           {item.participant_alias}, {item.subscription_name}
         </p>
@@ -287,8 +311,10 @@ function ResponsibilityRow({
       </div>
       <div className="flex items-center gap-3">
         <span
-          className={`whitespace-nowrap text-sm font-bold tabular-nums ${
-            settled ? 'text-emerald-700 dark:text-emerald-300' : 'text-foreground'
+          className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold tabular-nums ${
+            settled
+              ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+              : 'bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200'
           }`}
         >
           {settled ? 'Saldado' : `Te debe ${formatMoney(item.pending_amount, item.currency)}`}
