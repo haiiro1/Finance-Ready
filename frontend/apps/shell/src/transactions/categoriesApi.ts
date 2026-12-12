@@ -198,3 +198,18 @@ export async function restoreFinancialCategory(
   if (!response.ok) throw parseDomainError(response.status, body);
   return body as FinancialCategory;
 }
+
+export async function listAllCategories(token: string): Promise<FinancialCategory[]> {
+  const items: FinancialCategory[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await listFinancialCategories(token, {
+      limit: 100,
+      cursor,
+      include_deleted: true,
+    });
+    items.push(...page.items);
+    cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+  } while (cursor);
+  return items;
+}

@@ -1,4 +1,5 @@
 import type {
+  AccountPosition,
   CurrencyCode,
   FinancialAccount,
   FinancialAccountCreateRequest,
@@ -220,4 +221,8 @@ export async function listAllAccounts(token: string): Promise<FinancialAccount[]
     cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
   } while (cursor);
   return items;
+}
+
+export function getAccountPosition(token: string, id: number): Promise<AccountPosition> {
+  return request(token, `/banks/accounts/${id}/position`);
 }

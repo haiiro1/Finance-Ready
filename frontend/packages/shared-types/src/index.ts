@@ -579,6 +579,14 @@ export type CardCashAdvanceRequest = {
   idempotency_key: string;
 };
 
+export type CardPaymentRequest = {
+  account_id: number;
+  amount: string;
+  occurred_on: string;
+  description: string;
+  idempotency_key: string;
+};
+
 export type CardObligation = {
   card_id: number;
   book_id: number;
