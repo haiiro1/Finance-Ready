@@ -881,3 +881,36 @@ export type RenewalActionResponse = {
   renewal: SubscriptionRenewal;
   subscription: Subscription;
 };
+
+export type ReportInstallmentStatus = {
+  currency: CurrencyCode;
+  /** borrowed: you owe it; lent: they owe you. */
+  direction: 'borrowed' | 'lent';
+  overdue_count: number;
+  overdue_amount: string;
+  /** Due in the 30 days after the cutoff. */
+  upcoming_count: number;
+  upcoming_amount: string;
+};
+
+/** Observed facts only: flow and result in the period, positions and obligations at the cutoff. */
+export type ObservedReport = {
+  generated_at: string;
+  timezone: string;
+  default_currency: CurrencyCode;
+  from_date: string;
+  to_date: string;
+  cutoff_on: string;
+  is_partial: boolean;
+  comparison_from: string;
+  comparison_to: string;
+  activity: FinancialTransactionSummary | null;
+  comparison: FinancialTransactionSummary | null;
+  positions: FinancialDashboard['accounts'];
+  cards: FinancialDashboard['cards'];
+  loans: FinancialDashboard['loans'];
+  installments: ReportInstallmentStatus[] | null;
+  errors: Partial<
+    Record<'activity' | 'comparison' | 'positions' | 'cards' | 'loans' | 'installments', string>
+  >;
+};

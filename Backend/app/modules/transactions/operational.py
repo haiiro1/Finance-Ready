@@ -407,20 +407,46 @@ def _loan_totals(session: Session, user_id: int, cutoff: date) -> list[LoanCurre
     return [groups[currency] for currency in sorted(groups)]
 
 
-def dashboard(session: Session, user_id: int) -> DashboardResponse:
-    # Auth/bootstrap may have opened a transaction. Establish one read-only snapshot for all blocks.
+def read_snapshot(session: Session, build):
+    """Run `build(preferences, generated_at)` inside one read-only snapshot.
+
+    Auth/bootstrap may have opened a transaction; it is closed first so every block reads the
+    same data.
+    """
     session.rollback()
     try:
         connection = session.connection()
         if connection.dialect.name == "postgresql":
             connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         session.exec(select(1)).one()
-        preferences = session.exec(
-            select(FinancialPreferences).where(
-                FinancialPreferences.user_id == user_id,
+        return build(datetime.now(timezone.utc))
+    finally:
+        session.rollback()
+
+
+def fill_blocks(session: Session, response, blocks, log_name: str) -> None:
+    """Set each block on `response`; a failing block is reported in `errors`, not raised."""
+    for name, read in blocks:
+        try:
+            with session.begin_nested():
+                value = read()
+            setattr(response, name, value)
+        except Exception as exc:
+            response.errors[name] = "No se pudo cargar este bloque. Reintenta la carga completa."
+            logger.error(
+                "%s.block_failed block=%s error_type=%s", log_name, name, type(exc).__name__
             )
-        ).one()
-        generated_at = datetime.now(timezone.utc)
+
+
+def preferences_for(session: Session, user_id: int) -> FinancialPreferences:
+    return session.exec(
+        select(FinancialPreferences).where(FinancialPreferences.user_id == user_id)
+    ).one()
+
+
+def dashboard(session: Session, user_id: int) -> DashboardResponse:
+    def build(generated_at: datetime) -> DashboardResponse:
+        preferences = preferences_for(session, user_id)
         cutoff = generated_at.astimezone(ZoneInfo(preferences.timezone)).date()
         start = cutoff.replace(day=1)
         response = DashboardResponse(
@@ -433,23 +459,17 @@ def dashboard(session: Session, user_id: int) -> DashboardResponse:
             default_currency=preferences.default_currency,
             errors={},
         )
-        for name, read in (
-            ("accounts", lambda: _account_totals(session, user_id, cutoff)),
-            ("cards", lambda: _card_totals(session, user_id, cutoff)),
-            ("loans", lambda: _loan_totals(session, user_id, cutoff)),
-            ("activity", lambda: ledger.transaction_summary(session, user_id, start, cutoff)),
-        ):
-            try:
-                with session.begin_nested():
-                    value = read()
-                setattr(response, name, value)
-            except Exception as exc:
-                response.errors[name] = (
-                    "No se pudo cargar este bloque. Reintenta la carga completa."
-                )
-                logger.error(
-                    "dashboard.block_failed block=%s error_type=%s", name, type(exc).__name__
-                )
+        fill_blocks(
+            session,
+            response,
+            (
+                ("accounts", lambda: _account_totals(session, user_id, cutoff)),
+                ("cards", lambda: _card_totals(session, user_id, cutoff)),
+                ("loans", lambda: _loan_totals(session, user_id, cutoff)),
+                ("activity", lambda: ledger.transaction_summary(session, user_id, start, cutoff)),
+            ),
+            "dashboard",
+        )
         return response
-    finally:
-        session.rollback()
+
+    return read_snapshot(session, build)
