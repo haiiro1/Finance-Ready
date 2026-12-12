@@ -114,7 +114,9 @@ export function formatMoney(amount: string, currency: CurrencyCode, locale = 'es
     new Intl.NumberFormat(locale, { style: 'currency', currency })
       .formatToParts(0)
       .find((part) => part.type === 'currency')?.value ?? currency;
-  const fraction = fractionPart.replace(/0+$/, '');
+  // Whole amounts stay short (US$ 20); cents always show two digits (US$ 86,40, not 86,4).
+  const trimmed = fractionPart.replace(/0+$/, '');
+  const fraction = trimmed ? trimmed.padEnd(2, '0') : '';
   const decimal = new Intl.NumberFormat(locale).formatToParts(1.1)
     .find((part) => part.type === 'decimal')?.value ?? ',';
   return `${negative ? '− ' : ''}${symbol}\u00a0${grouped}${fraction ? `${decimal}${fraction}` : ''}`;

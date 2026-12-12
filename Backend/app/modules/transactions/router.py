@@ -93,7 +93,7 @@ def create_event(
 ) -> EventResponse:
     try:
         return ledger.create_manual_event(session, current_user.id, data)
-    except (InvalidEventValueError, EventStateError) as exc:
+    except (InvalidEventValueError, EventStateError, IdempotencyConflictError) as exc:
         _raise_ledger_error(exc)
 
 

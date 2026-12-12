@@ -76,12 +76,12 @@ function parseDomainError(status: number, body: unknown): CategoriesApiError {
 
     // FastAPI 422 validation errors: [{ loc, msg, type }]
     if (Array.isArray(detail) && detail.length > 0) {
-      const first = detail[0] as { msg?: string };
+      const first = detail[0] as { loc?: unknown[]; msg?: string };
       return {
         status,
         code: 'validation_error',
         message: first.msg ?? statusFallbackMessage(status),
-        field: null,
+        field: Array.isArray(first.loc) ? String(first.loc.at(-1) ?? '') || null : null,
       };
     }
   }

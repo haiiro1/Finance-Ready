@@ -375,6 +375,16 @@ export function FinanzasPage() {
     setReloadKey((value) => value + 1);
   };
 
+  // Retrying the same new movement reuses its key, so a lost response cannot create it twice.
+  const createAttemptRef = useRef<{ payload: string; key: string } | null>(null);
+  const createKeyFor = (data: object) => {
+    const payload = JSON.stringify(data);
+    if (createAttemptRef.current?.payload !== payload) {
+      createAttemptRef.current = { payload, key: createRequestKey() };
+    }
+    return createAttemptRef.current.key;
+  };
+
   const saveManualEvent = async (
     data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest,
     eventId: number | null,
@@ -383,7 +393,8 @@ export function FinanzasPage() {
     try {
       const saved = eventId
         ? await updateManualFinancialEvent(token, eventId, data as ManualFinancialEventUpdateRequest)
-        : await createManualFinancialEvent(token, data as CreateFinancialEventRequest);
+        : await createManualFinancialEvent(token, data as CreateFinancialEventRequest, createKeyFor(data));
+      createAttemptRef.current = null;
       setEditor(null);
       refreshAfterMutation(
         saved.duplicate_warning

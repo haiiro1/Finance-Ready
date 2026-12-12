@@ -1,6 +1,7 @@
 import hmac
 import secrets
 from datetime import datetime
+from uuid import uuid4
 
 import bcrypt
 from jose import JWTError, jwt
@@ -23,6 +24,8 @@ def create_access_token(
         "sub": str(subject),
         "sid": session_id,
         "exp": expires_at,
+        # Unique per token: refreshing within the same second must still rotate the token.
+        "jti": uuid4().hex,
     }
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 

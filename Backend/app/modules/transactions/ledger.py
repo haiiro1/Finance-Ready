@@ -463,6 +463,11 @@ def _add_manual_postings(
 def create_manual_event(
     session: Session, user_id: int, data: ManualEventCreate
 ) -> EventResponse:
+    fingerprint = payload_hash(data) if data.idempotency_key else None
+    if data.idempotency_key:
+        existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
+        if existing is not None:
+            return event_response(session, existing)
     event = FinancialEvent(
         user_id=user_id,
         kind=data.kind.value,
@@ -470,6 +475,8 @@ def create_manual_event(
         occurred_at=data.occurred_at,
         description=data.description,
         note=data.note,
+        idempotency_key=data.idempotency_key,
+        payload_hash=fingerprint,
     )
     session.add(event)
     try:
@@ -479,6 +486,17 @@ def create_manual_event(
         audit_event(session, event, "create")
         session.commit()
         session.refresh(event)
+    except IntegrityError:
+        session.rollback()
+        # A concurrent request with the same key won the insert: return its event.
+        existing = (
+            idempotent_event(session, user_id, data.idempotency_key, fingerprint)
+            if data.idempotency_key
+            else None
+        )
+        if existing is None:
+            raise
+        return event_response(session, existing)
     except Exception:
         session.rollback()
         raise

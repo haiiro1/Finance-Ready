@@ -378,6 +378,30 @@ def test_manual_event_edit_reconcile_lock_and_reversal(client, session):
     assert adjustment.json()["original_event_id"] == second.json()["id"]
 
 
+def test_manual_event_retry_with_same_key_does_not_duplicate(client, session):
+    _, token = _user(session, "retry@example.com")
+    account = _account(client, token, "Cuenta")
+    category = _category(client, token, "Gasto reintentado", "expense")
+    payload = {
+        **_manual_payload("manual_expense", "4500", account_id=account, category_id=category),
+        "idempotency_key": "manual-retry-1",
+    }
+    first = client.post(_TRANSACTIONS, json=payload, headers=_auth(token))
+    retry = client.post(_TRANSACTIONS, json=payload, headers=_auth(token))
+    assert first.status_code == 201, first.text
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["id"] == first.json()["id"]
+    history = client.get(_TRANSACTIONS, headers=_auth(token)).json()["items"]
+    assert [item["id"] for item in history].count(first.json()["id"]) == 1
+    assert len([item for item in history if item["kind"] == "manual_expense"]) == 1
+
+    changed = client.post(
+        _TRANSACTIONS, json={**payload, "amount": "4600"}, headers=_auth(token)
+    )
+    assert changed.status_code == 409
+    assert changed.json()["detail"]["code"] == "idempotency_conflict"
+
+
 def test_ownership_money_scale_cursor_and_duplicate_warning(client, session):
     _, token = _user(session, "owner@example.com")
     _, other_token = _user(session, "other@example.com")

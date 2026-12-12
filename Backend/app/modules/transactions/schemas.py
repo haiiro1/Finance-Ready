@@ -157,11 +157,18 @@ class ManualEventCreate(SQLModel):
     occurred_at: datetime | None = None
     description: str
     note: str | None = None
+    # Optional so older clients keep working; a retry with the same key returns the same event.
+    idempotency_key: str | None = None
 
     @field_validator("amount", mode="before")
     @classmethod
     def validate_amount(cls, value: object) -> Decimal:
         return parse_money(value, "amount")
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def validate_idempotency_key(cls, value: str | None) -> str | None:
+        return clean_text(value, "idempotency_key", 120) if value is not None else None
 
     @field_validator("currency")
     @classmethod
