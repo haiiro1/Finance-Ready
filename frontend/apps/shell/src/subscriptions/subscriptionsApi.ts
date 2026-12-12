@@ -5,6 +5,12 @@ import type {
   Subscription,
   SubscriptionCreate,
   SubscriptionListResponse,
+  SubscriptionParticipant,
+  SubscriptionReimbursement,
+  SubscriptionReimbursementRequest,
+  SubscriptionResponsibility,
+  SubscriptionShareRule,
+  SubscriptionShareRuleUpdate,
   SubscriptionRenewalList,
   SubscriptionStatus,
   SubscriptionUpdate,
@@ -71,6 +77,68 @@ export function skipRenewal(
   data: RenewalSkipRequest,
 ): Promise<RenewalActionResponse> {
   return request(token, `/subscriptions/${id}/renewals/skip`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function listParticipants(
+  token: string,
+  includeArchived = false,
+): Promise<{ items: SubscriptionParticipant[] }> {
+  return request(token, `/subscriptions/participants?include_archived=${includeArchived}`);
+}
+
+export function createParticipant(token: string, alias: string): Promise<SubscriptionParticipant> {
+  return request(token, '/subscriptions/participants', {
+    method: 'POST',
+    body: JSON.stringify({ alias }),
+  });
+}
+
+export function renameParticipant(
+  token: string,
+  id: number,
+  alias: string,
+): Promise<SubscriptionParticipant> {
+  return request(token, `/subscriptions/participants/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ alias }),
+  });
+}
+
+export function archiveParticipant(token: string, id: number): Promise<SubscriptionParticipant> {
+  return request(token, `/subscriptions/participants/${id}/archive`, { method: 'POST' });
+}
+
+export function getShareRule(token: string, id: number): Promise<SubscriptionShareRule> {
+  return request(token, `/subscriptions/${id}/shares`);
+}
+
+export function setShareRule(
+  token: string,
+  id: number,
+  data: SubscriptionShareRuleUpdate,
+): Promise<SubscriptionShareRule> {
+  return request(token, `/subscriptions/${id}/shares`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+}
+
+export function listResponsibilities(
+  token: string,
+  status?: 'pending' | 'settled',
+): Promise<{ items: SubscriptionResponsibility[] }> {
+  return request(token, `/subscriptions/responsibilities${status ? `?status=${status}` : ''}`);
+}
+
+export function reimburse(
+  token: string,
+  responsibilityId: number,
+  data: SubscriptionReimbursementRequest,
+): Promise<SubscriptionReimbursement> {
+  return request(token, `/subscriptions/responsibilities/${responsibilityId}/reimbursements`, {
     method: 'POST',
     body: JSON.stringify(data),
   });

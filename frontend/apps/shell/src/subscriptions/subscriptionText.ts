@@ -18,6 +18,9 @@ export function errorMessage(error: TransactionsApiError): string {
     idempotency_conflict: 'Los datos cambiaron desde el intento anterior. Intenta de nuevo.',
     invalid_currency_scale: 'Revisa los decimales del monto.',
     single_instrument: 'Elige una cuenta o una tarjeta, no ambas.',
+    participant_archived: 'Esa persona está archivada. Elige otra o vuelve a agregarla.',
+    subscription_not_editable: 'La suscripción está cancelada o archivada.',
+    reimbursement_exceeds_pending: 'El monto es mayor a lo que falta por devolver.',
   };
   if (messages[error.code]) return messages[error.code];
   if (error.code.endsWith('_not_found') || error.status === 404) {
