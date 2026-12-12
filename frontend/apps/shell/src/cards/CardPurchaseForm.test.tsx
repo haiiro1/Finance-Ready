@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type {
+  CardBillingCycle,
+  CardCurrencyBook,
+  FinancialCard,
+  FinancialCategory,
+  FinancialEvent,
+} from '@finance-ready/shared-types';
+import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
+import { CardPurchaseForm, type CreditBookOption } from './CardPurchaseForm';
+import { createCardPurchase, listAllBillingCycles } from './cardsApi';
+
+// Stable like the real AuthProvider: a new logout per render would re-run the load effects forever.
+const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
+vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
+vi.mock('./cardsApi', async (original) => ({
+  ...(await original<typeof import('./cardsApi')>()),
+  listAllBillingCycles: vi.fn(),
+  createCardPurchase: vi.fn(),
+}));
+
+const stamp = '2026-12-01T00:00:00Z';
+const card = { id: 3, alias: 'Visa', type: 'credit', archived_at: null } as FinancialCard;
+const book = {
+  id: 7,
+  card_id: 3,
+  currency: 'USD',
+  book_type: 'credit',
+  archived_at: null,
+} as CardCurrencyBook;
+const books: CreditBookOption[] = [{ key: '3:7', card, book, label: 'Visa · Internacional (USD)' }];
+const category = { id: 5, name: 'Comida', type: 'expense', deleted_at: null } as FinancialCategory;
+const cycle = {
+  id: 11,
+  card_currency_book_id: 7,
+  period_start: '2026-12-01',
+  period_end: '2026-12-31',
+  closing_on: '2099-12-31',
+  due_on: '2100-01-10',
+  status: 'open',
+  closed_at: null,
+  paid_at: null,
+  created_at: stamp,
+  updated_at: stamp,
+} as CardBillingCycle;
+
+beforeEach(() => vi.mocked(listAllBillingCycles).mockResolvedValue([cycle]));
+afterEach(() => {
+  vi.clearAllMocks();
+  document.body.innerHTML = '';
+});
+
+test('card purchase from Finanzas: locks while sending, keeps the key on retry, succeeds only after the response', async () => {
+  const onSaved = vi.fn();
+  const { container } = await render(
+    <CardPurchaseForm
+      books={books}
+      selectedKey="3:7"
+      categories={[category]}
+      onSaved={onSaved}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  await change(byLabel(container, 'Monto'), '1.250,50');
+  await change(byLabel(container, 'Descripción'), 'Teléfono');
+
+  const first = deferred<FinancialEvent>();
+  vi.mocked(createCardPurchase).mockReturnValueOnce(first.promise);
+  await click(button(container, 'Registrar compra'));
+
+  // In flight: button locked, nothing reported as saved yet.
+  expect(button(container, 'Registrando…').disabled).toBe(true);
+  expect(onSaved).not.toHaveBeenCalled();
+  const sent = vi.mocked(createCardPurchase).mock.calls[0][2];
+  expect(sent.billed_amount).toBe('1250.5');
+
+  first.reject({ status: null, code: 'network_error', message: 'Sin conexión.', field: null });
+  await flush();
+  expect(container.querySelector('[role=alert]')?.textContent).toBe('Sin conexión.');
+  expect(onSaved).not.toHaveBeenCalled();
+
+  const saved = { id: 99 } as FinancialEvent;
+  vi.mocked(createCardPurchase).mockResolvedValueOnce(saved);
+  await click(button(container, 'Registrar compra'));
+  await flush();
+
+  const retry = vi.mocked(createCardPurchase).mock.calls[1][2];
+  expect(retry.idempotency_key).toBe(sent.idempotency_key);
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith(saved);
+});
+
+test('editing the purchase after a failure sends it as a new operation', async () => {
+  const { container } = await render(
+    <CardPurchaseForm
+      books={books}
+      selectedKey="3:7"
+      categories={[category]}
+      onSaved={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  await change(byLabel(container, 'Monto'), '10');
+  await change(byLabel(container, 'Descripción'), 'Café');
+  vi.mocked(createCardPurchase).mockRejectedValueOnce({
+    status: 500,
+    code: 'unexpected_error',
+    message: 'Falló',
+    field: null,
+  });
+  await click(button(container, 'Registrar compra'));
+  await flush();
+
+  await change(byLabel(container, 'Monto'), '12');
+  vi.mocked(createCardPurchase).mockResolvedValueOnce({ id: 1 } as FinancialEvent);
+  await click(button(container, 'Registrar compra'));
+  await flush();
+
+  const [first, second] = vi.mocked(createCardPurchase).mock.calls.map((call) => call[2]);
+  expect(second.billed_amount).toBe('12');
+  expect(second.idempotency_key).not.toBe(first.idempotency_key);
+});
