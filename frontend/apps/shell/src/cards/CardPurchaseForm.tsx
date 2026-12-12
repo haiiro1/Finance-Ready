@@ -8,6 +8,7 @@ import type {
   FinancialEvent,
 } from '@finance-ready/shared-types';
 import { useAuth } from '../auth/useAuth';
+import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import { canonicalMoney, formatMoney, formatMoneyInput, normalizeMoneyInput } from '../transactions/money';
 import {
   createCardPurchase,
@@ -140,9 +141,12 @@ export function CardPurchaseForm({
   descriptionLabel = 'Descripción',
   embedded = false,
   onDraftChange,
+  onCategoryCreated,
   onSaved,
   onCancel,
 }: {
+  /** Adds a category created inline to the caller's list; without it the "+ Nueva categoría" link is hidden. */
+  onCategoryCreated?: (category: FinancialCategory) => void;
   books: CreditBookOption[];
   booksLoading?: boolean;
   selectedKey: string;
@@ -354,6 +358,10 @@ export function CardPurchaseForm({
             {categories.length === 0 && <option value="">No hay categorías de gasto</option>}
             {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
+          {onCategoryCreated && (
+            <NewCategoryInline token={token} type="expense" disabled={submitting}
+              onCreated={(category) => { onCategoryCreated(category); setCategoryId(category.id); touch(); }} />
+          )}
         </Labeled>
         <Labeled id={`${id}-date`} label="Fecha de compra">
           <input
@@ -400,6 +408,10 @@ export function CardPurchaseForm({
                 <option value="">Selecciona una categoría</option>
                 {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
+              {onCategoryCreated && (
+                <NewCategoryInline token={token} type="expense" disabled={submitting}
+                  onCreated={(category) => { onCategoryCreated(category); setCostCategoryId(category.id); touch(); }} />
+              )}
             </Labeled>
           </div>
         </div>
