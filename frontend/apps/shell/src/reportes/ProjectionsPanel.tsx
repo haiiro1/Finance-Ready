@@ -178,42 +178,48 @@ function CurrencyBlock({ report, currency }: { report: ProjectionReport; currenc
           .
         </p>
       )}
+      {months.length > 0 && <MonthChart months={months} currency={currency} />}
       {months.length > 0 && (
-        <table className="mt-3 w-full text-sm">
-          <caption className="sr-only">Compromisos por mes en {currency}</caption>
-          <thead>
-            <tr className="text-left text-xs text-muted-foreground">
-              <th scope="col" className="pb-2 font-medium">
-                Mes
-              </th>
-              <th scope="col" className="pb-2 pl-3 text-right font-medium">
-                Por pagar
-              </th>
-              {hasReceivable && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Ver en tabla
+          </summary>
+          <table className="mt-2 w-full text-sm">
+            <caption className="sr-only">Compromisos por mes en {currency}</caption>
+            <thead>
+              <tr className="text-left text-xs text-muted-foreground">
+                <th scope="col" className="pb-2 font-medium">
+                  Mes
+                </th>
                 <th scope="col" className="pb-2 pl-3 text-right font-medium">
-                  Por cobrar
+                  Por pagar
                 </th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {months.map((item) => (
-              <tr key={item.month} className="border-t border-border">
-                <th scope="row" className="py-2 text-left font-medium capitalize text-foreground">
-                  {formatMonth(item.month)}
-                </th>
-                <td className="whitespace-nowrap py-2 pl-3 text-right font-semibold tabular-nums text-foreground">
-                  {formatMoney(item.payable, currency)}
-                </td>
                 {hasReceivable && (
-                  <td className="whitespace-nowrap py-2 pl-3 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {formatMoney(item.receivable, currency)}
-                  </td>
+                  <th scope="col" className="pb-2 pl-3 text-right font-medium">
+                    Por cobrar
+                  </th>
                 )}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {months.map((item) => (
+                <tr key={item.month} className="border-t border-border">
+                  <th scope="row" className="py-2 text-left font-medium capitalize text-foreground">
+                    {formatMonth(item.month)}
+                  </th>
+                  <td className="whitespace-nowrap py-2 pl-3 text-right font-semibold tabular-nums text-foreground">
+                    {formatMoney(item.payable, currency)}
+                  </td>
+                  {hasReceivable && (
+                    <td className="whitespace-nowrap py-2 pl-3 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatMoney(item.receivable, currency)}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       )}
       <details className="mt-4 group">
         <summary className="cursor-pointer text-sm font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -249,6 +255,88 @@ function CurrencyBlock({ report, currency }: { report: ProjectionReport; currenc
         </ul>
       </details>
     </Card>
+  );
+}
+
+const SOURCE_STYLE: Array<{ source: ProjectedCommitment['source']; name: string; color: string }> =
+  [
+    { source: 'loan_installment', name: 'Préstamos', color: 'bg-slate-700 dark:bg-slate-300' },
+    { source: 'card_cycle', name: 'Tarjetas', color: 'bg-teal-700 dark:bg-teal-500' },
+    {
+      source: 'subscription_renewal',
+      name: 'Suscripciones',
+      color: 'bg-teal-300 dark:bg-teal-800',
+    },
+  ];
+
+/** Payable per month, stacked by source; amounts are the backend's, bars only scale them. */
+function MonthChart({
+  months,
+  currency,
+}: {
+  months: ProjectionReport['months'];
+  currency: CurrencyCode;
+}) {
+  const scale = Math.max(...months.map((item) => Number(item.payable)), 1);
+  const used = SOURCE_STYLE.filter((style) =>
+    months.some((item) => item.payable_by_source[style.source]),
+  );
+  return (
+    <div className="mt-4">
+      <ul
+        className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+        aria-hidden="true"
+      >
+        {used.map((style) => (
+          <li key={style.source} className="flex items-center gap-1.5">
+            <span className={`h-2.5 w-2.5 rounded-sm ${style.color}`} />
+            {style.name}
+          </li>
+        ))}
+      </ul>
+      <ol
+        className="mt-3 grid auto-cols-fr grid-flow-col items-end gap-3 sm:gap-6"
+        aria-label={`Por pagar cada mes en ${currency}`}
+      >
+        {months.map((item) => (
+          <li key={item.month} className="flex min-w-0 flex-col items-stretch gap-1.5">
+            <span className="text-center text-xs font-bold tabular-nums text-foreground sm:text-sm">
+              {formatMoney(item.payable, currency)}
+            </span>
+            <div className="flex h-40 flex-col justify-end">
+              <div
+                className="flex flex-col overflow-hidden rounded-md"
+                style={{ height: `${Math.max(2, (Number(item.payable) / scale) * 100)}%` }}
+                aria-hidden="true"
+              >
+                {[...SOURCE_STYLE]
+                  .reverse()
+                  .map((style) =>
+                    item.payable_by_source[style.source] ? (
+                      <div
+                        key={style.source}
+                        className={style.color}
+                        style={{ flexGrow: Number(item.payable_by_source[style.source]) }}
+                      />
+                    ) : null,
+                  )}
+              </div>
+            </div>
+            <span className="text-center text-xs capitalize text-muted-foreground">
+              {formatMonth(item.month)}
+            </span>
+            <span className="sr-only">
+              {SOURCE_STYLE.filter((style) => item.payable_by_source[style.source])
+                .map(
+                  (style) =>
+                    `${style.name}: ${formatMoney(item.payable_by_source[style.source]!, currency)}`,
+                )
+                .join(', ')}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 

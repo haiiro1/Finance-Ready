@@ -126,7 +126,15 @@ const projection: ProjectionReport = {
     },
   ],
   overdue: [{ currency: 'CLP', payable: '0', receivable: '50000' }],
-  months: [{ month: '2026-12', currency: 'CLP', payable: '9990', receivable: '0' }],
+  months: [
+    {
+      month: '2026-12',
+      currency: 'CLP',
+      payable: '9990',
+      receivable: '0',
+      payable_by_source: { subscription_renewal: '9990' },
+    },
+  ],
   limitations: ['Solo incluye compromisos registrados.'],
 };
 
@@ -143,8 +151,8 @@ test('shows observed totals per currency, comparison and obligations without dem
   await flush();
   const text = plain(container.textContent);
   expect(text).not.toMatch(/demo|ejemplo/i);
-  expect(text).toContain('PeríodoenCLP');
-  expect(text).toContain('PeríodoenUSD');
+  expect(text).toContain('EnCLP');
+  expect(text).toContain('EnUSD');
   expect(text).toContain('$123.456');
   expect(text).toContain('$99.000'); // previous period
   expect(text).toContain('sigueencurso');
@@ -181,8 +189,8 @@ test('currency filter keeps one currency and a load error can be retried', async
   await flush();
   const currency = [...container.querySelectorAll('select')][1];
   await change(currency, 'USD');
-  expect(plain(container.textContent)).toContain('PeríodoenUSD');
-  expect(plain(container.textContent)).not.toContain('PeríodoenCLP');
+  expect(plain(container.textContent)).toContain('EnUSD');
+  expect(plain(container.textContent)).not.toContain('EnCLP');
 });
 
 test('presets request whole calendar periods', async () => {

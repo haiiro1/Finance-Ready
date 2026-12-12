@@ -239,13 +239,23 @@ def projections(session: Session, user_id: int, months: int) -> ProjectionRespon
             ProjectedTotals(currency=currency, payable=_amount(p), receivable=_amount(r))
             for currency, (p, r) in sorted(by_currency.items())
         ]
+        upcoming = [item for item in items if not item.overdue]
+        by_source: dict[tuple[str, str], dict[str, Decimal]] = defaultdict(dict)
+        for item in upcoming:
+            if item.direction == "payable":
+                parts = by_source[(item.due_on.strftime("%Y-%m"), item.currency)]
+                parts[item.source] = parts.get(item.source, ZERO) + Decimal(item.amount)
         holder.months = [
             ProjectedMonth(
-                month=month, currency=currency, payable=_amount(p), receivable=_amount(r)
+                month=month,
+                currency=currency,
+                payable=_amount(p),
+                receivable=_amount(r),
+                payable_by_source={
+                    source: _amount(value) for source, value in by_source[(month, currency)].items()
+                },
             )
-            for (month, currency), (p, r) in sorted(
-                _totals([item for item in items if not item.overdue]).items()
-            )
+            for (month, currency), (p, r) in sorted(_totals(upcoming).items())
         ]
         return holder
 

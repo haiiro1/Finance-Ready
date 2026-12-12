@@ -6,7 +6,7 @@ responsibility; later rule changes never rewrite them. A reimbursement is its ow
 """
 
 from datetime import datetime, timezone
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from sqlalchemy import exists, func
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +34,8 @@ from app.modules.subscriptions.schemas import (
     ShareResponse,
     ShareRuleResponse,
     ShareRuleUpdate,
+    SubscriptionCostSummary,
+    SubscriptionSummaryResponse,
 )
 from app.modules.subscriptions.service import (
     SubscriptionStateError,
@@ -558,3 +560,72 @@ def reimburse(
         raise
     session.refresh(reimbursement)
     return _reimbursement_response(session, user_id, reimbursement)
+
+
+# ── Monthly cost summary ──
+
+# Months per charge for each plan, times the interval: a weekly plan is 12/52 of a month.
+_MONTHS_PER_PERIOD = {
+    "weekly": Decimal(12) / Decimal(52),
+    "monthly": Decimal(1),
+    "yearly": Decimal(12),
+}
+
+
+def summary(session: Session, user_id: int) -> SubscriptionSummaryResponse:
+    subscriptions = session.exec(
+        select(FinancialSubscription).where(
+            FinancialSubscription.user_id == user_id,
+            FinancialSubscription.status == "active",
+            FinancialSubscription.archived_at.is_(None),
+        )
+    ).all()
+    weights: dict[int, list[int]] = {}
+    for share in session.exec(
+        select(SubscriptionShare).where(SubscriptionShare.user_id == user_id)
+    ).all():
+        weights.setdefault(share.subscription_id, []).append(share.weight)
+    totals: dict[str, dict] = {}
+    for item in subscriptions:
+        bucket = totals.setdefault(
+            item.currency,
+            {"count": 0, "cost": Decimal(0), "mine": Decimal(0), "approx": False},
+        )
+        monthly = item.amount / (_MONTHS_PER_PERIOD[item.frequency] * item.interval_count)
+        bucket["count"] += 1
+        bucket["cost"] += monthly
+        # Same split as each paid charge, so "my part" matches what others will owe.
+        others = split(item.amount, item.currency, item.owner_weight, weights.get(item.id, []))
+        months = _MONTHS_PER_PERIOD[item.frequency] * item.interval_count
+        bucket["mine"] += (item.amount - sum(others, Decimal(0))) / months
+        bucket["approx"] = (
+            bucket["approx"] or item.frequency != "monthly" or item.interval_count > 1
+        )
+    owed: dict[str, Decimal] = {}
+    for row in list_responsibilities(
+        session,
+        user_id,
+        status=ResponsibilityStatus.pending,
+        participant_id=None,
+        subscription_id=None,
+    ).items:
+        owed[row.currency] = owed.get(row.currency, Decimal(0)) + row.pending_amount
+
+    def money(value: Decimal, currency: str) -> Decimal:
+        unit = Decimal("1") if currency == "CLP" else Decimal("0.01")
+        return value.quantize(unit, rounding=ROUND_HALF_UP)
+
+    return SubscriptionSummaryResponse(
+        items=[
+            SubscriptionCostSummary(
+                currency=currency,
+                active_count=totals.get(currency, {}).get("count", 0),
+                monthly_cost=money(totals.get(currency, {}).get("cost", Decimal(0)), currency),
+                my_monthly_part=money(totals.get(currency, {}).get("mine", Decimal(0)), currency),
+                owed_to_me=money(owed.get(currency, Decimal(0)), currency),
+                approximate=totals.get(currency, {}).get("approx", False),
+            )
+            for currency in sorted(set(totals) | set(owed))
+        ],
+        shared_with={key: len(value) for key, value in weights.items()},
+    )

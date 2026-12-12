@@ -24,6 +24,7 @@ from app.modules.subscriptions.schemas import (
     SubscriptionListResponse,
     SubscriptionResponse,
     SubscriptionStatus,
+    SubscriptionSummaryResponse,
     SubscriptionUpdate,
 )
 from app.modules.subscriptions.service import (
@@ -90,6 +91,14 @@ def list_subscriptions(
             include_archived,
         )
     )
+
+
+@router.get("/summary", response_model=SubscriptionSummaryResponse)
+def subscription_summary(
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.summary(session, current_user.id))
 
 
 @router.post("", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)

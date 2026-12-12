@@ -292,3 +292,39 @@ def test_failed_reimbursement_rolls_back(client, session, monkeypatch):
         pass
     assert session.exec(select(func.count(FinancialEvent.id))).one() == events
     assert session.exec(select(func.count(SubscriptionReimbursement.id))).one() == 0
+
+
+def test_summary_monthly_cost_my_part_and_owed(client, session):
+    auth = _user(session, "summary@example.com")
+    account = _account(client, auth)
+    category = _category(client, auth)
+    music = _create(
+        client, auth, name="Música", amount="9000", account_id=account, category_id=category
+    ).json()
+    _create(client, auth, name="Dominio", amount="12000", frequency="yearly")
+    _create(client, auth, name="Nube", amount="2.99", currency="USD")
+    paused = _create(client, auth, name="Pausa", amount="5000").json()["id"]
+    assert client.post(f"{_SUBS}/{paused}/pause", headers=auth).status_code == 200
+    ana = _participant(client, auth, "Ana")
+    response = client.put(
+        f"{_SUBS}/{music['id']}/shares",
+        json={"owner_weight": 1, "shares": [{"participant_id": ana, "weight": 2}]},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    _pay(client, auth, music["id"], "s1")
+
+    body = client.get(f"{_SUBS}/summary", headers=auth).json()
+    assert body["shared_with"] == {str(music["id"]): 1}
+    clp, usd = body["items"]
+    assert clp == {
+        "currency": "CLP",
+        "active_count": 2,
+        "monthly_cost": "10000",
+        "my_monthly_part": "4000",
+        "owed_to_me": "6000",
+        "approximate": True,
+    }
+    assert usd["monthly_cost"] == "2.99" and usd["approximate"] is False
+    other = _user(session, "nosy@example.com")
+    assert client.get(f"{_SUBS}/summary", headers=other).json() == {"items": [], "shared_with": {}}

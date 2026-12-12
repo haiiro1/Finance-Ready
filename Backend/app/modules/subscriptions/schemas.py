@@ -359,3 +359,23 @@ class ReimbursementResponse(SQLModel):
     @field_serializer("amount")
     def serialize_amount(self, value: Decimal) -> str:
         return _money(value)
+
+
+class SubscriptionCostSummary(SQLModel):
+    """What active subscriptions cost per month in one currency, and the user's own part."""
+
+    currency: str
+    active_count: int
+    monthly_cost: Decimal
+    my_monthly_part: Decimal
+    owed_to_me: Decimal  # pending shared payments, all dates
+    approximate: bool  # weekly or yearly plans converted to a month
+
+    @field_serializer("monthly_cost", "my_monthly_part", "owed_to_me")
+    def serialize_amounts(self, value: Decimal) -> str:
+        return format(value, "f")
+
+
+class SubscriptionSummaryResponse(SQLModel):
+    items: list[SubscriptionCostSummary]
+    shared_with: dict[int, int]  # subscription id -> people in its current split

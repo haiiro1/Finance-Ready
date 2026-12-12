@@ -130,8 +130,7 @@ export function ReportesPage() {
         <div className="max-w-xl">
           <h2 className="text-2xl font-bold text-foreground">Reportes</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Lo que pasó en el período y lo que debes o te deben a la fecha de corte, con los mismos
-            datos de Finanzas.
+            Cuánto entró, cuánto gastaste y lo que tienes comprometido.
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
@@ -395,17 +394,9 @@ function OverviewPanel({
   );
 }
 
-const PERIOD_ROWS: Array<{ field: keyof FinancialSummaryGroup; label: string; hint: string }> = [
-  { field: 'income', label: 'Ingresos', hint: 'Resultado' },
-  { field: 'expense', label: 'Gastos', hint: 'Resultado, incluye intereses y comisiones' },
-  { field: 'result_net', label: 'Resultado neto', hint: 'Ingresos menos gastos' },
-  { field: 'cash_inflow', label: 'Entró a tus cuentas', hint: 'Flujo de caja' },
-  {
-    field: 'cash_outflow',
-    label: 'Salió de tus cuentas',
-    hint: 'Flujo, incluye pagos de tarjeta y capital',
-  },
-];
+const isNegative = (value: string) => value.trim().startsWith('-');
+const isZero = (value: string) => !/[1-9]/.test(value);
+const absolute = (value: string) => value.replace(/^\s*-/, '');
 
 function PeriodCard({
   group,
@@ -417,58 +408,98 @@ function PeriodCard({
   comparisonError: string | undefined;
 }) {
   const currency = group.currency;
+  const money = (value: string) => formatMoney(value, currency);
+  const before = !comparisonError && previous && previous.event_count > 0 ? previous : null;
+  // Bar widths only: every amount on screen is the backend's string.
+  const scale = Math.max(
+    ...[group.income, group.expense, before?.income ?? '0', before?.expense ?? '0'].map(Number),
+    1,
+  );
+  const width = (value: string) => `${Math.max(1, Math.round((Number(value) / scale) * 100))}%`;
+  const headline = isZero(group.result_net)
+    ? `Gastaste lo mismo que entró`
+    : isNegative(group.result_net)
+      ? `Gastaste ${money(absolute(group.result_net))} más de lo que entró`
+      : `Te quedaron ${money(group.result_net)} de lo que entró`;
+  const rows: Array<{ label: string; field: 'income' | 'expense'; color: string }> = [
+    { label: 'Entró', field: 'income', color: 'bg-primary' },
+    { label: 'Gastaste', field: 'expense', color: 'bg-slate-600 dark:bg-slate-400' },
+  ];
+
   return (
-    <Card className="p-4 sm:p-5">
+    <Card className="p-5">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-sm font-bold text-foreground">Período en {currency}</h3>
+        <h3 className="text-sm text-muted-foreground">En {currency}</h3>
         <span className="text-xs text-muted-foreground">
           {group.event_count === 1 ? '1 movimiento' : `${group.event_count} movimientos`}
         </span>
       </div>
-      {group.event_count === 0 && (
-        <p className="mt-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
-          Sin movimientos registrados en este período: los montos en cero no indican que no hubo
-          actividad, solo que no hay registros.
+      {group.event_count === 0 ? (
+        <p className="mt-2 text-sm text-muted-foreground">
+          Sin movimientos registrados en este período. Que no haya registros no significa que no
+          hubo actividad.
         </p>
+      ) : (
+        <>
+          <p className="mt-1 text-xl font-bold leading-snug text-foreground sm:text-2xl">
+            {headline}
+          </p>
+          <dl className="mt-4 flex flex-col gap-3 text-sm">
+            {rows.map((row) => (
+              <div key={row.field}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <dt className="font-semibold text-foreground">{row.label}</dt>
+                  <dd className="tabular-nums">
+                    <span className="font-semibold text-foreground">{money(group[row.field])}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {comparisonError
+                        ? 'antes: no disponible'
+                        : before
+                          ? `antes: ${money(before[row.field])}`
+                          : 'antes: sin registros'}
+                    </span>
+                  </dd>
+                </div>
+                <div aria-hidden="true" className="mt-1.5 flex flex-col gap-1">
+                  <div
+                    className={`h-2.5 rounded-full ${row.color}`}
+                    style={{ width: width(group[row.field]) }}
+                  />
+                  {before && (
+                    <div
+                      className="h-1.5 rounded-full bg-muted"
+                      style={{ width: width(before[row.field]) }}
+                    />
+                  )}
+                </div>
+              </div>
+            ))}
+          </dl>
+          <details className="mt-4 border-t border-border pt-3 text-sm">
+            <summary className="cursor-pointer font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Movimiento en tus cuentas
+            </summary>
+            <dl className="mt-2 flex flex-col gap-1.5">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Entró a tus cuentas</dt>
+                <dd className="font-semibold tabular-nums text-foreground">
+                  {money(group.cash_inflow)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Salió de tus cuentas</dt>
+                <dd className="font-semibold tabular-nums text-foreground">
+                  {money(group.cash_outflow)}
+                </dd>
+              </div>
+            </dl>
+            <p className="mt-2 text-xs text-muted-foreground">
+              No siempre coincide con lo gastado: una compra con tarjeta es gasto el día que la
+              haces, pero sale de tu cuenta cuando pagas la tarjeta.
+            </p>
+          </details>
+        </>
       )}
-      <table className="mt-3 w-full text-sm">
-        <caption className="sr-only">
-          Totales del período en {currency} comparados con el período anterior
-        </caption>
-        <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            <th scope="col" className="pb-2 font-medium">
-              Concepto
-            </th>
-            <th scope="col" className="pb-2 pl-3 text-right font-medium">
-              Este período
-            </th>
-            <th scope="col" className="pb-2 pl-3 text-right font-medium">
-              Anterior
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {PERIOD_ROWS.map((row) => (
-            <tr key={row.field} className="border-t border-border">
-              <th scope="row" className="py-2 text-left font-normal">
-                <span className="block font-medium text-foreground">{row.label}</span>
-                <span className="block text-xs text-muted-foreground">{row.hint}</span>
-              </th>
-              <td className="whitespace-nowrap py-2 pl-3 text-right font-semibold tabular-nums text-foreground">
-                {formatMoney(String(group[row.field]), currency)}
-              </td>
-              <td className="whitespace-nowrap py-2 pl-3 text-right tabular-nums text-muted-foreground">
-                {comparisonError
-                  ? 'No disponible'
-                  : previous && previous.event_count > 0
-                    ? formatMoney(String(previous[row.field]), currency)
-                    : 'Sin registros'}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </Card>
   );
 }

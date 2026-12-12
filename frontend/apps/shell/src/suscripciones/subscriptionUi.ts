@@ -47,3 +47,15 @@ export function localToday(): string {
   const offset = now.getTimezoneOffset() * 60000;
   return new Date(now.getTime() - offset).toISOString().slice(0, 10);
 }
+
+/** Whole days from `from` to `to`, both YYYY-MM-DD. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+export function relativeDay(days: number): string {
+  if (days === 0) return 'hoy';
+  if (days === 1) return 'mañana';
+  if (days < 0) return days === -1 ? 'ayer' : `hace ${-days} días`;
+  return `en ${days} días`;
+}

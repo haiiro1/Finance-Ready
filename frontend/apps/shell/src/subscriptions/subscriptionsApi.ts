@@ -13,6 +13,7 @@ import type {
   SubscriptionShareRuleUpdate,
   SubscriptionRenewalList,
   SubscriptionStatus,
+  SubscriptionSummary,
   SubscriptionUpdate,
 } from '@finance-ready/shared-types';
 import { request } from '../transactions/transactionsApi';
@@ -142,4 +143,8 @@ export function reimburse(
     method: 'POST',
     body: JSON.stringify(data),
   });
+}
+
+export function getSubscriptionSummary(token: string): Promise<SubscriptionSummary> {
+  return request(token, '/subscriptions/summary');
 }

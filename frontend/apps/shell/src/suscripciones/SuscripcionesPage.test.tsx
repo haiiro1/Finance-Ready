@@ -28,6 +28,19 @@ vi.mock('../transactions/categoriesApi', () => ({
 }));
 vi.mock('../subscriptions/subscriptionsApi', () => ({
   listSubscriptions: vi.fn(),
+  getSubscriptionSummary: vi.fn(async () => ({
+    items: [
+      {
+        currency: 'CLP',
+        active_count: 1,
+        monthly_cost: '9990',
+        my_monthly_part: '4995',
+        owed_to_me: '2000',
+        approximate: false,
+      },
+    ],
+    shared_with: { 1: 1 },
+  })),
   createSubscription: vi.fn(),
   updateSubscription: vi.fn(),
   changeSubscriptionStatus: vi.fn(),
@@ -110,7 +123,11 @@ afterEach(() => {
 test('lists real subscriptions and shows upcoming renewals as not yet spent', async () => {
   const { container } = await render(<SuscripcionesPage />);
   await flush();
-  expect(container.textContent).toContain('Próximo cobro');
+  const text = container.textContent?.replace(/\s/g, '');
+  expect(text).toContain('Tecuestanalmes$9.990');
+  expect(text).toContain('Tuparte:$4.995');
+  expect(text).toContain('Tedebenporsuscripciones$2.000');
+  expect(container.textContent).toContain('Compartida con 1 persona');
   expect(container.textContent).toContain('Streaming');
   expect(container.textContent).toContain('Mensual');
   await click(button(container, /Streaming/));

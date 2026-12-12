@@ -134,6 +134,10 @@ def test_known_commitments_by_source_direction_and_month(client, session):
     upcoming = [item for item in items if not item["overdue"]]
     assert payable == sum(Decimal(i["amount"]) for i in upcoming if i["direction"] == "payable")
     assert receivable == Decimal("500")
+    for month in body["months"]:
+        assert sum(Decimal(v) for v in month["payable_by_source"].values()) == Decimal(
+            month["payable"]
+        )
     assert body["overdue"] == [{"currency": "CLP", "payable": "300", "receivable": "0"}]
     assert body["limitations"]
 
