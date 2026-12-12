@@ -48,6 +48,13 @@ def test_split_reconciles_exactly_and_owner_keeps_the_residue():
     assert split(Decimal("15.99"), "EUR", 2, [1]) == [Decimal("5.33")]
     # One participant paying everything, owner weight zero.
     assert split(Decimal("9990"), "CLP", 0, [1]) == [Decimal("9990")]
+    # Nobody else pays the residue when the owner has no part.
+    assert split(Decimal("10000"), "CLP", 0, [1, 1, 1]) == [
+        Decimal("3334"),
+        Decimal("3333"),
+        Decimal("3333"),
+    ]
+    assert sum(split(Decimal("10.00"), "USD", 0, [1, 2])) == Decimal("10.00")
     for amount, currency in ((Decimal("9991"), "CLP"), (Decimal("7.01"), "USD")):
         parts = split(amount, currency, 1, [3, 2, 1])
         assert sum(parts) <= amount and all(part >= 0 for part in parts)
