@@ -40,6 +40,7 @@ vi.mock('../subscriptions/subscriptionsApi', () => ({
       },
     ],
     shared_with: { 1: 1 },
+    upcoming_shared: [],
   })),
   createSubscription: vi.fn(),
   updateSubscription: vi.fn(),

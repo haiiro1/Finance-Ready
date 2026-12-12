@@ -1024,4 +1024,12 @@ export type SubscriptionSummary = {
   items: SubscriptionCostSummary[];
   /** Subscription id -> how many people share it now. */
   shared_with: Record<string, number>;
+  /** Next charge of each active shared subscription, with what each person will owe. */
+  upcoming_shared: Array<{
+    subscription_id: number;
+    name: string;
+    currency: CurrencyCode;
+    due_on: string;
+    parts: Array<{ alias: string; amount: string }>;
+  }>;
 };

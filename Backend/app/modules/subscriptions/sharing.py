@@ -37,6 +37,8 @@ from app.modules.subscriptions.schemas import (
     ShareRuleUpdate,
     SubscriptionCostSummary,
     SubscriptionSummaryResponse,
+    UpcomingSharedCharge,
+    UpcomingSharedPart,
 )
 from app.modules.subscriptions.service import (
     SubscriptionStateError,
@@ -616,10 +618,18 @@ def summary(session: Session, user_id: int) -> SubscriptionSummaryResponse:
         )
     ).all()
     weights: dict[int, list[int]] = {}
-    for share in session.exec(
-        select(SubscriptionShare).where(SubscriptionShare.user_id == user_id)
+    aliases: dict[int, list[str]] = {}
+    for share, alias in session.exec(
+        select(SubscriptionShare, SubscriptionParticipant.alias)
+        .join(
+            SubscriptionParticipant,
+            SubscriptionParticipant.id == SubscriptionShare.participant_id,
+        )
+        .where(SubscriptionShare.user_id == user_id)
+        .order_by(SubscriptionShare.id)
     ).all():
         weights.setdefault(share.subscription_id, []).append(share.weight)
+        aliases.setdefault(share.subscription_id, []).append(alias)
     totals: dict[str, dict] = {}
     for item in subscriptions:
         bucket = totals.setdefault(
@@ -663,4 +673,25 @@ def summary(session: Session, user_id: int) -> SubscriptionSummaryResponse:
             for currency in sorted(set(totals) | set(owed))
         ],
         shared_with={key: len(value) for key, value in weights.items()},
+        upcoming_shared=sorted(
+            (
+                UpcomingSharedCharge(
+                    subscription_id=item.id,
+                    name=item.name,
+                    currency=item.currency,
+                    due_on=item.next_renewal_on,
+                    parts=[
+                        UpcomingSharedPart(alias=alias, amount=amount)
+                        for alias, amount in zip(
+                            aliases[item.id],
+                            split(item.amount, item.currency, item.owner_weight, weights[item.id]),
+                            strict=True,
+                        )
+                    ],
+                )
+                for item in subscriptions
+                if item.id in weights and item.next_renewal_on
+            ),
+            key=lambda charge: (charge.due_on, charge.name),
+        ),
     )

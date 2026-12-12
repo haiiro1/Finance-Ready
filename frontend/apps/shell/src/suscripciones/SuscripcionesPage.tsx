@@ -395,6 +395,7 @@ export function SuscripcionesPage() {
             token={token}
             accounts={references?.accounts ?? null}
             version={sharedVersion}
+            upcoming={summary?.upcoming_shared ?? []}
             onUnauthorized={logout}
           />
         </div>
