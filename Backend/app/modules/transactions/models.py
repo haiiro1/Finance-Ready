@@ -23,11 +23,14 @@ class FinancialCategory(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint("type IN ('income', 'expense')", name="ck_financial_categories_type"),
         UniqueConstraint(
-            "user_id", "type", "normalized_name",
+            "user_id",
+            "type",
+            "normalized_name",
             name="uq_financial_categories_user_type_name",
         ),
         UniqueConstraint(
-            "user_id", "seed_key",
+            "user_id",
+            "seed_key",
             name="uq_financial_categories_user_seed_key",
         ),
         CheckConstraint(
@@ -45,12 +48,8 @@ class FinancialCategory(SQLModel, table=True):
     color_token: str = Field(nullable=False)
     seed_key: str | None = Field(default=None, nullable=True, max_length=64)
     is_protected: bool = Field(default=False, nullable=False)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     deleted_at: datetime | None = Field(default=None, nullable=True)
 
 
@@ -86,9 +85,7 @@ class FinancialEvent(SQLModel, table=True):
             "(idempotency_key IS NOT NULL AND payload_hash IS NOT NULL)",
             name="ck_financial_events_idempotency_payload",
         ),
-        UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_financial_events_user_idempotency"
-        ),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_financial_events_user_idempotency"),
         Index(
             "ix_financial_events_user_deleted_occurred",
             "user_id",
@@ -127,15 +124,11 @@ class FinancialEvent(SQLModel, table=True):
     )
     idempotency_key: str | None = Field(default=None, nullable=True, max_length=120)
     payload_hash: str | None = Field(default=None, nullable=True, max_length=64)
-    reconciliation_status: str = Field(
-        default="unreconciled", nullable=False, max_length=16
-    )
+    reconciliation_status: str = Field(default="unreconciled", nullable=False, max_length=16)
     reconciled_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-    reconciliation_reference: str | None = Field(
-        default=None, nullable=True, max_length=120
-    )
+    reconciliation_reference: str | None = Field(default=None, nullable=True, max_length=120)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
         sa_column=Column(DateTime(timezone=True), nullable=False),
@@ -152,13 +145,9 @@ class FinancialEvent(SQLModel, table=True):
 class AccountPosting(SQLModel, table=True):
     __tablename__ = "account_postings"
     __table_args__ = (
-        CheckConstraint(
-            "direction IN ('inflow', 'outflow')", name="ck_account_postings_direction"
-        ),
+        CheckConstraint("direction IN ('inflow', 'outflow')", name="ck_account_postings_direction"),
         CheckConstraint("amount > 0", name="ck_account_postings_amount_positive"),
-        CheckConstraint(
-            "currency IN ('CLP', 'USD', 'EUR')", name="ck_account_postings_currency"
-        ),
+        CheckConstraint("currency IN ('CLP', 'USD', 'EUR')", name="ck_account_postings_currency"),
         CheckConstraint(
             "currency != 'CLP' OR amount = CAST(amount AS BIGINT)",
             name="ck_account_postings_clp_scale",
@@ -192,9 +181,7 @@ class ResultPosting(SQLModel, table=True):
             name="ck_result_postings_component",
         ),
         CheckConstraint("amount > 0", name="ck_result_postings_amount_positive"),
-        CheckConstraint(
-            "currency IN ('CLP', 'USD', 'EUR')", name="ck_result_postings_currency"
-        ),
+        CheckConstraint("currency IN ('CLP', 'USD', 'EUR')", name="ck_result_postings_currency"),
         CheckConstraint(
             "currency != 'CLP' OR amount = CAST(amount AS BIGINT)",
             name="ck_result_postings_clp_scale",
@@ -225,13 +212,9 @@ class ResultPosting(SQLModel, table=True):
 class CardPosting(SQLModel, table=True):
     __tablename__ = "card_postings"
     __table_args__ = (
-        CheckConstraint(
-            "direction IN ('increase', 'decrease')", name="ck_card_postings_direction"
-        ),
+        CheckConstraint("direction IN ('increase', 'decrease')", name="ck_card_postings_direction"),
         CheckConstraint("amount > 0", name="ck_card_postings_amount_positive"),
-        CheckConstraint(
-            "currency IN ('CLP', 'USD', 'EUR')", name="ck_card_postings_currency"
-        ),
+        CheckConstraint("currency IN ('CLP', 'USD', 'EUR')", name="ck_card_postings_currency"),
         CheckConstraint(
             "currency != 'CLP' OR amount = CAST(amount AS BIGINT)",
             name="ck_card_postings_clp_scale",
@@ -252,9 +235,7 @@ class CardPosting(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", nullable=False)
     event_id: int = Field(foreign_key="financial_events.id", nullable=False)
-    card_currency_book_id: int = Field(
-        foreign_key="card_currency_books.id", nullable=False
-    )
+    card_currency_book_id: int = Field(foreign_key="card_currency_books.id", nullable=False)
     billing_cycle_id: int | None = Field(
         default=None, foreign_key="card_billing_cycles.id", nullable=True
     )
@@ -266,22 +247,15 @@ class CardPosting(SQLModel, table=True):
 class LoanPosting(SQLModel, table=True):
     __tablename__ = "loan_postings"
     __table_args__ = (
-        CheckConstraint(
-            "direction IN ('increase', 'decrease')", name="ck_loan_postings_direction"
-        ),
-        CheckConstraint(
-            "principal_amount > 0", name="ck_loan_postings_principal_amount_positive"
-        ),
-        CheckConstraint(
-            "currency IN ('CLP', 'USD', 'EUR')", name="ck_loan_postings_currency"
-        ),
+        CheckConstraint("direction IN ('increase', 'decrease')", name="ck_loan_postings_direction"),
+        CheckConstraint("principal_amount > 0", name="ck_loan_postings_principal_amount_positive"),
+        CheckConstraint("currency IN ('CLP', 'USD', 'EUR')", name="ck_loan_postings_currency"),
         CheckConstraint(
             "currency != 'CLP' OR principal_amount = CAST(principal_amount AS BIGINT)",
             name="ck_loan_postings_clp_scale",
         ),
         CheckConstraint(
-            "currency = 'CLP' OR principal_amount * 100 = "
-            "CAST(principal_amount * 100 AS BIGINT)",
+            "currency = 'CLP' OR principal_amount * 100 = CAST(principal_amount * 100 AS BIGINT)",
             name="ck_loan_postings_decimal_scale",
         ),
         Index(

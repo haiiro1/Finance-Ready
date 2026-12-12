@@ -3,7 +3,7 @@ import logging
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlmodel import SQLModel, Session, select
+from sqlmodel import Session, SQLModel, select
 
 from app.database.models import User
 from app.modules.banks.models import FinancialAccount, FinancialInstitution
@@ -295,9 +295,7 @@ def _owned_records(
     session: Session,
 ) -> list[dict[str, object]]:
     rows = session.exec(
-        select(model)
-        .where(getattr(model, "user_id") == user_id)
-        .order_by(getattr(model, "id"))
+        select(model).where(getattr(model, "user_id") == user_id).order_by(getattr(model, "id"))
     ).all()
     return [_record(row, fields) for row in rows]
 

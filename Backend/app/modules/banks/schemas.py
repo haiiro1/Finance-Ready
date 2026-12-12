@@ -60,9 +60,7 @@ def validate_currency_scale(currency: CurrencyCode | str, amount: Decimal) -> No
         raise ValueError(f"{currency_value} opening_amount supports {allowed_scale} decimals")
 
 
-def validate_institution_requirement(
-    kind: AccountKind | str, institution_id: int | None
-) -> None:
+def validate_institution_requirement(kind: AccountKind | str, institution_id: int | None) -> None:
     kind_value = kind.value if isinstance(kind, AccountKind) else kind
     if kind_value == "cash" and institution_id is not None:
         raise ValueError("cash accounts cannot reference an institution")

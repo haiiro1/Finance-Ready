@@ -49,7 +49,8 @@ export function ReportesPage() {
         role="status"
         className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-300"
       >
-        Vista demo — los datos mostrados son de ejemplo y no representan informacion real del usuario.
+        Vista demo — los datos mostrados son de ejemplo y no representan informacion real del
+        usuario.
       </div>
 
       {/* Hero */}
@@ -83,12 +84,7 @@ export function ReportesPage() {
       >
         <OverviewPanel />
       </div>
-      <div
-        id="panel-flow"
-        role="tabpanel"
-        aria-labelledby="tab-flow"
-        hidden={activeTab !== 'flow'}
-      >
+      <div id="panel-flow" role="tabpanel" aria-labelledby="tab-flow" hidden={activeTab !== 'flow'}>
         <FlowPanel />
       </div>
       <div
@@ -401,7 +397,8 @@ function ObligationsPanel() {
 
       {/* Note */}
       <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/25 dark:text-sky-300">
-        Prestamos otorgados no se incluyen en la deuda propia. Solo se cuentan obligaciones donde el usuario es el deudor.
+        Prestamos otorgados no se incluyen en la deuda propia. Solo se cuentan obligaciones donde el
+        usuario es el deudor.
       </div>
     </div>
   );
@@ -438,7 +435,9 @@ function ProjectionsPanel() {
           </span>
           <div>
             <p className="text-sm font-bold text-foreground">Historico observado</p>
-            <p className="text-xs text-muted-foreground">Ene – Jun 2026 · CLP · Datos reales registrados</p>
+            <p className="text-xs text-muted-foreground">
+              Ene – Jun 2026 · CLP · Datos reales registrados
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-3 rounded-lg border border-indigo-200 p-3 dark:border-indigo-800/50">
@@ -446,8 +445,12 @@ function ProjectionsPanel() {
             Est
           </span>
           <div>
-            <p className="text-sm font-bold text-indigo-700 dark:text-indigo-400">Estimacion futura</p>
-            <p className="text-xs text-indigo-600/70 dark:text-indigo-400/70">Jul – Sep 2026 · CLP · No garantizado</p>
+            <p className="text-sm font-bold text-indigo-700 dark:text-indigo-400">
+              Estimacion futura
+            </p>
+            <p className="text-xs text-indigo-600/70 dark:text-indigo-400/70">
+              Jul – Sep 2026 · CLP · No garantizado
+            </p>
           </div>
         </div>
       </div>
@@ -508,7 +511,10 @@ function ProjectionsPanel() {
         <ul className="flex flex-col gap-2">
           {meta.assumptions.map((assumption, i) => (
             <li key={i} className="flex items-start gap-2 text-xs text-muted-foreground">
-              <span className="mt-0.5 shrink-0 text-indigo-500 dark:text-indigo-400" aria-hidden="true">
+              <span
+                className="mt-0.5 shrink-0 text-indigo-500 dark:text-indigo-400"
+                aria-hidden="true"
+              >
                 ·
               </span>
               {assumption}
@@ -516,7 +522,8 @@ function ProjectionsPanel() {
           ))}
         </ul>
         <p className="mt-4 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-          El saldo proyectado es una estimacion bajo condiciones fijas y no representa saldo disponible actual ni garantia de resultado.
+          El saldo proyectado es una estimacion bajo condiciones fijas y no representa saldo
+          disponible actual ni garantia de resultado.
         </p>
       </Card>
     </div>
@@ -563,7 +570,13 @@ function EmptyPanel({ onGoToDashboard }: { onGoToDashboard: () => void }) {
 
 // ── Sub-components ──
 
-function SectionLabel({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+function SectionLabel({
+  children,
+  className = '',
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
     <p className={`text-xs font-bold uppercase tracking-widest text-muted-foreground ${className}`}>
       {children}
@@ -649,14 +662,20 @@ function MetricCard({ metric }: { metric: DemoMetric }) {
   };
 
   return (
-    <Card className={`p-4 ${metric.isEstimation ? 'border-indigo-200 dark:border-indigo-800/50' : ''}`}>
+    <Card
+      className={`p-4 ${metric.isEstimation ? 'border-indigo-200 dark:border-indigo-800/50' : ''}`}
+    >
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs font-semibold text-muted-foreground">{metric.label}</p>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${trendClass[metric.trendVariant]}`}>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${trendClass[metric.trendVariant]}`}
+        >
           {metric.trend}
         </span>
       </div>
-      <p className={`mt-2 text-xl font-bold ${metric.isEstimation ? 'text-indigo-700 dark:text-indigo-400' : 'text-foreground'}`}>
+      <p
+        className={`mt-2 text-xl font-bold ${metric.isEstimation ? 'text-indigo-700 dark:text-indigo-400' : 'text-foreground'}`}
+      >
         {metric.value}
       </p>
       <p className="mt-1 text-xs text-muted-foreground/70">{metric.sublabel}</p>
@@ -734,10 +753,7 @@ function ObligationTypeBar({ item }: { item: DemoObligationType }) {
         aria-label={`${item.label}: ${item.percent}% del total`}
         className="h-2 overflow-hidden rounded-full bg-muted"
       >
-        <div
-          className="h-full rounded-full bg-primary"
-          style={{ width: `${item.percent}%` }}
-        />
+        <div className="h-full rounded-full bg-primary" style={{ width: `${item.percent}%` }} />
       </div>
       <p className="text-xs text-muted-foreground">{item.percent}% del total · CLP</p>
     </div>
@@ -768,7 +784,9 @@ function FlowRow({ row }: { row: DemoFlowMonth }) {
         </div>
       </td>
       <td className="px-4 py-3 text-right">
-        <span className={`text-sm font-semibold ${row.isProjected ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+        <span
+          className={`text-sm font-semibold ${row.isProjected ? 'text-indigo-600 dark:text-indigo-400' : 'text-emerald-600 dark:text-emerald-400'}`}
+        >
           <AmountDisplay amount={row.income} />
         </span>
       </td>

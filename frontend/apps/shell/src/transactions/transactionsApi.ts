@@ -159,8 +159,10 @@ export function getFinancialSummary(
 export function createManualFinancialEvent(
   token: string,
   data: CreateFinancialEventRequest,
+  idempotencyKey?: string,
 ): Promise<FinancialEvent> {
-  return request(token, '/transactions', { method: 'POST', body: JSON.stringify(data) });
+  const body = idempotencyKey ? { ...data, idempotency_key: idempotencyKey } : data;
+  return request(token, '/transactions', { method: 'POST', body: JSON.stringify(body) });
 }
 
 export function updateManualFinancialEvent(

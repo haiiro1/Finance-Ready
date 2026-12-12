@@ -40,7 +40,9 @@ def upgrade() -> None:
             name="ck_financial_categories_type",
         ),
         sa.UniqueConstraint(
-            "user_id", "type", "normalized_name",
+            "user_id",
+            "type",
+            "normalized_name",
             name="uq_financial_categories_user_type_name",
         ),
     )

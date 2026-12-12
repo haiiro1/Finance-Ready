@@ -141,9 +141,7 @@ def list_counterparties(
         )
 
 
-@router.patch(
-    "/counterparties/{counterparty_id}", response_model=CounterpartyResponse
-)
+@router.patch("/counterparties/{counterparty_id}", response_model=CounterpartyResponse)
 def update_counterparty(
     counterparty_id: int,
     data: CounterpartyUpdate,
@@ -151,9 +149,7 @@ def update_counterparty(
     session: Session = Depends(get_session),
 ) -> CounterpartyResponse:
     try:
-        return service.update_counterparty(
-            session, current_user.id, counterparty_id, data
-        )
+        return service.update_counterparty(session, current_user.id, counterparty_id, data)
     except CounterpartyNotFoundError:
         _domain_error("counterparty_not_found", "Counterparty not found", http_status=404)
     except CounterpartyArchivedError:
@@ -166,9 +162,7 @@ def update_counterparty(
         )
 
 
-@router.delete(
-    "/counterparties/{counterparty_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/counterparties/{counterparty_id}", status_code=status.HTTP_204_NO_CONTENT)
 def archive_counterparty(
     counterparty_id: int,
     current_user: User = Depends(get_financial_user),
@@ -185,9 +179,7 @@ def archive_counterparty(
         )
 
 
-@router.post(
-    "/counterparties/{counterparty_id}/restore", response_model=CounterpartyResponse
-)
+@router.post("/counterparties/{counterparty_id}/restore", response_model=CounterpartyResponse)
 def restore_counterparty(
     counterparty_id: int,
     current_user: User = Depends(get_financial_user),
@@ -332,9 +324,7 @@ def list_installments(
     session: Session = Depends(get_session),
 ) -> InstallmentListResponse:
     try:
-        return service.list_installments(
-            session, current_user.id, loan_id, limit, cursor
-        )
+        return service.list_installments(session, current_user.id, loan_id, limit, cursor)
     except LoanNotFoundError:
         _domain_error("loan_not_found", "Obligation not found", http_status=404)
     except LoanStateError as exc:
@@ -437,9 +427,7 @@ def disburse_loan(
     session: Session = Depends(get_session),
 ) -> EventResponse:
     try:
-        return transaction_operations.disburse_loan(
-            session, current_user.id, loan_id, data
-        )
+        return transaction_operations.disburse_loan(session, current_user.id, loan_id, data)
     except (
         InvalidEventValueError,
         EventStateError,
@@ -460,9 +448,7 @@ def pay_loan(
     session: Session = Depends(get_session),
 ) -> EventResponse:
     try:
-        return transaction_operations.pay_loan(
-            session, current_user.id, loan_id, data
-        )
+        return transaction_operations.pay_loan(session, current_user.id, loan_id, data)
     except (
         InvalidEventValueError,
         EventStateError,
@@ -483,13 +469,10 @@ def prepay_loan(
     session: Session = Depends(get_session),
 ) -> EventResponse:
     try:
-        return transaction_operations.prepay_loan(
-            session, current_user.id, loan_id, data
-        )
+        return transaction_operations.prepay_loan(session, current_user.id, loan_id, data)
     except (
         InvalidEventValueError,
         EventStateError,
         IdempotencyConflictError,
     ) as exc:
         _raise_transaction_error(exc)
-

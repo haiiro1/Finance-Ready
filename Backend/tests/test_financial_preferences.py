@@ -75,9 +75,7 @@ def test_get_provisions_preferences_and_categories(client, session):
     assert response.json()["locale"] == "es-CL"
 
     categories = list(
-        session.exec(
-            select(FinancialCategory).where(FinancialCategory.user_id == user.id)
-        ).all()
+        session.exec(select(FinancialCategory).where(FinancialCategory.user_id == user.id)).all()
     )
     assert len(categories) == 11
     protected = [category for category in categories if category.is_protected]
@@ -112,9 +110,7 @@ def test_provisioning_is_idempotent_and_preserves_renamed_seed(session):
 
     second = settings_service.ensure_financial_defaults(session, user.id)
     categories = list(
-        session.exec(
-            select(FinancialCategory).where(FinancialCategory.user_id == user.id)
-        ).all()
+        session.exec(select(FinancialCategory).where(FinancialCategory.user_id == user.id)).all()
     )
     assert first.id == second.id
     assert len(categories) == 11

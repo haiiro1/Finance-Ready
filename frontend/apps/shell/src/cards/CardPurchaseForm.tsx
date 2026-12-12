@@ -1,110 +1,26 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   CardBillingCycle,
-  CardCurrencyBook,
   CurrencyCode,
-  FinancialCard,
   FinancialCategory,
   FinancialEvent,
 } from '@finance-ready/shared-types';
 import { useAuth } from '../auth/useAuth';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
-import { canonicalMoney, formatMoney, formatMoneyInput, normalizeMoneyInput } from '../transactions/money';
 import {
-  createCardPurchase,
-  getCardObligation,
-  listAllBillingCycles,
-  listAllCards,
-  listCurrencyBooks,
-  type CardsApiError,
-} from './cardsApi';
-
-export type CreditBookOption = {
-  key: string;
-  card: FinancialCard;
-  book: CardCurrencyBook;
-  label: string;
-};
-
-const CURRENCY_SCOPE: Record<CurrencyCode, string> = {
-  CLP: 'Nacional',
-  USD: 'Internacional',
-  EUR: 'Internacional',
-};
-
-export function creditBookLabel(card: FinancialCard, book: CardCurrencyBook): string {
-  return `${card.alias} · ${CURRENCY_SCOPE[book.currency]} (${book.currency})`;
-}
-
-export async function loadCreditBooks(token: string): Promise<CreditBookOption[]> {
-  const cards = (await listAllCards(token)).filter(
-    (card) => card.type === 'credit' && card.archived_at === null,
-  );
-  const pages = await Promise.all(cards.map((card) => listCurrencyBooks(token, card.id, false)));
-  return cards.flatMap((card, index) =>
-    (pages[index]?.items ?? [])
-      .filter((book) => book.book_type === 'credit' && book.archived_at === null)
-      .map((book) => ({
-        key: `${card.id}:${book.id}`,
-        card,
-        book,
-        label: creditBookLabel(card, book),
-      })),
-  );
-}
-
-export function useCreditBooks(token: string | null) {
-  const [books, setBooks] = useState<CreditBookOption[]>([]);
-  const [loading, setLoading] = useState(Boolean(token));
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-    setLoading(true);
-    loadCreditBooks(token)
-      .then((items) => { if (!cancelled) setBooks(items); })
-      .catch((caught: CardsApiError) => { if (!cancelled) setError(caught.message ?? 'No se pudieron cargar las tarjetas.'); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [token]);
-  return { books, loading, error };
-}
-
-/** First open cycle by closing date: the backend only accepts the current open cycle. */
-export function currentOpenCycle(cycles: CardBillingCycle[]): CardBillingCycle | null {
-  return [...cycles]
-    .filter((cycle) => cycle.status === 'open')
-    .sort((left, right) => left.closing_on.localeCompare(right.closing_on))[0] ?? null;
-}
-
-export type CardSnapshot = { obligation: string; cycle: CardBillingCycle | null };
-
-/** Registered debt and current open cycle per credit book, for choosing a card. */
-export function useCardSnapshots(token: string | null, books: CreditBookOption[]) {
-  const [snapshots, setSnapshots] = useState<Record<string, CardSnapshot>>({});
-  useEffect(() => {
-    if (!token || books.length === 0) return;
-    let cancelled = false;
-    Promise.all(
-      books.map(async ({ key, card, book }) => {
-        const [total, cycles] = await Promise.all([
-          getCardObligation(token, card.id, book.id),
-          listAllBillingCycles(token, card.id, book.id),
-        ]);
-        return [key, { obligation: total.obligation, cycle: currentOpenCycle(cycles) }] as const;
-      }),
-    )
-      .then((entries) => { if (!cancelled) setSnapshots(Object.fromEntries(entries)); })
-      .catch(() => { if (!cancelled) setSnapshots({}); });
-    return () => { cancelled = true; };
-  }, [token, books]);
-  return snapshots;
-}
+  canonicalMoney,
+  formatMoney,
+  formatMoneyInput,
+  normalizeMoneyInput,
+} from '../transactions/money';
+import { createCardPurchase, listAllBillingCycles, type CardsApiError } from './cardsApi';
+import { currentOpenCycle, type CreditBookOption } from './creditBooks';
 
 export type CardPurchaseDraft = { amount: string | null; installments: number };
 
 const ERROR_MESSAGES: Record<string, string> = {
-  billing_cycle_locked: 'El ciclo de la tarjeta ya no está abierto. Revisa sus ciclos en Bancos y tarjetas.',
+  billing_cycle_locked:
+    'El ciclo de la tarjeta ya no está abierto. Revisa sus ciclos en Bancos y tarjetas.',
   purchase_outside_cycle: 'La fecha de compra no puede ser posterior al cierre del ciclo actual.',
   credit_limit_exceeded: 'La compra supera el cupo disponible de la tarjeta.',
   credit_book_required: 'Solo se pueden registrar compras en cuotas en tarjetas de crédito.',
@@ -123,7 +39,12 @@ function localToday(): string {
 
 function formatDate(value: string): string {
   const [year, month, day] = value.split('-').map(Number);
-  return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return new Intl.DateTimeFormat('es-CL', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
     .format(new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1)))
     .replace('.', '');
 }
@@ -169,11 +90,19 @@ export function CardPurchaseForm({
   const id = useId();
   const selected = books.find((item) => item.key === selectedKey) ?? null;
   const currency = selected?.book.currency ?? 'CLP';
-  const [cycle, setCycle] = useState<CardBillingCycle | null>(null);
-  const [cycleLoading, setCycleLoading] = useState(false);
+  const [cycleResult, setCycleResult] = useState<{
+    key: string;
+    cycle: CardBillingCycle | null;
+  } | null>(null);
+  const cycle = selected && cycleResult?.key === selected.key ? cycleResult.cycle : null;
+  const cycleLoading = Boolean(token && selected) && cycleResult?.key !== selected?.key;
   const [amount, setAmount] = useState('');
   const [installments, setInstallments] = useState('1');
-  const [categoryId, setCategoryId] = useState(0);
+  const [chosenCategoryId, setCategoryId] = useState(0);
+  // Falls back to the first category until the person picks one that exists.
+  const categoryId = categories.some((item) => item.id === chosenCategoryId)
+    ? chosenCategoryId
+    : (categories[0]?.id ?? 0);
   const [occurredOn, setOccurredOn] = useState(localToday());
   const [description, setDescription] = useState(defaultDescription);
   const [interest, setInterest] = useState('');
@@ -187,22 +116,23 @@ export function CardPurchaseForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const cycleKey = selected?.key;
+  const cycleCardId = selected?.card.id;
+  const cycleBookId = selected?.book.id;
   useEffect(() => {
-    if (categories.some((item) => item.id === categoryId)) return;
-    setCategoryId(categories[0]?.id ?? 0);
-  }, [categories, categoryId]);
-
-  useEffect(() => {
-    setCycle(null);
-    if (!token || !selected) return;
+    if (!token || !cycleKey || cycleCardId === undefined || cycleBookId === undefined) return;
     let cancelled = false;
-    setCycleLoading(true);
-    listAllBillingCycles(token, selected.card.id, selected.book.id)
-      .then((cycles) => { if (!cancelled) setCycle(currentOpenCycle(cycles)); })
-      .catch(() => { if (!cancelled) setCycle(null); })
-      .finally(() => { if (!cancelled) setCycleLoading(false); });
-    return () => { cancelled = true; };
-  }, [token, selected?.card.id, selected?.book.id]);
+    listAllBillingCycles(token, cycleCardId, cycleBookId)
+      .then((cycles) => {
+        if (!cancelled) setCycleResult({ key: cycleKey, cycle: currentOpenCycle(cycles) });
+      })
+      .catch(() => {
+        if (!cancelled) setCycleResult({ key: cycleKey, cycle: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, cycleKey, cycleCardId, cycleBookId]);
 
   const touch = () => setIdempotencyKey(crypto.randomUUID());
 
@@ -220,16 +150,27 @@ export function CardPurchaseForm({
     const finalDescription = (fixedDescription ?? description).trim();
     setError(null);
     if (!token || !selected) return setError('Selecciona una tarjeta de crédito.');
-    if (!cycle) return setError('La tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.');
+    if (!cycle)
+      return setError(
+        'La tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.',
+      );
     if (!categoryId) return setError('Selecciona la categoría del gasto.');
     const billed = canonicalMoney(amount, currency);
     if (!billed.value) return setError(billed.error);
     const count = Number.parseInt(installments, 10);
-    if (!Number.isInteger(count) || count < 1 || count > 60) return setError('Las cuotas deben estar entre 1 y 60.');
+    if (!Number.isInteger(count) || count < 1 || count > 60)
+      return setError('Las cuotas deben estar entre 1 y 60.');
     if (!occurredOn || occurredOn > cycle.closing_on) {
-      return setError(`La fecha de compra debe ser anterior o igual al cierre del ciclo (${formatDate(cycle.closing_on)}).`);
+      return setError(
+        `La fecha de compra debe ser anterior o igual al cierre del ciclo (${formatDate(cycle.closing_on)}).`,
+      );
     }
-    if (!finalDescription) return setError(fixedDescription === undefined ? 'Escribe una descripción.' : 'Escribe un nombre para identificarla.');
+    if (!finalDescription)
+      return setError(
+        fixedDescription === undefined
+          ? 'Escribe una descripción.'
+          : 'Escribe un nombre para identificarla.',
+      );
     const interestValue = interest.trim() ? canonicalMoney(interest, currency) : null;
     const feeValue = fee.trim() ? canonicalMoney(fee, currency) : null;
     if (interestValue && !interestValue.value) return setError(interestValue.error);
@@ -275,7 +216,9 @@ export function CardPurchaseForm({
     } catch (caught) {
       const apiError = caught as CardsApiError;
       if (apiError.status === 401) return logout();
-      setError(ERROR_MESSAGES[apiError.code] ?? apiError.message ?? 'No se pudo registrar la compra.');
+      setError(
+        ERROR_MESSAGES[apiError.code] ?? apiError.message ?? 'No se pudo registrar la compra.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -286,7 +229,10 @@ export function CardPurchaseForm({
   const body = (
     <>
       {error && (
-        <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+        <p
+          role="alert"
+          className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+        >
           {error}
         </p>
       )}
@@ -296,30 +242,52 @@ export function CardPurchaseForm({
         </p>
       )}
       {!hideBookSelect && (
-        <Labeled id={`${id}-book`} label="Tarjeta de crédito" help="Las compras con débito se registran como gasto desde su cuenta.">
+        <Labeled
+          id={`${id}-book`}
+          label="Tarjeta de crédito"
+          help="Las compras con débito se registran como gasto desde su cuenta."
+        >
           <select
             id={`${id}-book`}
             value={selectedKey}
             disabled={submitting || booksLoading}
-            onChange={(event) => { onSelectedKeyChange?.(event.target.value); setAmount(''); touch(); }}
+            onChange={(event) => {
+              onSelectedKeyChange?.(event.target.value);
+              setAmount('');
+              touch();
+            }}
             className={fieldClass}
           >
-            <option value="">{booksLoading ? 'Cargando tarjetas…' : 'Selecciona una tarjeta'}</option>
+            <option value="">
+              {booksLoading ? 'Cargando tarjetas…' : 'Selecciona una tarjeta'}
+            </option>
             {books.map((item) => (
               <option key={item.key} value={item.key}>
-                {item.label}{item.book.credit_limit ? ` · cupo ${formatMoney(item.book.credit_limit, item.book.currency)}` : ''}
+                {item.label}
+                {item.book.credit_limit
+                  ? ` · cupo ${formatMoney(item.book.credit_limit, item.book.currency)}`
+                  : ''}
               </option>
             ))}
           </select>
         </Labeled>
       )}
       {selected && (
-        <p role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200">
-          {cycleLoading
-            ? 'Buscando el ciclo de facturación actual…'
-            : cycle
-              ? <>Se factura en el ciclo actual: cierra el <strong>{formatDate(cycle.closing_on)}</strong> y se paga hasta el <strong>{formatDate(cycle.due_on)}</strong>.</>
-              : 'Esta tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.'}
+        <p
+          role="status"
+          className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200"
+        >
+          {cycleLoading ? (
+            'Buscando el ciclo de facturación actual…'
+          ) : cycle ? (
+            <>
+              Se factura en el ciclo actual: cierra el{' '}
+              <strong>{formatDate(cycle.closing_on)}</strong> y se paga hasta el{' '}
+              <strong>{formatDate(cycle.due_on)}</strong>.
+            </>
+          ) : (
+            'Esta tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.'
+          )}
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -329,7 +297,10 @@ export function CardPurchaseForm({
             value={amount}
             inputMode="decimal"
             disabled={submitting}
-            onChange={(event) => { setAmount(formatMoneyInput(event.target.value, currency)); touch(); }}
+            onChange={(event) => {
+              setAmount(formatMoneyInput(event.target.value, currency));
+              touch();
+            }}
             onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
             placeholder={currency === 'CLP' ? '100.000' : '100,00'}
             className={fieldClass}
@@ -343,7 +314,10 @@ export function CardPurchaseForm({
             max={60}
             value={installments}
             disabled={submitting}
-            onChange={(event) => { setInstallments(event.target.value); touch(); }}
+            onChange={(event) => {
+              setInstallments(event.target.value);
+              touch();
+            }}
             className={fieldClass}
           />
         </Labeled>
@@ -352,15 +326,30 @@ export function CardPurchaseForm({
             id={`${id}-category`}
             value={categoryId || ''}
             disabled={submitting}
-            onChange={(event) => { setCategoryId(Number(event.target.value)); touch(); }}
+            onChange={(event) => {
+              setCategoryId(Number(event.target.value));
+              touch();
+            }}
             className={fieldClass}
           >
             {categories.length === 0 && <option value="">No hay categorías de gasto</option>}
-            {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            {categories.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
           </select>
           {onCategoryCreated && (
-            <NewCategoryInline token={token} type="expense" disabled={submitting}
-              onCreated={(category) => { onCategoryCreated(category); setCategoryId(category.id); touch(); }} />
+            <NewCategoryInline
+              token={token}
+              type="expense"
+              disabled={submitting}
+              onCreated={(category) => {
+                onCategoryCreated(category);
+                setCategoryId(category.id);
+                touch();
+              }}
+            />
           )}
         </Labeled>
         <Labeled id={`${id}-date`} label="Fecha de compra">
@@ -370,47 +359,94 @@ export function CardPurchaseForm({
             value={occurredOn}
             max={cycle?.closing_on}
             disabled={submitting}
-            onChange={(event) => { setOccurredOn(event.target.value); touch(); }}
+            onChange={(event) => {
+              setOccurredOn(event.target.value);
+              touch();
+            }}
             className={fieldClass}
           />
         </Labeled>
       </div>
       {fixedDescription === undefined && (
-      <Labeled id={`${id}-description`} label={descriptionLabel}>
-        <input
-          id={`${id}-description`}
-          value={description}
-          maxLength={200}
-          disabled={submitting}
-          onChange={(event) => { setDescription(event.target.value); touch(); }}
-          placeholder="Ej: Teléfono"
-          className={fieldClass}
-        />
-      </Labeled>
+        <Labeled id={`${id}-description`} label={descriptionLabel}>
+          <input
+            id={`${id}-description`}
+            value={description}
+            maxLength={200}
+            disabled={submitting}
+            onChange={(event) => {
+              setDescription(event.target.value);
+              touch();
+            }}
+            placeholder="Ej: Teléfono"
+            className={fieldClass}
+          />
+        </Labeled>
       )}
-      <details className="rounded-lg border border-border px-3 py-2.5 text-sm" open={Boolean(interest || fee) || undefined}>
+      <details
+        className="rounded-lg border border-border px-3 py-2.5 text-sm"
+        open={Boolean(interest || fee) || undefined}
+      >
         <summary className="cursor-pointer font-semibold text-foreground">
           Interés y comisión <span className="font-normal text-muted-foreground">· opcional</span>
         </summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Labeled id={`${id}-interest`} label={`Interés total (${currency})`}>
-            <input id={`${id}-interest`} value={interest} inputMode="decimal" disabled={submitting}
-              onChange={(event) => { setInterest(formatMoneyInput(event.target.value, currency)); touch(); }} className={fieldClass} />
+            <input
+              id={`${id}-interest`}
+              value={interest}
+              inputMode="decimal"
+              disabled={submitting}
+              onChange={(event) => {
+                setInterest(formatMoneyInput(event.target.value, currency));
+                touch();
+              }}
+              className={fieldClass}
+            />
           </Labeled>
           <Labeled id={`${id}-fee`} label={`Comisión (${currency})`}>
-            <input id={`${id}-fee`} value={fee} inputMode="decimal" disabled={submitting}
-              onChange={(event) => { setFee(formatMoneyInput(event.target.value, currency)); touch(); }} className={fieldClass} />
+            <input
+              id={`${id}-fee`}
+              value={fee}
+              inputMode="decimal"
+              disabled={submitting}
+              onChange={(event) => {
+                setFee(formatMoneyInput(event.target.value, currency));
+                touch();
+              }}
+              className={fieldClass}
+            />
           </Labeled>
           <div className="sm:col-span-2">
             <Labeled id={`${id}-cost-category`} label="Categoría del costo financiero">
-              <select id={`${id}-cost-category`} value={costCategoryId || ''} disabled={submitting}
-                onChange={(event) => { setCostCategoryId(Number(event.target.value)); touch(); }} className={fieldClass}>
+              <select
+                id={`${id}-cost-category`}
+                value={costCategoryId || ''}
+                disabled={submitting}
+                onChange={(event) => {
+                  setCostCategoryId(Number(event.target.value));
+                  touch();
+                }}
+                className={fieldClass}
+              >
                 <option value="">Selecciona una categoría</option>
-                {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {categories.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
               </select>
               {onCategoryCreated && (
-                <NewCategoryInline token={token} type="expense" disabled={submitting}
-                  onCreated={(category) => { onCategoryCreated(category); setCostCategoryId(category.id); touch(); }} />
+                <NewCategoryInline
+                  token={token}
+                  type="expense"
+                  disabled={submitting}
+                  onCreated={(category) => {
+                    onCategoryCreated(category);
+                    setCostCategoryId(category.id);
+                    touch();
+                  }}
+                />
               )}
             </Labeled>
           </div>
@@ -418,40 +454,88 @@ export function CardPurchaseForm({
       </details>
       <details className="rounded-lg border border-border px-3 py-2.5 text-sm">
         <summary className="cursor-pointer font-semibold text-foreground">
-          Compra en otra moneda <span className="font-normal text-muted-foreground">· opcional</span>
+          Compra en otra moneda{' '}
+          <span className="font-normal text-muted-foreground">· opcional</span>
         </summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Labeled id={`${id}-original`} label="Monto original">
-            <input id={`${id}-original`} value={originalAmount} inputMode="decimal" disabled={submitting}
-              onChange={(event) => { setOriginalAmount(formatMoneyInput(event.target.value, originalCurrency)); touch(); }} className={fieldClass} />
+            <input
+              id={`${id}-original`}
+              value={originalAmount}
+              inputMode="decimal"
+              disabled={submitting}
+              onChange={(event) => {
+                setOriginalAmount(formatMoneyInput(event.target.value, originalCurrency));
+                touch();
+              }}
+              className={fieldClass}
+            />
           </Labeled>
           <Labeled id={`${id}-original-currency`} label="Moneda original">
-            <select id={`${id}-original-currency`} value={originalCurrency} disabled={submitting}
-              onChange={(event) => { setOriginalCurrency(event.target.value as CurrencyCode); setOriginalAmount(''); touch(); }} className={fieldClass}>
-              <option>CLP</option><option>USD</option><option>EUR</option>
+            <select
+              id={`${id}-original-currency`}
+              value={originalCurrency}
+              disabled={submitting}
+              onChange={(event) => {
+                setOriginalCurrency(event.target.value as CurrencyCode);
+                setOriginalAmount('');
+                touch();
+              }}
+              className={fieldClass}
+            >
+              <option>CLP</option>
+              <option>USD</option>
+              <option>EUR</option>
             </select>
           </Labeled>
           <Labeled id={`${id}-rate`} label={`Tipo de cambio (${currency} por unidad original)`}>
-            <input id={`${id}-rate`} value={exchangeRate} inputMode="decimal" disabled={submitting}
-              onChange={(event) => { setExchangeRate(event.target.value); touch(); }} className={fieldClass} />
+            <input
+              id={`${id}-rate`}
+              value={exchangeRate}
+              inputMode="decimal"
+              disabled={submitting}
+              onChange={(event) => {
+                setExchangeRate(event.target.value);
+                touch();
+              }}
+              className={fieldClass}
+            />
           </Labeled>
           <Labeled id={`${id}-rate-source`} label="Fuente del tipo de cambio">
-            <input id={`${id}-rate-source`} value={rateSource} maxLength={120} disabled={submitting}
-              onChange={(event) => { setRateSource(event.target.value); touch(); }} placeholder="Ej: estado de cuenta" className={fieldClass} />
+            <input
+              id={`${id}-rate-source`}
+              value={rateSource}
+              maxLength={120}
+              disabled={submitting}
+              onChange={(event) => {
+                setRateSource(event.target.value);
+                touch();
+              }}
+              placeholder="Ej: estado de cuenta"
+              className={fieldClass}
+            />
           </Labeled>
         </div>
       </details>
       <p className="text-xs text-muted-foreground">
-        Aumenta la deuda de la tarjeta y se registra como gasto. No mueve tus cuentas hasta que pagues la tarjeta en Bancos y tarjetas.
+        Aumenta la deuda de la tarjeta y se registra como gasto. No mueve tus cuentas hasta que
+        pagues la tarjeta en Bancos y tarjetas.
       </p>
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} disabled={submitting} className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50">
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={submitting}
+          className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+        >
           Cancelar
         </button>
         <button
           type={embedded ? 'button' : 'submit'}
           onClick={embedded ? () => void submit() : undefined}
-          disabled={submitting || !selected || !cycle || categories.length === 0} className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
+          disabled={submitting || !selected || !cycle || categories.length === 0}
+          className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
           {submitting ? 'Registrando…' : submitLabel}
         </button>
       </div>
@@ -461,14 +545,28 @@ export function CardPurchaseForm({
   return embedded ? (
     <div className="flex flex-col gap-4">{body}</div>
   ) : (
-    <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-4">{body}</form>
+    <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-4">
+      {body}
+    </form>
   );
 }
 
-function Labeled({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
+function Labeled({
+  id,
+  label,
+  help,
+  children,
+}: {
+  id: string;
+  label: string;
+  help?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-xs font-bold text-foreground">{label}</label>
+      <label htmlFor={id} className="text-xs font-bold text-foreground">
+        {label}
+      </label>
       {children}
       {help && <p className="text-xs text-muted-foreground">{help}</p>}
     </div>

@@ -70,9 +70,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id", name="pk_loan_obligations"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_loan_obligations_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_loan_obligations_user_id"),
         sa.ForeignKeyConstraint(
             ["counterparty_id"],
             ["financial_counterparties.id"],
@@ -89,9 +87,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "currency IN ('CLP', 'USD', 'EUR')", name="ck_loan_obligations_currency"
         ),
-        sa.CheckConstraint(
-            "principal > 0", name="ck_loan_obligations_principal_positive"
-        ),
+        sa.CheckConstraint("principal > 0", name="ck_loan_obligations_principal_positive"),
         sa.CheckConstraint(
             "currency != 'CLP' OR principal = CAST(principal AS BIGINT)",
             name="ck_loan_obligations_clp_principal_scale",
@@ -110,16 +106,12 @@ def upgrade() -> None:
             "rate_period IN ('monthly', 'annual_effective'))",
             name="ck_loan_obligations_rate_method",
         ),
-        sa.CheckConstraint(
-            "cae IS NULL OR cae >= 0", name="ck_loan_obligations_cae_nonnegative"
-        ),
+        sa.CheckConstraint("cae IS NULL OR cae >= 0", name="ck_loan_obligations_cae_nonnegative"),
         sa.CheckConstraint(
             "installment_count BETWEEN 1 AND 600",
             name="ck_loan_obligations_installment_count",
         ),
-        sa.CheckConstraint(
-            "first_due_on >= started_on", name="ck_loan_obligations_dates"
-        ),
+        sa.CheckConstraint("first_due_on >= started_on", name="ck_loan_obligations_dates"),
         sa.CheckConstraint(
             "direction = 'lent' AND counterparty_id IS NOT NULL "
             "AND institution_id IS NULL OR direction = 'borrowed' AND "
@@ -152,9 +144,7 @@ def upgrade() -> None:
             "status IN ('draft', 'active', 'paid', 'cancelled')",
             name="ck_loan_obligations_status",
         ),
-        sa.UniqueConstraint(
-            "user_id", "normalized_name", name="uq_loan_obligations_user_name"
-        ),
+        sa.UniqueConstraint("user_id", "normalized_name", name="uq_loan_obligations_user_name"),
     )
     op.create_index(
         "ix_loan_obligations_user_direction_status_archived",
@@ -180,15 +170,11 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_loan_installments"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_loan_installments_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_loan_installments_user_id"),
         sa.ForeignKeyConstraint(
             ["loan_id"], ["loan_obligations.id"], name="fk_loan_installments_loan_id"
         ),
-        sa.CheckConstraint(
-            "sequence > 0", name="ck_loan_installments_sequence_positive"
-        ),
+        sa.CheckConstraint("sequence > 0", name="ck_loan_installments_sequence_positive"),
         sa.CheckConstraint(
             "principal_amount >= 0 AND interest_amount >= 0 AND "
             "insurance_amount >= 0 AND fee_amount >= 0 AND other_cost_amount >= 0",
@@ -207,9 +193,7 @@ def upgrade() -> None:
             "status IN ('scheduled', 'partially_paid', 'paid', 'cancelled')",
             name="ck_loan_installments_status",
         ),
-        sa.UniqueConstraint(
-            "loan_id", "sequence", name="uq_loan_installments_loan_sequence"
-        ),
+        sa.UniqueConstraint("loan_id", "sequence", name="uq_loan_installments_loan_sequence"),
     )
     op.create_index(
         "ix_loan_installments_user_loan_due",
@@ -219,9 +203,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_loan_installments_user_loan_due", table_name="loan_installments"
-    )
+    op.drop_index("ix_loan_installments_user_loan_due", table_name="loan_installments")
     op.drop_table("loan_installments")
     op.drop_index(
         "ix_loan_obligations_user_direction_status_archived",

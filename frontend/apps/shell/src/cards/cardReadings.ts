@@ -49,7 +49,9 @@ export function percentOf(part: string, total: string): number {
 
 /** Billed-but-unpaid cycles (oldest first), then the open one: the cycles a payment can target. */
 export function payableCycles(cycles: CardBillingCycle[]): CardBillingCycle[] {
-  const byClosing = [...cycles].sort((left, right) => left.closing_on.localeCompare(right.closing_on));
+  const byClosing = [...cycles].sort((left, right) =>
+    left.closing_on.localeCompare(right.closing_on),
+  );
   return [
     ...byClosing.filter((cycle) => cycle.status === 'closed'),
     ...byClosing.filter((cycle) => cycle.status === 'open'),
@@ -77,5 +79,7 @@ export async function loadBookReading(
 }
 
 export function formatShortDate(value: string): string {
-  return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'long' }).format(new Date(`${value}T12:00:00`));
+  return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'long' }).format(
+    new Date(`${value}T12:00:00`),
+  );
 }

@@ -50,10 +50,7 @@ type Props = {
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
   createRequestId?: number;
-  onDataChange?: (
-    cards: FinancialCard[],
-    booksByCard: Record<number, CardCurrencyBook[]>,
-  ) => void;
+  onDataChange?: (cards: FinancialCard[], booksByCard: Record<number, CardCurrencyBook[]>) => void;
   /** Currency from the Dashboard due link (?pagar=CLP). */
   payCurrency?: string | null;
   onPayRequestHandled?: () => void;
@@ -227,7 +224,10 @@ export function CardsPanel({
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [readings, setReadings] = useState<Record<number, BookReading | 'error'>>({});
-  const [payTarget, setPayTarget] = useState<{ card: FinancialCard; book: CardCurrencyBook } | null>(null);
+  const [payTarget, setPayTarget] = useState<{
+    card: FinancialCard;
+    book: CardCurrencyBook;
+  } | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const aliasRef = useRef<HTMLInputElement>(null);
@@ -362,7 +362,12 @@ export function CardsPanel({
       .filter((card) => card.type === 'credit')
       .flatMap((card) =>
         (booksByCard[card.id] ?? [])
-          .filter((book) => book.archived_at === null && book.book_type === 'credit' && book.currency === payCurrency)
+          .filter(
+            (book) =>
+              book.archived_at === null &&
+              book.book_type === 'credit' &&
+              book.currency === payCurrency,
+          )
           .map((book) => ({ card, book })),
       );
     if (books.some(({ book }) => readings[book.id] === undefined)) return null;
@@ -533,8 +538,7 @@ export function CardsPanel({
     setBookForm({
       ...EMPTY_BOOK_FORM,
       cardId: card.id,
-      creditLimit:
-        card.type === 'credit' ? formatCanonicalMoneyInput('500000', 'CLP') : '',
+      creditLimit: card.type === 'credit' ? formatCanonicalMoneyInput('500000', 'CLP') : '',
     });
   }
 
@@ -691,7 +695,9 @@ export function CardsPanel({
   const managementProps = (card: FinancialCard): CardItemProps => ({
     card,
     institution: institutionById.get(card.institution_id) ?? null,
-    linkedAccount: card.linked_account_id ? (accountById.get(card.linked_account_id) ?? null) : null,
+    linkedAccount: card.linked_account_id
+      ? (accountById.get(card.linked_account_id) ?? null)
+      : null,
     books: booksByCard[card.id] ?? [],
     cyclesByBook,
     expandedBooks,
@@ -756,8 +762,13 @@ export function CardsPanel({
       )}
 
       {activeCards.length === 0 ? (
-        <section aria-labelledby="cards-empty-title" className="rounded-xl border border-dashed p-8 text-center">
-          <h2 id="cards-empty-title" className="text-base font-bold text-foreground">Aún no tienes tarjetas</h2>
+        <section
+          aria-labelledby="cards-empty-title"
+          className="rounded-xl border border-dashed p-8 text-center"
+        >
+          <h2 id="cards-empty-title" className="text-base font-bold text-foreground">
+            Aún no tienes tarjetas
+          </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Registra débito, crédito o prepago sin ingresar datos sensibles.
           </p>
@@ -766,7 +777,9 @@ export function CardsPanel({
               Agregar tarjeta
             </SmallButton>
           ) : (
-            <p className="mt-3 text-xs text-muted-foreground">Primero agrega el banco o emisor de la tarjeta.</p>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Primero agrega el banco o emisor de la tarjeta.
+            </p>
           )}
         </section>
       ) : (
@@ -778,7 +791,9 @@ export function CardsPanel({
               aria-labelledby="credit-cards-title"
               className="flex scroll-mt-4 flex-col gap-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-4 focus:ring-offset-background"
             >
-              <h2 id="credit-cards-title" className="text-lg font-bold text-foreground">Tarjetas de crédito</h2>
+              <h2 id="credit-cards-title" className="text-lg font-bold text-foreground">
+                Tarjetas de crédito
+              </h2>
               {creditCards.map((card) => (
                 <CreditCardRow
                   key={card.id}
@@ -796,10 +811,14 @@ export function CardsPanel({
           )}
           {otherCards.length > 0 && (
             <section aria-labelledby="other-cards-title" className="flex flex-col gap-3">
-              <h2 id="other-cards-title" className="text-lg font-bold text-foreground">Débito y prepago</h2>
+              <h2 id="other-cards-title" className="text-lg font-bold text-foreground">
+                Débito y prepago
+              </h2>
               <ul className="divide-y rounded-xl border border-border bg-card shadow-sm">
                 {otherCards.map((card) => {
-                  const linked = card.linked_account_id ? accountById.get(card.linked_account_id) : null;
+                  const linked = card.linked_account_id
+                    ? accountById.get(card.linked_account_id)
+                    : null;
                   const currencies = (booksByCard[card.id] ?? [])
                     .filter((book) => book.archived_at === null)
                     .map((book) => book.currency)
@@ -826,7 +845,10 @@ export function CardsPanel({
                           Administrar
                         </SmallButton>
                       )}
-                      <CardActionMenu onEdit={() => openEdit(card)} onArchive={() => setArchiveTarget(card)} />
+                      <CardActionMenu
+                        onEdit={() => openEdit(card)}
+                        onArchive={() => setArchiveTarget(card)}
+                      />
                     </li>
                   );
                 })}
@@ -845,7 +867,9 @@ export function CardsPanel({
             {archivedCards.map((card) => (
               <li key={card.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-muted-foreground">{card.alias}</p>
+                  <p className="truncate text-sm font-semibold text-muted-foreground">
+                    {card.alias}
+                  </p>
                   <p className="text-xs text-muted-foreground">
                     {TYPE_LABELS[card.type]}. Conserva su configuración e historial.
                   </p>
@@ -919,7 +943,11 @@ export function CardsPanel({
               onClick={() => {
                 const target = archiveTarget;
                 setArchiveTarget(null);
-                void mutate(`card-${target.id}`, () => archiveCard(token, target.id), 'Tarjeta archivada.');
+                void mutate(
+                  `card-${target.id}`,
+                  () => archiveCard(token, target.id),
+                  'Tarjeta archivada.',
+                );
               }}
             >
               Archivar tarjeta
@@ -977,210 +1005,210 @@ function CardForm({
       String(item.institution_id) === form.institutionId,
   );
   return (
-      <form onSubmit={onSubmit} className="grid gap-4 md:grid-cols-2">
-        <FormField label="Alias" htmlFor="card-alias" required>
-          <input
-            ref={aliasRef}
-            id="card-alias"
-            value={form.alias}
-            disabled={form.submitting}
-            onChange={(event) =>
-              onChange((current) => ({ ...current, alias: event.target.value, error: null }))
-            }
-            className={inputClass}
-            placeholder="Ej: Visa principal"
-          />
-        </FormField>
-        <FormField label="Tipo" htmlFor="card-type" required>
+    <form onSubmit={onSubmit} className="grid gap-4 md:grid-cols-2">
+      <FormField label="Alias" htmlFor="card-alias" required>
+        <input
+          ref={aliasRef}
+          id="card-alias"
+          value={form.alias}
+          disabled={form.submitting}
+          onChange={(event) =>
+            onChange((current) => ({ ...current, alias: event.target.value, error: null }))
+          }
+          className={inputClass}
+          placeholder="Ej: Visa principal"
+        />
+      </FormField>
+      <FormField label="Tipo" htmlFor="card-type" required>
+        <select
+          id="card-type"
+          value={form.type}
+          disabled={form.submitting}
+          onChange={(event) =>
+            onChange((current) => ({
+              ...current,
+              type: event.target.value as FinancialCardType,
+              linkedAccountId: '',
+              error: null,
+            }))
+          }
+          className={inputClass}
+        >
+          <option value="debit">Débito</option>
+          <option value="credit">Crédito</option>
+          <option value="prepaid">Prepago</option>
+        </select>
+        <p className="text-xs text-muted-foreground">
+          {form.type === 'debit'
+            ? 'Usa directamente una cuenta vinculada.'
+            : form.type === 'credit'
+              ? 'Usa un límite y periodos de facturación distintos por moneda.'
+              : 'Mantiene saldo propio por moneda, sin periodo de facturación.'}
+        </p>
+      </FormField>
+      <FormField label="Institución" htmlFor="card-institution" required>
+        <select
+          id="card-institution"
+          value={form.institutionId}
+          disabled={form.submitting}
+          onChange={(event) =>
+            onChange((current) => ({
+              ...current,
+              institutionId: event.target.value,
+              linkedAccountId: '',
+              error: null,
+            }))
+          }
+          className={inputClass}
+        >
+          <option value="">Selecciona una institución</option>
+          {institutions.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.alias || item.name}
+            </option>
+          ))}
+        </select>
+      </FormField>
+      {form.type === 'debit' && (
+        <FormField label="Cuenta vinculada" htmlFor="card-account" required>
           <select
-            id="card-type"
-            value={form.type}
+            id="card-account"
+            value={form.linkedAccountId}
             disabled={form.submitting}
             onChange={(event) =>
               onChange((current) => ({
                 ...current,
-                type: event.target.value as FinancialCardType,
-                linkedAccountId: '',
+                linkedAccountId: event.target.value,
                 error: null,
               }))
             }
             className={inputClass}
           >
-            <option value="debit">Débito</option>
-            <option value="credit">Crédito</option>
-            <option value="prepaid">Prepago</option>
-          </select>
-          <p className="text-xs text-muted-foreground">
-            {form.type === 'debit'
-              ? 'Usa directamente una cuenta vinculada.'
-              : form.type === 'credit'
-                ? 'Usa un límite y periodos de facturación distintos por moneda.'
-                : 'Mantiene saldo propio por moneda, sin periodo de facturación.'}
-          </p>
-        </FormField>
-        <FormField label="Institución" htmlFor="card-institution" required>
-          <select
-            id="card-institution"
-            value={form.institutionId}
-            disabled={form.submitting}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                institutionId: event.target.value,
-                linkedAccountId: '',
-                error: null,
-              }))
-            }
-            className={inputClass}
-          >
-            <option value="">Selecciona una institución</option>
-            {institutions.map((item) => (
+            <option value="">Selecciona una cuenta</option>
+            {eligibleAccounts.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.alias || item.name}
+                {item.name} · {item.currency}
               </option>
             ))}
           </select>
-        </FormField>
-        {form.type === 'debit' && (
-          <FormField label="Cuenta vinculada" htmlFor="card-account" required>
-            <select
-              id="card-account"
-              value={form.linkedAccountId}
-              disabled={form.submitting}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  linkedAccountId: event.target.value,
-                  error: null,
-                }))
-              }
-              className={inputClass}
-            >
-              <option value="">Selecciona una cuenta</option>
-              {eligibleAccounts.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.currency}
-                </option>
-              ))}
-            </select>
-            {form.institutionId && eligibleAccounts.length === 0 && (
-              <p className="text-xs text-amber-700 dark:text-amber-400">
-                Esta institución no tiene cuentas corrientes o de ahorro activas.
-              </p>
-            )}
-          </FormField>
-        )}
-        <FormField label="Marca de la tarjeta (opcional)" htmlFor="card-network">
-          <div className="flex items-center gap-2">
-            <input
-              id="card-network"
-              list="card-network-options"
-              value={form.network}
-              disabled={form.submitting}
-              onChange={(event) =>
-                onChange((current) => ({ ...current, network: event.target.value, error: null }))
-              }
-              className={`${inputClass} min-w-0 flex-1`}
-              placeholder="Visa, Mastercard…"
-            />
-            {form.network.trim() && (
-              <span className="flex h-10 min-w-20 items-center justify-center rounded-lg border bg-slate-900 px-3 text-white shadow-sm">
-                <CardBrandMark network={form.network} />
-              </span>
-            )}
-          </div>
-          <datalist id="card-network-options">
-            <option value="Visa" />
-            <option value="Mastercard" />
-            <option value="American Express" />
-            <option value="Diners Club" />
-          </datalist>
-          <p className="text-xs text-muted-foreground">
-            Al escribir una marca conocida verás su identificación visual. No necesitamos el número
-            completo para reconocerla.
-          </p>
-        </FormField>
-        <FormField label="Últimos cuatro opcionales" htmlFor="card-last-four">
-          <input
-            id="card-last-four"
-            inputMode="numeric"
-            maxLength={4}
-            value={form.lastFour}
-            disabled={form.submitting}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                lastFour: event.target.value.replace(/\D/g, ''),
-                error: null,
-              }))
-            }
-            className={inputClass}
-            placeholder="4242"
-          />
-        </FormField>
-        <FormField label="Mes de vencimiento" htmlFor="card-exp-month">
-          <input
-            id="card-exp-month"
-            inputMode="numeric"
-            value={form.expirationMonth}
-            disabled={form.submitting}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                expirationMonth: event.target.value.replace(/\D/g, ''),
-                error: null,
-              }))
-            }
-            className={inputClass}
-            placeholder="12"
-          />
-        </FormField>
-        <FormField label="Año de vencimiento" htmlFor="card-exp-year">
-          <input
-            id="card-exp-year"
-            inputMode="numeric"
-            value={form.expirationYear}
-            disabled={form.submitting}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                expirationYear: event.target.value.replace(/\D/g, ''),
-                error: null,
-              }))
-            }
-            className={inputClass}
-            placeholder="2030"
-          />
-        </FormField>
-        {form.mode === 'create' && form.type === 'credit' && (
-          <fieldset className="grid gap-4 rounded-lg border border-border p-4 md:col-span-2 md:grid-cols-2">
-            <legend className="px-1 text-sm font-bold text-foreground">Primer cupo</legend>
-            <BookFields
-              idPrefix="first-book"
-              cardType="credit"
-              form={bookForm}
-              disabled={form.submitting}
-              onChange={onChangeBook}
-            />
-            <p className="text-xs text-muted-foreground md:col-span-2">
-              Si usas la tarjeta en otra moneda, agrégala después desde Administrar.
+          {form.institutionId && eligibleAccounts.length === 0 && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Esta institución no tiene cuentas corrientes o de ahorro activas.
             </p>
-          </fieldset>
-        )}
-        {form.error && (
-          <p role="alert" className="text-xs font-semibold text-destructive md:col-span-2">
-            {form.error}
-          </p>
-        )}
-        <div className="flex gap-2 border-t pt-4 md:col-span-2">
-          <SmallButton primary type="submit" disabled={form.submitting}>
-            {form.submitting ? 'Guardando…' : 'Guardar tarjeta'}
-          </SmallButton>
-          <SmallButton type="button" disabled={form.submitting} onClick={onCancel}>
-            Cancelar
-          </SmallButton>
+          )}
+        </FormField>
+      )}
+      <FormField label="Marca de la tarjeta (opcional)" htmlFor="card-network">
+        <div className="flex items-center gap-2">
+          <input
+            id="card-network"
+            list="card-network-options"
+            value={form.network}
+            disabled={form.submitting}
+            onChange={(event) =>
+              onChange((current) => ({ ...current, network: event.target.value, error: null }))
+            }
+            className={`${inputClass} min-w-0 flex-1`}
+            placeholder="Visa, Mastercard…"
+          />
+          {form.network.trim() && (
+            <span className="flex h-10 min-w-20 items-center justify-center rounded-lg border bg-slate-900 px-3 text-white shadow-sm">
+              <CardBrandMark network={form.network} />
+            </span>
+          )}
         </div>
-      </form>
+        <datalist id="card-network-options">
+          <option value="Visa" />
+          <option value="Mastercard" />
+          <option value="American Express" />
+          <option value="Diners Club" />
+        </datalist>
+        <p className="text-xs text-muted-foreground">
+          Al escribir una marca conocida verás su identificación visual. No necesitamos el número
+          completo para reconocerla.
+        </p>
+      </FormField>
+      <FormField label="Últimos cuatro opcionales" htmlFor="card-last-four">
+        <input
+          id="card-last-four"
+          inputMode="numeric"
+          maxLength={4}
+          value={form.lastFour}
+          disabled={form.submitting}
+          onChange={(event) =>
+            onChange((current) => ({
+              ...current,
+              lastFour: event.target.value.replace(/\D/g, ''),
+              error: null,
+            }))
+          }
+          className={inputClass}
+          placeholder="4242"
+        />
+      </FormField>
+      <FormField label="Mes de vencimiento" htmlFor="card-exp-month">
+        <input
+          id="card-exp-month"
+          inputMode="numeric"
+          value={form.expirationMonth}
+          disabled={form.submitting}
+          onChange={(event) =>
+            onChange((current) => ({
+              ...current,
+              expirationMonth: event.target.value.replace(/\D/g, ''),
+              error: null,
+            }))
+          }
+          className={inputClass}
+          placeholder="12"
+        />
+      </FormField>
+      <FormField label="Año de vencimiento" htmlFor="card-exp-year">
+        <input
+          id="card-exp-year"
+          inputMode="numeric"
+          value={form.expirationYear}
+          disabled={form.submitting}
+          onChange={(event) =>
+            onChange((current) => ({
+              ...current,
+              expirationYear: event.target.value.replace(/\D/g, ''),
+              error: null,
+            }))
+          }
+          className={inputClass}
+          placeholder="2030"
+        />
+      </FormField>
+      {form.mode === 'create' && form.type === 'credit' && (
+        <fieldset className="grid gap-4 rounded-lg border border-border p-4 md:col-span-2 md:grid-cols-2">
+          <legend className="px-1 text-sm font-bold text-foreground">Primer cupo</legend>
+          <BookFields
+            idPrefix="first-book"
+            cardType="credit"
+            form={bookForm}
+            disabled={form.submitting}
+            onChange={onChangeBook}
+          />
+          <p className="text-xs text-muted-foreground md:col-span-2">
+            Si usas la tarjeta en otra moneda, agrégala después desde Administrar.
+          </p>
+        </fieldset>
+      )}
+      {form.error && (
+        <p role="alert" className="text-xs font-semibold text-destructive md:col-span-2">
+          {form.error}
+        </p>
+      )}
+      <div className="flex gap-2 border-t pt-4 md:col-span-2">
+        <SmallButton primary type="submit" disabled={form.submitting}>
+          {form.submitting ? 'Guardando…' : 'Guardar tarjeta'}
+        </SmallButton>
+        <SmallButton type="button" disabled={form.submitting} onClick={onCancel}>
+          Cancelar
+        </SmallButton>
+      </div>
+    </form>
   );
 }
 
@@ -1231,7 +1259,9 @@ function CreditCardRow({
   onPay: (book: CardCurrencyBook) => void;
   onRetry: (book: CardCurrencyBook) => void;
 }) {
-  const creditBooks = books.filter((book) => book.archived_at === null && book.book_type === 'credit');
+  const creditBooks = books.filter(
+    (book) => book.archived_at === null && book.book_type === 'credit',
+  );
   return (
     <article className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
       <header className="flex items-start gap-3">
@@ -1252,7 +1282,11 @@ function CreditCardRow({
       {creditBooks.length === 0 ? (
         <p className="mt-4 text-sm text-muted-foreground">
           Sin cupo configurado.{' '}
-          <button type="button" onClick={onManage} className="font-semibold text-primary underline-offset-2 hover:underline">
+          <button
+            type="button"
+            onClick={onManage}
+            className="font-semibold text-primary underline-offset-2 hover:underline"
+          >
             Configúralo para ver tu deuda
           </button>
         </p>
@@ -1293,13 +1327,21 @@ function BookSummary({
   const currency = book.currency;
   const limit = book.credit_limit ?? '0';
   if (reading === undefined) {
-    return <p role="status" className="text-sm text-muted-foreground">Cargando deuda en {currency}…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Cargando deuda en {currency}…
+      </p>
+    );
   }
   if (reading === 'error') {
     return (
       <p className="text-sm text-muted-foreground">
         No pudimos cargar la deuda en {currency}.{' '}
-        <button type="button" onClick={onRetry} className="min-h-11 font-semibold text-primary hover:underline sm:min-h-0">
+        <button
+          type="button"
+          onClick={onRetry}
+          className="min-h-11 font-semibold text-primary hover:underline sm:min-h-0"
+        >
           Reintentar
         </button>
       </p>
@@ -1311,11 +1353,13 @@ function BookSummary({
   const overdue = reading.billed !== null && reading.billed.cycle.due_on < today;
   return (
     <section aria-label={`Deuda en ${currency}`} className="flex flex-col gap-3">
-      {showCurrency && <p className="text-xs font-semibold text-muted-foreground">{CURRENCY_NAMES[currency]}</p>}
+      {showCurrency && (
+        <p className="text-xs font-semibold text-muted-foreground">{CURRENCY_NAMES[currency]}</p>
+      )}
       <div>
         <p className="text-sm text-foreground">
-          Debes <span className="font-bold tabular-nums">{formatMoney(used, currency)}</span> de un cupo de{' '}
-          <span className="tabular-nums">{formatMoney(limit, currency)}</span>
+          Debes <span className="font-bold tabular-nums">{formatMoney(used, currency)}</span> de un
+          cupo de <span className="tabular-nums">{formatMoney(limit, currency)}</span>
         </p>
         <div
           className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
@@ -1325,10 +1369,16 @@ function BookSummary({
           aria-valuemax={100}
           aria-valuenow={percentOf(used, limit)}
         >
-          <div className="h-full rounded-full bg-amber-500" style={{ width: `${percentOf(used, limit)}%` }} />
+          <div
+            className="h-full rounded-full bg-amber-500"
+            style={{ width: `${percentOf(used, limit)}%` }}
+          />
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          Disponible <span className="font-semibold tabular-nums text-foreground">{formatMoney(available, currency)}</span>
+          Disponible{' '}
+          <span className="font-semibold tabular-nums text-foreground">
+            {formatMoney(available, currency)}
+          </span>
         </p>
       </div>
       {reading.billed ? (
@@ -1339,8 +1389,14 @@ function BookSummary({
               : 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30'
           }`}
         >
-          <p className={`text-sm ${overdue ? 'text-rose-800 dark:text-rose-300' : 'text-amber-900 dark:text-amber-200'}`}>
-            Facturado <span className="font-bold tabular-nums">{formatMoney(reading.billed.pending, currency)}</span>.{' '}
+          <p
+            className={`text-sm ${overdue ? 'text-rose-800 dark:text-rose-300' : 'text-amber-900 dark:text-amber-200'}`}
+          >
+            Facturado{' '}
+            <span className="font-bold tabular-nums">
+              {formatMoney(reading.billed.pending, currency)}
+            </span>
+            .{' '}
             {overdue
               ? `Venció el ${formatShortDate(reading.billed.cycle.due_on)}.`
               : `Paga hasta el ${formatShortDate(reading.billed.cycle.due_on)}.`}
@@ -1659,7 +1715,12 @@ function BookForm({
       onSubmit={onSubmit}
       className="mt-3 grid gap-3 rounded-lg border border-primary/25 bg-background p-3 sm:grid-cols-2"
     >
-      <BookFields idPrefix={`book-${card.id}`} cardType={card.type} form={form} onChange={onChange} />
+      <BookFields
+        idPrefix={`book-${card.id}`}
+        cardType={card.type}
+        form={form}
+        onChange={onChange}
+      />
       {card.type === 'prepaid' && (
         <p className="text-xs text-muted-foreground sm:col-span-2">
           Prepago no usa límite de crédito ni periodo de facturación. Su saldo vendrá de los

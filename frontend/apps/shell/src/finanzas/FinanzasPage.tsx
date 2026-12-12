@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode, SVGProps } from 'react';
 import type {
   CardCurrencyBook,
@@ -20,7 +20,8 @@ import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards, listCurrencyBooks } from '../cards/cardsApi';
-import { CardPurchaseForm, useCreditBooks } from '../cards/CardPurchaseForm';
+import { CardPurchaseForm } from '../cards/CardPurchaseForm';
+import { useCreditBooks } from '../cards/creditBooks';
 import { listAllLoans } from '../loans/loansApi';
 import { DialogShell } from '../shell/DialogShell';
 import { getFinancialPreferences } from '../settings/settingsApi';
@@ -116,8 +117,7 @@ const RESULT_FILTERS: Array<{
     value: 'income',
     label: 'Ingresos',
     dotClass: 'bg-emerald-500',
-    activeClass:
-      'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    activeClass: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   },
   {
     value: 'expense',
@@ -185,7 +185,12 @@ function detailedFilterCount(filters: Filters): number {
 
 function localToday(timeZone?: string): string {
   // Built from parts: locale formats (even en-CA) are not guaranteed to be YYYY-MM-DD.
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
   const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
@@ -206,6 +211,17 @@ function selectedMonth(filters: Filters): string | null {
   const month = filters.from.slice(0, 7);
   const range = month ? monthRange(month) : null;
   return range && range.from === filters.from && range.to === filters.to ? month : null;
+}
+
+async function loadReferences(token: string): Promise<References> {
+  const [accounts, categories, cards, loans] = await Promise.all([
+    listAllAccounts(token),
+    listAllCategories(token),
+    listAllCards(token),
+    listAllLoans(token),
+  ]);
+  const bookPages = await Promise.all(cards.map((card) => listCurrencyBooks(token, card.id)));
+  return { accounts, categories, cards, loans, books: bookPages.flatMap((page) => page.items) };
 }
 
 function createRequestKey(): string {
@@ -232,7 +248,10 @@ export function FinanzasPage() {
     ...EMPTY_FILTERS,
     ...monthRange(localToday().slice(0, 7)),
   }));
-  const [preferences, setPreferences] = useState<{ currentMonth: string; currency: CurrencyCode } | null>(null);
+  const [preferences, setPreferences] = useState<{
+    currentMonth: string;
+    currency: CurrencyCode;
+  } | null>(null);
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -244,37 +263,27 @@ export function FinanzasPage() {
 
   const filterKey = JSON.stringify(filters);
 
-  const loadReferences = useCallback(async () => {
-    if (!token) return;
-    setReferencesLoading(true);
-    setReferencesError(null);
-    try {
-      const [accounts, categories, cards, loans] = await Promise.all([
-        listAllAccounts(token),
-        listAllCategories(token),
-        listAllCards(token),
-        listAllLoans(token),
-      ]);
-      const bookPages = await Promise.all(cards.map((card) => listCurrencyBooks(token, card.id)));
-      setReferences({
-        accounts,
-        categories,
-        cards,
-        loans,
-        books: bookPages.flatMap((page) => page.items),
-      });
-    } catch (caught) {
-      const error = asApiError(caught);
-      if (error.status === 401) return logout();
-      setReferencesError(error.message);
-    } finally {
-      setReferencesLoading(false);
-    }
-  }, [token, logout]);
-
+  const [referencesAttempt, setReferencesAttempt] = useState(0);
   useEffect(() => {
-    void loadReferences();
-  }, [loadReferences]);
+    if (!token) return;
+    let active = true;
+    loadReferences(token)
+      .then((loaded) => {
+        if (active) setReferences(loaded);
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        const error = asApiError(caught);
+        if (error.status === 401) return logout();
+        setReferencesError(error.message);
+      })
+      .finally(() => {
+        if (active) setReferencesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, logout, referencesAttempt]);
 
   useEffect(() => {
     if (!token) return;
@@ -287,7 +296,9 @@ export function FinanzasPage() {
         // Near month boundaries the financial timezone can be in another month than the browser.
         if (currentMonth !== browserMonth) {
           setFilters((current) =>
-            selectedMonth(current) === browserMonth ? { ...current, ...monthRange(currentMonth) } : current,
+            selectedMonth(current) === browserMonth
+              ? { ...current, ...monthRange(currentMonth) }
+              : current,
           );
         }
       })
@@ -296,15 +307,23 @@ export function FinanzasPage() {
     return () => controller.abort();
   }, [token]);
 
-  useEffect(() => {
-    if (!token) return;
-    let active = true;
+  // A new filter or reload starts from an empty page; reset while rendering, not in the effect.
+  const eventsRequest = `${filterKey}|${reloadKey}`;
+  const [eventsRequestShown, setEventsRequestShown] = useState(eventsRequest);
+  if (eventsRequestShown !== eventsRequest) {
+    setEventsRequestShown(eventsRequest);
     setEventsLoading(true);
     setEventsError(null);
     setEvents([]);
     setNextCursor(null);
     setHasMore(false);
-    void listFinancialEvents(token, filtersToApi(filters))
+  }
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    // filterKey is the stable form of filters; reading it back keeps the request in sync with the deps.
+    void listFinancialEvents(token, filtersToApi(JSON.parse(filterKey) as Filters))
       .then((page) => {
         if (!active) return;
         setEvents(page.items);
@@ -325,13 +344,19 @@ export function FinanzasPage() {
     };
   }, [token, logout, filterKey, reloadKey]);
 
-  useEffect(() => {
-    if (!token) return;
-    let active = true;
+  const summaryRequest = `${filterKey}|${reloadKey}|${summaryReloadKey}`;
+  const [summaryRequestShown, setSummaryRequestShown] = useState(summaryRequest);
+  if (summaryRequestShown !== summaryRequest) {
+    setSummaryRequestShown(summaryRequest);
     setSummaryLoading(true);
     setSummaryError(null);
     setSummary(null);
-    void getFinancialSummary(token, filtersToSummaryApi(filters))
+  }
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void getFinancialSummary(token, filtersToSummaryApi(JSON.parse(filterKey) as Filters))
       .then((nextSummary) => {
         if (active) setSummary(nextSummary);
       })
@@ -375,6 +400,16 @@ export function FinanzasPage() {
     setReloadKey((value) => value + 1);
   };
 
+  // Retrying the same new movement reuses its key, so a lost response cannot create it twice.
+  const createAttemptRef = useRef<{ payload: string; key: string } | null>(null);
+  const createKeyFor = (data: object) => {
+    const payload = JSON.stringify(data);
+    if (createAttemptRef.current?.payload !== payload) {
+      createAttemptRef.current = { payload, key: createRequestKey() };
+    }
+    return createAttemptRef.current.key;
+  };
+
   const saveManualEvent = async (
     data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest,
     eventId: number | null,
@@ -382,8 +417,17 @@ export function FinanzasPage() {
     if (!token) throw new Error('Missing token');
     try {
       const saved = eventId
-        ? await updateManualFinancialEvent(token, eventId, data as ManualFinancialEventUpdateRequest)
-        : await createManualFinancialEvent(token, data as CreateFinancialEventRequest);
+        ? await updateManualFinancialEvent(
+            token,
+            eventId,
+            data as ManualFinancialEventUpdateRequest,
+          )
+        : await createManualFinancialEvent(
+            token,
+            data as CreateFinancialEventRequest,
+            createKeyFor(data),
+          );
+      createAttemptRef.current = null;
       setEditor(null);
       refreshAfterMutation(
         saved.duplicate_warning
@@ -450,7 +494,12 @@ export function FinanzasPage() {
 
   const mutateSelected = async (
     action: 'reconcile' | CorrectionAction,
-    data: { reference?: string | null; occurred_on?: string; description?: string; idempotency_key?: string },
+    data: {
+      reference?: string | null;
+      occurred_on?: string;
+      description?: string;
+      idempotency_key?: string;
+    },
   ) => {
     if (!token || !selectedEvent) throw new Error('Missing event');
     try {
@@ -493,7 +542,9 @@ export function FinanzasPage() {
     } catch (caught) {
       const error = asApiError(caught);
       if (error.status === 401) return logout();
-      setFeedback(error.status === 404 ? 'El movimiento relacionado ya no está disponible.' : error.message);
+      setFeedback(
+        error.status === 404 ? 'El movimiento relacionado ya no está disponible.' : error.message,
+      );
     } finally {
       setDetailLoading(false);
     }
@@ -508,9 +559,15 @@ export function FinanzasPage() {
   const listBusy = eventsLoading || loadingMore;
   const allHistory = !filters.from && !filters.to;
   const toggleAllHistory = () =>
-    setFilters((current) => ({ ...current, ...(allHistory ? monthRange(currentMonth) : { from: '', to: '' }) }));
+    setFilters((current) => ({
+      ...current,
+      ...(allHistory ? monthRange(currentMonth) : { from: '', to: '' }),
+    }));
   const goToMonth = (delta: number) =>
-    setFilters((current) => ({ ...current, ...monthRange(shiftMonth(selectedMonth(current) ?? currentMonth, delta)) }));
+    setFilters((current) => ({
+      ...current,
+      ...monthRange(shiftMonth(selectedMonth(current) ?? currentMonth, delta)),
+    }));
 
   return (
     <div className="flex flex-col gap-6 pb-20 sm:pb-0">
@@ -531,8 +588,15 @@ export function FinanzasPage() {
             >
               <ChevronRightIcon className="h-4 w-4 rotate-180" aria-hidden="true" />
             </button>
-            <span aria-live="polite" className="min-w-36 px-1 text-center text-sm font-semibold text-foreground">
-              {month ? capitalize(formatMonth(month)) : allHistory ? 'Todo el historial' : 'Período personalizado'}
+            <span
+              aria-live="polite"
+              className="min-w-36 px-1 text-center text-sm font-semibold text-foreground"
+            >
+              {month
+                ? capitalize(formatMonth(month))
+                : allHistory
+                  ? 'Todo el historial'
+                  : 'Período personalizado'}
             </span>
             <button
               type="button"
@@ -551,7 +615,9 @@ export function FinanzasPage() {
             disabled={listBusy}
             aria-pressed={allHistory}
             className={`h-10 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-              allHistory ? 'border-primary bg-primary/10 text-foreground' : 'border-border bg-card text-muted-foreground hover:text-foreground'
+              allHistory
+                ? 'border-primary bg-primary/10 text-foreground'
+                : 'border-border bg-card text-muted-foreground hover:text-foreground'
             }`}
           >
             {allHistory ? 'Ver este mes' : 'Ver todo'}
@@ -563,7 +629,9 @@ export function FinanzasPage() {
           type="button"
           onClick={() => setEditor('create')}
           disabled={referencesLoading || !canCreate}
-          title={!canCreate && !referencesLoading ? 'Necesitas al menos una cuenta activa' : undefined}
+          title={
+            !canCreate && !referencesLoading ? 'Necesitas al menos una cuenta activa' : undefined
+          }
           className="fixed inset-x-4 bottom-4 z-30 flex h-12 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:static sm:h-10 sm:shrink-0 sm:shadow-none"
         >
           Registrar movimiento
@@ -583,9 +651,20 @@ export function FinanzasPage() {
       )}
 
       {referencesError && (
-        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+        >
           <p>{referencesError}</p>
-          <button type="button" onClick={() => void loadReferences()} className="mt-2 font-bold underline">
+          <button
+            type="button"
+            onClick={() => {
+              setReferencesLoading(true);
+              setReferencesError(null);
+              setReferencesAttempt((value) => value + 1);
+            }}
+            className="mt-2 font-bold underline"
+          >
             Reintentar carga de productos
           </button>
         </div>
@@ -616,16 +695,17 @@ export function FinanzasPage() {
                 type="button"
                 aria-pressed={selected}
                 disabled={listBusy}
-                onClick={() =>
-                  setFilters((current) => ({ ...current, result: option.value }))
-                }
+                onClick={() => setFilters((current) => ({ ...current, result: option.value }))}
                 className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
                   selected
                     ? option.activeClass
                     : 'border-border bg-background text-muted-foreground hover:bg-muted/70 hover:text-foreground'
                 }`}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${option.dotClass}`} aria-hidden="true" />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${option.dotClass}`}
+                  aria-hidden="true"
+                />
                 {option.label}
               </button>
             );
@@ -672,23 +752,25 @@ export function FinanzasPage() {
         ) : eventsError && events.length === 0 ? (
           <div role="alert" className="p-8 text-center">
             <p className="text-sm text-rose-700 dark:text-rose-300">{eventsError}</p>
-            <button type="button" onClick={() => setReloadKey((value) => value + 1)} className="mt-3 rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted">
+            <button
+              type="button"
+              onClick={() => setReloadKey((value) => value + 1)}
+              className="mt-3 rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+            >
               Reintentar
             </button>
           </div>
         ) : events.length === 0 ? (
           <div className="p-8 text-center">
-            <p className="text-sm font-semibold text-foreground">No hay movimientos en este período</p>
+            <p className="text-sm font-semibold text-foreground">
+              No hay movimientos en este período
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
               Cambia de mes, ajusta los filtros o registra un movimiento.
             </p>
           </div>
         ) : (
-          <EventList
-            events={events}
-            references={references}
-            onOpen={setSelectedEvent}
-          />
+          <EventList events={events} references={references} onOpen={setSelectedEvent} />
         )}
 
         {events.length > 0 && (
@@ -706,7 +788,11 @@ export function FinanzasPage() {
                 >
                   {loadingMore ? 'Cargando…' : 'Cargar más'}
                 </button>
-                {eventsError && <p role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">{eventsError}</p>}
+                {eventsError && (
+                  <p role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">
+                    {eventsError}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -724,7 +810,10 @@ export function FinanzasPage() {
           onCheckDuplicate={hasPotentialDuplicate}
           onSave={saveManualEvent}
           onCategoryCreated={(category) =>
-            setReferences((current) => ({ ...current, categories: [...current.categories, category] }))
+            setReferences((current) => ({
+              ...current,
+              categories: [...current.categories, category],
+            }))
           }
           onCardPurchaseSaved={() => {
             setEditor(null);
@@ -749,7 +838,10 @@ export function FinanzasPage() {
       )}
 
       {detailLoading && (
-        <div role="status" className="fixed bottom-4 right-4 rounded-lg border border-border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-sm">
+        <div
+          role="status"
+          className="fixed bottom-4 right-4 rounded-lg border border-border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-sm"
+        >
           Cargando detalle…
         </div>
       )}
@@ -772,12 +864,14 @@ function FiltersPanel({
   onChange: (filters: Filters) => void;
   onClose: () => void;
 }) {
-  const [showAdvanced, setShowAdvanced] = useState(
-    () => Boolean(filters.currency || filters.categoryId || filters.product),
+  const [showAdvanced, setShowAdvanced] = useState(() =>
+    Boolean(filters.currency || filters.categoryId || filters.product),
   );
   const panelId = useId();
   const activeCount = detailedFilterCount(filters);
-  const advancedCount = [filters.currency, filters.categoryId, filters.product].filter(Boolean).length;
+  const advancedCount = [filters.currency, filters.categoryId, filters.product].filter(
+    Boolean,
+  ).length;
   const update = (field: keyof Filters, value: string) => onChange({ ...filters, [field]: value });
 
   return (
@@ -806,7 +900,14 @@ function FiltersPanel({
           {activeCount > 0 && (
             <button
               type="button"
-              onClick={() => onChange({ ...EMPTY_FILTERS, from: filters.from, to: filters.to, result: filters.result })}
+              onClick={() =>
+                onChange({
+                  ...EMPTY_FILTERS,
+                  from: filters.from,
+                  to: filters.to,
+                  result: filters.result,
+                })
+              }
               disabled={disabled}
               className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -855,7 +956,7 @@ function FiltersPanel({
             </p>
           </fieldset>
 
-        <FilterField label="Tipo">
+          <FilterField label="Tipo">
             <select
               value={filters.kind}
               onChange={(event) => update('kind', event.target.value)}
@@ -864,12 +965,14 @@ function FiltersPanel({
             >
               <option value="">Todos los tipos</option>
               {Object.entries(KIND_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
+                <option key={value} value={value}>
+                  {label}
+                </option>
               ))}
             </select>
-        </FilterField>
+          </FilterField>
 
-        <FilterField label="Revisión">
+          <FilterField label="Revisión">
             <select
               value={filters.reconciled}
               onChange={(event) => update('reconciled', event.target.value)}
@@ -880,7 +983,7 @@ function FiltersPanel({
               <option value="false">Pendientes de revisar</option>
               <option value="true">Revisados</option>
             </select>
-        </FilterField>
+          </FilterField>
         </div>
 
         <div className="mt-4 border-t border-border/70 pt-3">
@@ -945,21 +1048,24 @@ function FiltersPanel({
                   <optgroup label="Cuentas">
                     {references.accounts.map((account) => (
                       <option key={`account:${account.id}`} value={`account:${account.id}`}>
-                        {account.name}{account.archived_at ? ' (archivada)' : ''}
+                        {account.name}
+                        {account.archived_at ? ' (archivada)' : ''}
                       </option>
                     ))}
                   </optgroup>
                   <optgroup label="Tarjetas">
                     {references.cards.map((card) => (
                       <option key={`card:${card.id}`} value={`card:${card.id}`}>
-                        {card.alias}{card.archived_at ? ' (archivada)' : ''}
+                        {card.alias}
+                        {card.archived_at ? ' (archivada)' : ''}
                       </option>
                     ))}
                   </optgroup>
                   <optgroup label="Préstamos y deudas">
                     {references.loans.map((loan) => (
                       <option key={`loan:${loan.id}`} value={`loan:${loan.id}`}>
-                        {loan.name}{loan.archived_at ? ' (archivado)' : ''}
+                        {loan.name}
+                        {loan.archived_at ? ' (archivado)' : ''}
                       </option>
                     ))}
                   </optgroup>
@@ -967,7 +1073,7 @@ function FiltersPanel({
               </FilterField>
             </div>
           )}
-          </div>
+        </div>
       </div>
     </Card>
   );
@@ -1021,7 +1127,9 @@ function FinancialSummary({
   if (error) {
     return (
       <Card className="p-5" role="alert">
-        <p className="text-sm font-semibold text-foreground">No pudimos cargar el resumen del período.</p>
+        <p className="text-sm font-semibold text-foreground">
+          No pudimos cargar el resumen del período.
+        </p>
         <p className="mt-1 text-xs text-muted-foreground">{error}</p>
         <button
           type="button"
@@ -1038,7 +1146,9 @@ function FinancialSummary({
   if (groups.length === 0) {
     return (
       <Card className="p-5 text-center">
-        <p className="text-sm font-semibold text-foreground">Sin ingresos ni gastos en este período</p>
+        <p className="text-sm font-semibold text-foreground">
+          Sin ingresos ni gastos en este período
+        </p>
       </Card>
     );
   }
@@ -1064,12 +1174,16 @@ function FinancialSummary({
               <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
               Entró
             </dt>
-            <dd className="text-right font-semibold tabular-nums text-foreground">{formatMoney(primary.income, primary.currency)}</dd>
+            <dd className="text-right font-semibold tabular-nums text-foreground">
+              {formatMoney(primary.income, primary.currency)}
+            </dd>
             <dt className="flex items-center gap-2 text-muted-foreground sm:justify-end">
               <span className="h-2 w-2 rounded-full bg-slate-500" aria-hidden="true" />
               Gastaste
             </dt>
-            <dd className="text-right font-semibold tabular-nums text-foreground">{formatMoney(primary.expense, primary.currency)}</dd>
+            <dd className="text-right font-semibold tabular-nums text-foreground">
+              {formatMoney(primary.expense, primary.currency)}
+            </dd>
           </dl>
         </div>
         {others.map((group) => (
@@ -1086,7 +1200,10 @@ function FinancialSummary({
           className="flex h-11 w-full items-center justify-center gap-2 border-t border-border text-sm font-semibold text-primary hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {analysisOpen ? 'Ocultar análisis' : 'Ver análisis'}
-          <ChevronDownIcon className={`h-4 w-4 transition-transform ${analysisOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+          <ChevronDownIcon
+            className={`h-4 w-4 transition-transform ${analysisOpen ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
         </button>
       </Card>
 
@@ -1111,29 +1228,47 @@ function MonthlyEvolution({ items }: { items: FinancialMonthlySummary[] }) {
         <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
           No hay datos mensuales para esta selección.
         </p>
-      ) : currencies.map((currency) => {
-        const rows = items.filter((item) => item.currency === currency);
-        const maximum = maxMagnitude(rows.flatMap((item) => [
-          item.income,
-          item.expense,
-        ]));
-        return (
-          <section key={currency} className="mt-5" aria-labelledby={`monthly-${currency}`}>
-            <h4 id={`monthly-${currency}`} className="text-xs font-bold text-foreground">{currency}</h4>
-            <ul className="mt-3 space-y-4" aria-label={`Datos mensuales exactos en ${currency}`}>
-              {rows.map((item) => (
-                <li key={`${item.month}-${currency}`} className="rounded-lg border border-border p-3">
-                  <p className="mb-3 text-xs font-bold text-foreground">{formatMonth(item.month)}</p>
-                  <div className="space-y-2.5">
-                    <AnalyticsBar label="Ingresos" value={item.income} currency={currency} maximum={maximum} tone="bg-emerald-600" />
-                    <AnalyticsBar label="Gastos adquiridos" value={item.expense} currency={currency} maximum={maximum} tone="bg-slate-500" />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      ) : (
+        currencies.map((currency) => {
+          const rows = items.filter((item) => item.currency === currency);
+          const maximum = maxMagnitude(rows.flatMap((item) => [item.income, item.expense]));
+          return (
+            <section key={currency} className="mt-5" aria-labelledby={`monthly-${currency}`}>
+              <h4 id={`monthly-${currency}`} className="text-xs font-bold text-foreground">
+                {currency}
+              </h4>
+              <ul className="mt-3 space-y-4" aria-label={`Datos mensuales exactos en ${currency}`}>
+                {rows.map((item) => (
+                  <li
+                    key={`${item.month}-${currency}`}
+                    className="rounded-lg border border-border p-3"
+                  >
+                    <p className="mb-3 text-xs font-bold text-foreground">
+                      {formatMonth(item.month)}
+                    </p>
+                    <div className="space-y-2.5">
+                      <AnalyticsBar
+                        label="Ingresos"
+                        value={item.income}
+                        currency={currency}
+                        maximum={maximum}
+                        tone="bg-emerald-600"
+                      />
+                      <AnalyticsBar
+                        label="Gastos adquiridos"
+                        value={item.expense}
+                        currency={currency}
+                        maximum={maximum}
+                        tone="bg-slate-500"
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })
+      )}
     </Card>
   );
 }
@@ -1151,35 +1286,44 @@ function ExpenseCategories({
   return (
     <Card className="p-4 sm:p-5">
       <h3 className="text-sm font-bold text-foreground">Gastos por categoría</h3>
-      <p className="mt-1 text-xs text-muted-foreground">Gasto adquirido neto, separado por moneda.</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Gasto adquirido neto, separado por moneda.
+      </p>
       {currencies.length === 0 ? (
         <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
           No hay gastos por categoría para esta selección.
         </p>
-      ) : currencies.map((currency) => {
-        const rows = items
-          .filter((item) => item.currency === currency)
-          .sort((left, right) => compareMagnitude(right.amount, left.amount));
-        const maximum = maxMagnitude(rows.map((item) => item.amount));
-        return (
-          <section key={currency} className="mt-5" aria-labelledby={`categories-${currency}`}>
-            <h4 id={`categories-${currency}`} className="text-xs font-bold text-foreground">{currency}</h4>
-            <ul className="mt-3 space-y-3" aria-label={`Gastos exactos por categoría en ${currency}`}>
-              {rows.map((item) => (
-                <li key={`${item.category_id}-${currency}`}>
-                  <AnalyticsBar
-                    label={names.get(item.category_id) ?? `Categoría #${item.category_id}`}
-                    value={item.amount}
-                    currency={currency}
-                    maximum={maximum}
-                    tone="bg-slate-500"
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      ) : (
+        currencies.map((currency) => {
+          const rows = items
+            .filter((item) => item.currency === currency)
+            .sort((left, right) => compareMagnitude(right.amount, left.amount));
+          const maximum = maxMagnitude(rows.map((item) => item.amount));
+          return (
+            <section key={currency} className="mt-5" aria-labelledby={`categories-${currency}`}>
+              <h4 id={`categories-${currency}`} className="text-xs font-bold text-foreground">
+                {currency}
+              </h4>
+              <ul
+                className="mt-3 space-y-3"
+                aria-label={`Gastos exactos por categoría en ${currency}`}
+              >
+                {rows.map((item) => (
+                  <li key={`${item.category_id}-${currency}`}>
+                    <AnalyticsBar
+                      label={names.get(item.category_id) ?? `Categoría #${item.category_id}`}
+                      value={item.amount}
+                      currency={currency}
+                      maximum={maximum}
+                      tone="bg-slate-500"
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })
+      )}
     </Card>
   );
 }
@@ -1206,7 +1350,10 @@ function AnalyticsBar({
         </span>
       </div>
       <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <div className={`h-full rounded-full ${tone}`} style={{ width: visualPercentage(value, maximum) }} />
+        <div
+          className={`h-full rounded-full ${tone}`}
+          style={{ width: visualPercentage(value, maximum) }}
+        />
       </div>
     </div>
   );
@@ -1251,15 +1398,24 @@ function EventList({
   );
 }
 
-function EventRow({ event, references, onOpen }: { event: FinancialEvent; references: References; onOpen: () => void }) {
+function EventRow({
+  event,
+  references,
+  onOpen,
+}: {
+  event: FinancialEvent;
+  references: References;
+  onOpen: () => void;
+}) {
   const money = primaryMoney(event);
   const flow = eventFlow(event);
   const loan = loanLabel(event);
-  const tone = flow === 'inflow'
-    ? 'text-emerald-700 dark:text-emerald-300'
-    : flow === 'outflow'
-      ? 'text-foreground'
-      : 'text-muted-foreground';
+  const tone =
+    flow === 'inflow'
+      ? 'text-emerald-700 dark:text-emerald-300'
+      : flow === 'outflow'
+        ? 'text-foreground'
+        : 'text-muted-foreground';
   const iconTone = loan
     ? 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
     : flow === 'inflow'
@@ -1272,8 +1428,14 @@ function EventRow({ event, references, onOpen }: { event: FinancialEvent; refere
     : 'Sin monto';
   // Loans move cash but are neither income nor expense: arrow shows the cash direction, amber marks debt.
   const glyph = loan
-    ? event.account_postings[0]?.direction === 'inflow' ? '↑' : '↓'
-    : flow === 'inflow' ? '↑' : flow === 'outflow' ? '↓' : '↔';
+    ? event.account_postings[0]?.direction === 'inflow'
+      ? '↑'
+      : '↓'
+    : flow === 'inflow'
+      ? '↑'
+      : flow === 'outflow'
+        ? '↓'
+        : '↔';
 
   return (
     <button
@@ -1282,7 +1444,10 @@ function EventRow({ event, references, onOpen }: { event: FinancialEvent; refere
       aria-label={`${event.description}${loan ? `, ${loan}` : ''}, ${signedAmount}`}
       className="grid w-full grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_1rem] sm:gap-3.5 sm:px-5"
     >
-      <span className={`flex h-10 w-10 items-center justify-center rounded-full text-base font-bold ${iconTone}`} aria-hidden="true">
+      <span
+        className={`flex h-10 w-10 items-center justify-center rounded-full text-base font-bold ${iconTone}`}
+        aria-hidden="true"
+      >
         {glyph}
       </span>
       <div className="min-w-0">
@@ -1290,22 +1455,35 @@ function EventRow({ event, references, onOpen }: { event: FinancialEvent; refere
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span
             className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-              loan ? 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300' : 'bg-muted text-foreground'
+              loan
+                ? 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                : 'bg-muted text-foreground'
             }`}
           >
             {loan ?? categoryLabel(event, references)}
           </span>
           <span className="max-w-full truncate">{instrumentLabel(event, references)}</span>
           {event.reconciliation_status !== 'reconciled' && (
-            <span className="font-semibold text-amber-700 dark:text-amber-300">Pendiente de revisar</span>
+            <span className="font-semibold text-amber-700 dark:text-amber-300">
+              Pendiente de revisar
+            </span>
           )}
           {event.duplicate_warning && (
-            <span className="font-semibold text-amber-700 dark:text-amber-300">Posible duplicado</span>
+            <span className="font-semibold text-amber-700 dark:text-amber-300">
+              Posible duplicado
+            </span>
           )}
         </div>
       </div>
-      <p className={`whitespace-nowrap text-right text-sm font-bold tabular-nums sm:text-base ${tone}`}>{signedAmount}</p>
-      <ChevronRightIcon className="hidden h-4 w-4 text-muted-foreground/60 sm:block" aria-hidden="true" />
+      <p
+        className={`whitespace-nowrap text-right text-sm font-bold tabular-nums sm:text-base ${tone}`}
+      >
+        {signedAmount}
+      </p>
+      <ChevronRightIcon
+        className="hidden h-4 w-4 text-muted-foreground/60 sm:block"
+        aria-hidden="true"
+      />
     </button>
   );
 }
@@ -1427,8 +1605,14 @@ function ManualEventDialog({
   references: References;
   onCategoryCreated: (category: FinancialCategory) => void;
   onClose: () => void;
-  onCheckDuplicate: (data: ManualFinancialEventCreateRequest, excludedEventId: number | null) => Promise<boolean>;
-  onSave: (data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest, eventId: number | null) => Promise<FinancialEvent>;
+  onCheckDuplicate: (
+    data: ManualFinancialEventCreateRequest,
+    excludedEventId: number | null,
+  ) => Promise<boolean>;
+  onSave: (
+    data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest,
+    eventId: number | null,
+  ) => Promise<FinancialEvent>;
   onCardPurchaseSaved: () => void;
 }) {
   const { token } = useAuth();
@@ -1438,15 +1622,22 @@ function ManualEventDialog({
   const isCard = entry === 'card';
   const isTransfer = entry === 'transfer';
   const creditBooks = useCreditBooks(isCard ? token : null);
-  const [bookKey, setBookKey] = useState('');
-  const expenseCategories = references.categories.filter((category) => category.deleted_at === null && category.type === 'expense');
+  const [chosenBookKey, setBookKey] = useState('');
+  const bookKey = chosenBookKey || creditBooks.books[0]?.key || '';
+  const expenseCategories = references.categories.filter(
+    (category) => category.deleted_at === null && category.type === 'expense',
+  );
   const initialKind = event?.kind === 'manual_expense' ? 'manual_expense' : 'manual_income';
   // For transfers the outflow posting is the source account.
   const initialAccountId =
-    (event?.account_postings.find((posting) => posting.direction === 'outflow') ?? event?.account_postings[0])?.account_id ??
+    (
+      event?.account_postings.find((posting) => posting.direction === 'outflow') ??
+      event?.account_postings[0]
+    )?.account_id ??
     references.accounts.find((account) => account.archived_at === null)?.id ??
     0;
-  const initialCurrency = references.accounts.find((account) => account.id === initialAccountId)?.currency ?? 'CLP';
+  const initialCurrency =
+    references.accounts.find((account) => account.id === initialAccountId)?.currency ?? 'CLP';
   const [kind, setKind] = useState<'manual_income' | 'manual_expense'>(initialKind);
   const [accountId, setAccountId] = useState(initialAccountId);
   const [chosenTargetId, setTargetId] = useState(
@@ -1454,7 +1645,7 @@ function ManualEventDialog({
       ? (event.account_postings.find((posting) => posting.direction === 'inflow')?.account_id ?? 0)
       : 0,
   );
-  const [categoryId, setCategoryId] = useState(event?.result_postings[0]?.category_id ?? 0);
+  const [chosenCategoryId, setCategoryId] = useState(event?.result_postings[0]?.category_id ?? 0);
   const [amount, setAmount] = useState(() =>
     formatCanonicalMoneyInput(primaryMoney(event)?.amount ?? '', initialCurrency),
   );
@@ -1463,14 +1654,26 @@ function ManualEventDialog({
   const [note, setNote] = useState(event?.note ?? '');
   const [error, setError] = useState<string | null>(null);
   // Transfer errors from the backend, shown next to the field they belong to.
-  const [fieldError, setFieldError] = useState<{ field: 'amount' | 'target'; message: string } | null>(null);
+  const [fieldError, setFieldError] = useState<{
+    field: 'amount' | 'target';
+    message: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const firstFieldRef = useRef<HTMLButtonElement>(null);
-  const currency = references.accounts.find((account) => account.id === accountId)?.currency ?? 'CLP';
+  const currency =
+    references.accounts.find((account) => account.id === accountId)?.currency ?? 'CLP';
   const categoryType = kind === 'manual_income' ? 'income' : 'expense';
-  const categories = references.categories.filter((category) => category.deleted_at === null && category.type === categoryType);
+  const categories = references.categories.filter(
+    (category) => category.deleted_at === null && category.type === categoryType,
+  );
+  // Switching income/expense falls back to the protected default ("Sin categoría") or the first one.
+  const categoryId = categories.some((category) => category.id === chosenCategoryId)
+    ? chosenCategoryId
+    : (categories.find((category) => category.is_protected)?.id ?? categories[0]?.id ?? 0);
   const activeAccounts = references.accounts.filter((account) => account.archived_at === null);
-  const targetAccounts = activeAccounts.filter((account) => account.id !== accountId && account.currency === currency);
+  const targetAccounts = activeAccounts.filter(
+    (account) => account.id !== accountId && account.currency === currency,
+  );
   // Falls back to the first compatible account when the source changes and the chosen one no longer fits.
   const targetId = targetAccounts.some((account) => account.id === chosenTargetId)
     ? chosenTargetId
@@ -1480,17 +1683,10 @@ function ManualEventDialog({
     firstFieldRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    if (!bookKey && creditBooks.books[0]) setBookKey(creditBooks.books[0].key);
-  }, [bookKey, creditBooks.books]);
-
-  useEffect(() => {
-    if (categories.some((category) => category.id === categoryId)) return;
-    setCategoryId(categories.find((category) => category.is_protected)?.id ?? categories[0]?.id ?? 0);
-  }, [categoryId, categories]);
-
   const changeAccount = (nextAccountId: number) => {
-    const nextCurrency = references.accounts.find((account) => account.id === nextAccountId)?.currency;
+    const nextCurrency = references.accounts.find(
+      (account) => account.id === nextAccountId,
+    )?.currency;
     if (amount && nextCurrency && nextCurrency !== currency) {
       const parsed = canonicalMoney(amount, currency);
       const hasUnsupportedDecimals = nextCurrency === 'CLP' && parsed.value?.includes('.');
@@ -1537,19 +1733,24 @@ function ManualEventDialog({
       };
       setSubmitting(true);
       try {
-        await onSave(event ? transfer : { kind: 'account_transfer' as const, ...transfer }, event?.id ?? null);
+        await onSave(
+          event ? transfer : { kind: 'account_transfer' as const, ...transfer },
+          event?.id ?? null,
+        );
       } catch (caught) {
         const apiError = asApiError(caught);
-        const message = apiError.code === 'currency_mismatch'
-          ? 'Las dos cuentas deben usar la misma moneda.'
-          : apiError.status === 409
-            ? conflictMessage(apiError.code)
-            : apiError.message;
-        const field = apiError.field === 'amount'
-          ? 'amount'
-          : apiError.code === 'currency_mismatch' || apiError.field?.endsWith('account_id')
-            ? 'target'
-            : null;
+        const message =
+          apiError.code === 'currency_mismatch'
+            ? 'Las dos cuentas deben usar la misma moneda.'
+            : apiError.status === 409
+              ? conflictMessage(apiError.code)
+              : apiError.message;
+        const field =
+          apiError.field === 'amount'
+            ? 'amount'
+            : apiError.code === 'currency_mismatch' || apiError.field?.endsWith('account_id')
+              ? 'target'
+              : null;
         if (field) setFieldError({ field, message });
         else setError(message);
       } finally {
@@ -1601,10 +1802,18 @@ function ManualEventDialog({
   };
 
   const isIncome = kind === 'manual_income';
-  const actionName = isCard ? 'compra con tarjeta' : isTransfer ? 'transferencia' : isIncome ? 'ingreso' : 'gasto';
+  const actionName = isCard
+    ? 'compra con tarjeta'
+    : isTransfer
+      ? 'transferencia'
+      : isIncome
+        ? 'ingreso'
+        : 'gasto';
   const optionClass = (active: boolean) =>
     `rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed ${
-      active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+      active
+        ? 'bg-background text-foreground shadow-sm'
+        : 'text-muted-foreground hover:text-foreground'
     }`;
 
   return (
@@ -1624,7 +1833,9 @@ function ManualEventDialog({
     >
       <div className="flex flex-col gap-5">
         <fieldset>
-          <legend className="mb-2 text-xs font-semibold text-foreground">¿Qué quieres registrar?</legend>
+          <legend className="mb-2 text-xs font-semibold text-foreground">
+            ¿Qué quieres registrar?
+          </legend>
           <div
             className={`grid gap-2 rounded-lg bg-muted/60 p-1 ${
               !event ? 'grid-cols-2 sm:grid-cols-4' : isTransfer ? 'grid-cols-1' : 'grid-cols-2'
@@ -1635,7 +1846,10 @@ function ManualEventDialog({
                 <button
                   ref={firstFieldRef}
                   type="button"
-                  onClick={() => { setEntry('account'); setKind('manual_income'); }}
+                  onClick={() => {
+                    setEntry('account');
+                    setKind('manual_income');
+                  }}
                   disabled={Boolean(event) || submitting}
                   aria-pressed={entry === 'account' && isIncome}
                   className={optionClass(entry === 'account' && isIncome)}
@@ -1645,7 +1859,10 @@ function ManualEventDialog({
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setEntry('account'); setKind('manual_expense'); }}
+                  onClick={() => {
+                    setEntry('account');
+                    setKind('manual_expense');
+                  }}
                   disabled={Boolean(event) || submitting}
                   aria-pressed={entry === 'account' && !isIncome}
                   className={optionClass(entry === 'account' && !isIncome)}
@@ -1685,7 +1902,11 @@ function ManualEventDialog({
 
         {isCard ? (
           <>
-            {creditBooks.error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{creditBooks.error}</p>}
+            {creditBooks.error && (
+              <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+                {creditBooks.error}
+              </p>
+            )}
             <CardPurchaseForm
               books={creditBooks.books}
               booksLoading={creditBooks.loading}
@@ -1698,164 +1919,210 @@ function ManualEventDialog({
             />
           </>
         ) : (
-      <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-5">
-        {error && (
-          <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
-            {error}
-          </p>
-        )}
-
-        <FormField label="Monto" htmlFor="event-amount">
-          <div className="relative">
-            <input
-              id="event-amount"
-              value={amount}
-              disabled={submitting}
-              onChange={(input) => setAmount(formatMoneyInput(input.target.value, currency))}
-              onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder={currency === 'CLP' ? '50.000' : '1.250,50'}
-              required
-              aria-invalid={fieldError?.field === 'amount'}
-              aria-describedby={fieldError?.field === 'amount' ? 'event-amount-error' : undefined}
-              className={`${FIELD_CLASS} pr-16 text-base font-bold`}
-            />
-            <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-bold text-muted-foreground">
-              {currency}
-            </span>
-          </div>
-          {fieldError?.field === 'amount' && (
-            <p id="event-amount-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
-              {fieldError.message}
-            </p>
-          )}
-          <p className="text-xs font-normal text-muted-foreground">
-            Los miles y, cuando corresponde, los centavos se formatean automáticamente.
-          </p>
-        </FormField>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <FormField
-            label={isTransfer ? 'Desde' : isIncome ? '¿En qué cuenta lo recibiste?' : '¿Desde qué cuenta pagaste?'}
-            htmlFor="account-id"
-          >
-            <select
-              id="account-id"
-              value={accountId}
-              disabled={submitting}
-              onChange={(input) => changeAccount(Number(input.target.value))}
-              required
-              className={FIELD_CLASS}
-            >
-              {activeAccounts.map((account) => (
-                <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>
-              ))}
-            </select>
-          </FormField>
-          {isTransfer && (
-            <FormField label="Hacia" htmlFor="target-account-id">
-              <select
-                id="target-account-id"
-                value={targetId}
-                disabled={submitting || targetAccounts.length === 0}
-                onChange={(input) => setTargetId(Number(input.target.value))}
-                required
-                aria-invalid={fieldError?.field === 'target'}
-                aria-describedby={fieldError?.field === 'target' ? 'target-account-error target-account-hint' : 'target-account-hint'}
-                className={FIELD_CLASS}
+          <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-5">
+            {error && (
+              <p
+                role="alert"
+                className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
               >
-                {targetAccounts.map((account) => (
-                  <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>
-                ))}
-              </select>
-              {fieldError?.field === 'target' && (
-                <p id="target-account-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                {error}
+              </p>
+            )}
+
+            <FormField label="Monto" htmlFor="event-amount">
+              <div className="relative">
+                <input
+                  id="event-amount"
+                  value={amount}
+                  disabled={submitting}
+                  onChange={(input) => setAmount(formatMoneyInput(input.target.value, currency))}
+                  onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder={currency === 'CLP' ? '50.000' : '1.250,50'}
+                  required
+                  aria-invalid={fieldError?.field === 'amount'}
+                  aria-describedby={
+                    fieldError?.field === 'amount' ? 'event-amount-error' : undefined
+                  }
+                  className={`${FIELD_CLASS} pr-16 text-base font-bold`}
+                />
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-bold text-muted-foreground">
+                  {currency}
+                </span>
+              </div>
+              {fieldError?.field === 'amount' && (
+                <p
+                  id="event-amount-error"
+                  role="alert"
+                  className="text-xs font-semibold text-rose-700 dark:text-rose-300"
+                >
                   {fieldError.message}
                 </p>
               )}
-              <p id="target-account-hint" className="text-xs font-normal text-muted-foreground">
-                {targetAccounts.length === 0
-                  ? `No tienes otra cuenta activa en ${currency}.`
-                  : `Solo cuentas en ${currency}, la moneda de la cuenta de origen.`}
+              <p className="text-xs font-normal text-muted-foreground">
+                Los miles y, cuando corresponde, los centavos se formatean automáticamente.
               </p>
             </FormField>
-          )}
-          <FormField label="¿Cuándo ocurrió?" htmlFor="occurred-on">
-            <input
-              id="occurred-on"
-              type="date"
-              value={occurredOn}
-              disabled={submitting}
-              onChange={(input) => setOccurredOn(input.target.value)}
-              required
-              className={FIELD_CLASS}
-            />
-          </FormField>
-        </div>
 
-        {!isTransfer && (
-          <FormField
-            label={isIncome ? '¿De dónde vino el dinero?' : '¿En qué gastaste el dinero?'}
-            htmlFor="category-id"
-          >
-            <select
-              id="category-id"
-              value={categoryId}
-              disabled={submitting}
-              onChange={(input) => setCategoryId(Number(input.target.value))}
-              required
-              className={FIELD_CLASS}
-            >
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>{category.name}</option>
-              ))}
-            </select>
-            <NewCategoryInline
-              token={token}
-              type={categoryType}
-              disabled={submitting}
-              onCreated={(category) => {
-                onCategoryCreated(category);
-                setCategoryId(category.id);
-              }}
-            />
-          </FormField>
-        )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormField
+                label={
+                  isTransfer
+                    ? 'Desde'
+                    : isIncome
+                      ? '¿En qué cuenta lo recibiste?'
+                      : '¿Desde qué cuenta pagaste?'
+                }
+                htmlFor="account-id"
+              >
+                <select
+                  id="account-id"
+                  value={accountId}
+                  disabled={submitting}
+                  onChange={(input) => changeAccount(Number(input.target.value))}
+                  required
+                  className={FIELD_CLASS}
+                >
+                  {activeAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {account.currency}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+              {isTransfer && (
+                <FormField label="Hacia" htmlFor="target-account-id">
+                  <select
+                    id="target-account-id"
+                    value={targetId}
+                    disabled={submitting || targetAccounts.length === 0}
+                    onChange={(input) => setTargetId(Number(input.target.value))}
+                    required
+                    aria-invalid={fieldError?.field === 'target'}
+                    aria-describedby={
+                      fieldError?.field === 'target'
+                        ? 'target-account-error target-account-hint'
+                        : 'target-account-hint'
+                    }
+                    className={FIELD_CLASS}
+                  >
+                    {targetAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.name} · {account.currency}
+                      </option>
+                    ))}
+                  </select>
+                  {fieldError?.field === 'target' && (
+                    <p
+                      id="target-account-error"
+                      role="alert"
+                      className="text-xs font-semibold text-rose-700 dark:text-rose-300"
+                    >
+                      {fieldError.message}
+                    </p>
+                  )}
+                  <p id="target-account-hint" className="text-xs font-normal text-muted-foreground">
+                    {targetAccounts.length === 0
+                      ? `No tienes otra cuenta activa en ${currency}.`
+                      : `Solo cuentas en ${currency}, la moneda de la cuenta de origen.`}
+                  </p>
+                </FormField>
+              )}
+              <FormField label="¿Cuándo ocurrió?" htmlFor="occurred-on">
+                <input
+                  id="occurred-on"
+                  type="date"
+                  value={occurredOn}
+                  disabled={submitting}
+                  onChange={(input) => setOccurredOn(input.target.value)}
+                  required
+                  className={FIELD_CLASS}
+                />
+              </FormField>
+            </div>
 
-        <FormField label="¿Qué fue?" htmlFor="event-description">
-          <input
-            id="event-description"
-            value={description}
-            disabled={submitting}
-            maxLength={200}
-            onChange={(input) => setDescription(input.target.value)}
-            placeholder={isTransfer ? 'Ej: Ahorro del mes' : isIncome ? 'Ej: Pago de sueldo' : 'Ej: Compra del supermercado'}
-            required
-            className={FIELD_CLASS}
-          />
-        </FormField>
-        <FormField label="Detalle adicional (opcional)" htmlFor="event-note">
-          <textarea
-            id="event-note"
-            value={note}
-            disabled={submitting}
-            maxLength={500}
-            onChange={(input) => setNote(input.target.value)}
-            placeholder="Agrega una nota solo si necesitas recordar algo más."
-            rows={2}
-            className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-          />
-        </FormField>
-        <div className="mt-1 flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={submitting} className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50">
-            Cancelar
-          </button>
-          <button type="submit" disabled={submitting || (isTransfer ? targetAccounts.length === 0 : categories.length === 0)} className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
-            {submitting ? 'Guardando…' : event ? 'Guardar cambios' : `Registrar ${actionName}`}
-          </button>
-        </div>
-      </form>
+            {!isTransfer && (
+              <FormField
+                label={isIncome ? '¿De dónde vino el dinero?' : '¿En qué gastaste el dinero?'}
+                htmlFor="category-id"
+              >
+                <select
+                  id="category-id"
+                  value={categoryId}
+                  disabled={submitting}
+                  onChange={(input) => setCategoryId(Number(input.target.value))}
+                  required
+                  className={FIELD_CLASS}
+                >
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+                <NewCategoryInline
+                  token={token}
+                  type={categoryType}
+                  disabled={submitting}
+                  onCreated={(category) => {
+                    onCategoryCreated(category);
+                    setCategoryId(category.id);
+                  }}
+                />
+              </FormField>
+            )}
+
+            <FormField label="¿Qué fue?" htmlFor="event-description">
+              <input
+                id="event-description"
+                value={description}
+                disabled={submitting}
+                maxLength={200}
+                onChange={(input) => setDescription(input.target.value)}
+                placeholder={
+                  isTransfer
+                    ? 'Ej: Ahorro del mes'
+                    : isIncome
+                      ? 'Ej: Pago de sueldo'
+                      : 'Ej: Compra del supermercado'
+                }
+                required
+                className={FIELD_CLASS}
+              />
+            </FormField>
+            <FormField label="Detalle adicional (opcional)" htmlFor="event-note">
+              <textarea
+                id="event-note"
+                value={note}
+                disabled={submitting}
+                maxLength={500}
+                onChange={(input) => setNote(input.target.value)}
+                placeholder="Agrega una nota solo si necesitas recordar algo más."
+                rows={2}
+                className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              />
+            </FormField>
+            <div className="mt-1 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={submitting}
+                className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  submitting || (isTransfer ? targetAccounts.length === 0 : categories.length === 0)
+                }
+                className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {submitting ? 'Guardando…' : event ? 'Guardar cambios' : `Registrar ${actionName}`}
+              </button>
+            </div>
+          </form>
         )}
       </div>
     </DialogShell>
@@ -1875,7 +2142,15 @@ function EventDetailDialog({
   onClose: () => void;
   onEdit: () => void;
   onOpenRelated: (id: number) => void;
-  onMutate: (action: 'reconcile' | CorrectionAction, data: { reference?: string | null; occurred_on?: string; description?: string; idempotency_key?: string }) => Promise<FinancialEvent>;
+  onMutate: (
+    action: 'reconcile' | CorrectionAction,
+    data: {
+      reference?: string | null;
+      occurred_on?: string;
+      description?: string;
+      idempotency_key?: string;
+    },
+  ) => Promise<FinancialEvent>;
 }) {
   const [action, setAction] = useState<'reconcile' | CorrectionAction | null>(null);
   const [reference, setReference] = useState('');
@@ -1884,11 +2159,27 @@ function EventDetailDialog({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const correctionKeyRef = useRef(createRequestKey());
-  const isManual = event.kind === 'manual_income' || event.kind === 'manual_expense' || event.kind === 'account_transfer';
-  const isCorrection = event.kind === 'refund' || event.kind === 'reversal' || event.kind === 'adjustment';
-  const accountIsActive = event.account_postings.every((posting) => references.accounts.some((account) => account.id === posting.account_id && account.archived_at === null));
-  const categoryIsActive = event.result_postings.every((posting) => references.categories.some((category) => category.id === posting.category_id && category.deleted_at === null));
-  const canEdit = isManual && event.reconciliation_status === 'unreconciled' && accountIsActive && categoryIsActive;
+  const isManual =
+    event.kind === 'manual_income' ||
+    event.kind === 'manual_expense' ||
+    event.kind === 'account_transfer';
+  const isCorrection =
+    event.kind === 'refund' || event.kind === 'reversal' || event.kind === 'adjustment';
+  const accountIsActive = event.account_postings.every((posting) =>
+    references.accounts.some(
+      (account) => account.id === posting.account_id && account.archived_at === null,
+    ),
+  );
+  const categoryIsActive = event.result_postings.every((posting) =>
+    references.categories.some(
+      (category) => category.id === posting.category_id && category.deleted_at === null,
+    ),
+  );
+  const canEdit =
+    isManual &&
+    event.reconciliation_status === 'unreconciled' &&
+    accountIsActive &&
+    categoryIsActive;
 
   const beginAction = (nextAction: 'reconcile' | CorrectionAction) => {
     if (nextAction !== 'reconcile') correctionKeyRef.current = createRequestKey();
@@ -1927,13 +2218,22 @@ function EventDetailDialog({
 
   const money = primaryMoney(event);
   const resultType = event.result_postings[0]?.type;
-  const eventLabel = resultType === 'income' ? 'Ingreso' : resultType === 'expense' ? 'Gasto' : KIND_LABELS[event.kind];
+  const eventLabel =
+    resultType === 'income'
+      ? 'Ingreso'
+      : resultType === 'expense'
+        ? 'Gasto'
+        : KIND_LABELS[event.kind];
   // Expenses stay neutral: red is reserved for overdue amounts.
-  const amountTone = resultType === 'income' ? 'text-emerald-700 dark:text-emerald-300' : 'text-foreground';
+  const amountTone =
+    resultType === 'income' ? 'text-emerald-700 dark:text-emerald-300' : 'text-foreground';
   const isReviewed = event.reconciliation_status === 'reconciled';
   // Shown next to the active action so it is visible without scrolling the dialog.
   const errorAlert = error && (
-    <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+    <p
+      role="alert"
+      className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+    >
       {error}
     </p>
   );
@@ -1965,13 +2265,17 @@ function EventDetailDialog({
             <p className={`mt-1 text-2xl font-bold ${amountTone}`}>
               {money ? formatMoney(money.amount, money.currency) : 'Sin monto'}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">{instrumentLabel(event, references)}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {instrumentLabel(event, references)}
+            </p>
           </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
-            isReviewed
-              ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300'
-              : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-          }`}>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+              isReviewed
+                ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300'
+                : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+            }`}
+          >
             {isReviewed ? 'Revisado' : 'Por revisar'}
           </span>
         </div>
@@ -1990,9 +2294,12 @@ function EventDetailDialog({
                 ✓
               </span>
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-bold text-foreground">¿Este movimiento aparece correctamente en tu cuenta?</h3>
+                <h3 className="text-sm font-bold text-foreground">
+                  ¿Este movimiento aparece correctamente en tu cuenta?
+                </h3>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  Compáralo con tu banco o comprobante. Si el monto y la fecha coinciden, márcalo como revisado.
+                  Compáralo con tu banco o comprobante. Si el monto y la fecha coinciden, márcalo
+                  como revisado.
                 </p>
                 {action !== 'reconcile' && (
                   <button
@@ -2023,7 +2330,10 @@ function EventDetailDialog({
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={() => { setAction(null); setError(null); }}
+                    onClick={() => {
+                      setAction(null);
+                      setError(null);
+                    }}
                     className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
                   >
                     Volver
@@ -2045,7 +2355,9 @@ function EventDetailDialog({
             <span className="font-bold">✓</span>
             <div>
               <p className="text-sm font-bold">Movimiento revisado</p>
-              <p className="mt-0.5 text-xs">Confirmaste que coincide con tu cuenta o comprobante.</p>
+              <p className="mt-0.5 text-xs">
+                Confirmaste que coincide con tu cuenta o comprobante.
+              </p>
               {event.reconciliation_reference && (
                 <p className="mt-1 text-xs">Nota: {event.reconciliation_reference}</p>
               )}
@@ -2059,24 +2371,41 @@ function EventDetailDialog({
           </summary>
           <div className="border-t border-border px-4 py-4">
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Edita los datos si aún no lo has revisado, o registra una corrección para mantener el historial claro.
+              Edita los datos si aún no lo has revisado, o registra una corrección para mantener el
+              historial claro.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {canEdit && (
-                <button type="button" onClick={onEdit} className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted">
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+                >
                   Editar datos
                 </button>
               )}
-              <button type="button" onClick={() => beginAction('reverse')} className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted">
+              <button
+                type="button"
+                onClick={() => beginAction('reverse')}
+                className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+              >
                 Anular registro
               </button>
               {(event.kind === 'manual_expense' || event.kind === 'card_purchase') && (
-                <button type="button" onClick={() => beginAction('refund')} className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted">
+                <button
+                  type="button"
+                  onClick={() => beginAction('refund')}
+                  className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+                >
                   Registrar devolución
                 </button>
               )}
               {!isCorrection && (
-                <button type="button" onClick={() => beginAction('adjust')} className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted">
+                <button
+                  type="button"
+                  onClick={() => beginAction('adjust')}
+                  className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+                >
                   Otra corrección
                 </button>
               )}
@@ -2092,7 +2421,13 @@ function EventDetailDialog({
             </p>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
               <FormField label="Fecha" htmlFor="correction-date">
-                <input id="correction-date" type="date" value={occurredOn} onChange={(input) => setOccurredOn(input.target.value)} className={FIELD_CLASS} />
+                <input
+                  id="correction-date"
+                  type="date"
+                  value={occurredOn}
+                  onChange={(input) => setOccurredOn(input.target.value)}
+                  className={FIELD_CLASS}
+                />
               </FormField>
               <FormField label="Cuéntanos qué pasó" htmlFor="correction-description">
                 <input
@@ -2107,10 +2442,23 @@ function EventDetailDialog({
             </div>
             <div className="mt-3">{errorAlert}</div>
             <div className="mt-3 flex justify-end gap-2">
-              <button type="button" disabled={submitting} onClick={() => { setAction(null); setError(null); }} className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setAction(null);
+                  setError(null);
+                }}
+                className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+              >
                 Cancelar
               </button>
-              <button type="button" disabled={submitting} onClick={() => void confirmAction()} className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void confirmAction()}
+                className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
                 {submitting ? 'Guardando…' : 'Guardar corrección'}
               </button>
             </div>
@@ -2122,14 +2470,65 @@ function EventDetailDialog({
             Ver detalles contables
           </summary>
           <div className="space-y-2 border-t border-border px-4 py-4">
-            <p className="mb-3 text-xs text-muted-foreground">Información técnica usada para calcular saldos e historial.</p>
-            {event.account_postings.map((posting) => <ComponentRow key={`account-${posting.id}`} label={posting.direction === 'inflow' ? 'Entrada de dinero' : 'Salida de dinero'} detail={references.accounts.find((account) => account.id === posting.account_id)?.name ?? `Cuenta #${posting.account_id}`} amount={posting.amount} currency={posting.currency} />)}
-            {event.result_postings.map((posting) => <ComponentRow key={`result-${posting.id}`} label={`${posting.type === 'income' ? 'Ingreso' : 'Gasto'} · ${componentLabel(posting.component)}`} detail={references.categories.find((category) => category.id === posting.category_id)?.name ?? `Categoría #${posting.category_id}`} amount={posting.amount} currency={posting.currency} />)}
-            {event.card_postings.map((posting) => <ComponentRow key={`card-${posting.id}`} label={posting.direction === 'increase' ? 'Aumenta la deuda de la tarjeta' : 'Disminuye la deuda de la tarjeta'} detail={cardBookLabel(posting.card_currency_book_id, references)} amount={posting.amount} currency={posting.currency} />)}
-            {event.loan_postings.map((posting) => <ComponentRow key={`loan-${posting.id}`} label={posting.direction === 'increase' ? 'Aumenta la deuda' : 'Disminuye la deuda'} detail={references.loans.find((loan) => loan.id === posting.loan_id)?.name ?? `Préstamo #${posting.loan_id}`} amount={posting.principal_amount} currency={posting.currency} />)}
+            <p className="mb-3 text-xs text-muted-foreground">
+              Información técnica usada para calcular saldos e historial.
+            </p>
+            {event.account_postings.map((posting) => (
+              <ComponentRow
+                key={`account-${posting.id}`}
+                label={posting.direction === 'inflow' ? 'Entrada de dinero' : 'Salida de dinero'}
+                detail={
+                  references.accounts.find((account) => account.id === posting.account_id)?.name ??
+                  `Cuenta #${posting.account_id}`
+                }
+                amount={posting.amount}
+                currency={posting.currency}
+              />
+            ))}
+            {event.result_postings.map((posting) => (
+              <ComponentRow
+                key={`result-${posting.id}`}
+                label={`${posting.type === 'income' ? 'Ingreso' : 'Gasto'} · ${componentLabel(posting.component)}`}
+                detail={
+                  references.categories.find((category) => category.id === posting.category_id)
+                    ?.name ?? `Categoría #${posting.category_id}`
+                }
+                amount={posting.amount}
+                currency={posting.currency}
+              />
+            ))}
+            {event.card_postings.map((posting) => (
+              <ComponentRow
+                key={`card-${posting.id}`}
+                label={
+                  posting.direction === 'increase'
+                    ? 'Aumenta la deuda de la tarjeta'
+                    : 'Disminuye la deuda de la tarjeta'
+                }
+                detail={cardBookLabel(posting.card_currency_book_id, references)}
+                amount={posting.amount}
+                currency={posting.currency}
+              />
+            ))}
+            {event.loan_postings.map((posting) => (
+              <ComponentRow
+                key={`loan-${posting.id}`}
+                label={posting.direction === 'increase' ? 'Aumenta la deuda' : 'Disminuye la deuda'}
+                detail={
+                  references.loans.find((loan) => loan.id === posting.loan_id)?.name ??
+                  `Préstamo #${posting.loan_id}`
+                }
+                amount={posting.principal_amount}
+                currency={posting.currency}
+              />
+            ))}
             <p className="pt-2 text-xs text-muted-foreground">{impactLabel(event)}</p>
             {event.original_event_id && (
-              <button type="button" onClick={() => onOpenRelated(event.original_event_id!)} className="text-xs font-semibold text-primary hover:underline">
+              <button
+                type="button"
+                onClick={() => onOpenRelated(event.original_event_id!)}
+                className="text-xs font-semibold text-primary hover:underline"
+              >
                 Ver el registro relacionado #{event.original_event_id}
               </button>
             )}
@@ -2140,19 +2539,59 @@ function EventDetailDialog({
   );
 }
 
-function FormField({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
-  return <div className="flex flex-col gap-1.5"><label htmlFor={htmlFor} className="text-xs font-bold text-popover-foreground">{label}</label>{children}</div>;
+function FormField({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={htmlFor} className="text-xs font-bold text-popover-foreground">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
 }
 
 function DetailTerm({ label, value }: { label: string; value: string }) {
-  return <div><dt className="text-xs font-semibold text-muted-foreground">{label}</dt><dd className="mt-0.5 text-sm text-foreground">{value}</dd></div>;
+  return (
+    <div>
+      <dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 text-sm text-foreground">{value}</dd>
+    </div>
+  );
 }
 
-function ComponentRow({ label, detail, amount, currency }: { label: string; detail: string; amount: string; currency: CurrencyCode }) {
-  return <div className="flex flex-col justify-between gap-1 rounded-lg border border-border px-3 py-2 text-sm sm:flex-row sm:items-center"><div><p className="font-semibold text-foreground">{label}</p><p className="text-xs text-muted-foreground">{detail}</p></div><p className="font-bold text-foreground">{formatMoney(amount, currency)}</p></div>;
+function ComponentRow({
+  label,
+  detail,
+  amount,
+  currency,
+}: {
+  label: string;
+  detail: string;
+  amount: string;
+  currency: CurrencyCode;
+}) {
+  return (
+    <div className="flex flex-col justify-between gap-1 rounded-lg border border-border px-3 py-2 text-sm sm:flex-row sm:items-center">
+      <div>
+        <p className="font-semibold text-foreground">{label}</p>
+        <p className="text-xs text-muted-foreground">{detail}</p>
+      </div>
+      <p className="font-bold text-foreground">{formatMoney(amount, currency)}</p>
+    </div>
+  );
 }
 
-function primaryMoney(event: FinancialEvent | null): { amount: string; currency: CurrencyCode } | null {
+function primaryMoney(
+  event: FinancialEvent | null,
+): { amount: string; currency: CurrencyCode } | null {
   if (!event) return null;
   const account = event.account_postings[0];
   const result = event.result_postings[0];
@@ -2178,11 +2617,14 @@ function instrumentLabel(event: FinancialEvent, references: References): string 
   if (event.kind === 'account_transfer') {
     const source = event.account_postings.find((posting) => posting.direction === 'outflow');
     const target = event.account_postings.find((posting) => posting.direction === 'inflow');
-    if (source && target) return `${accountName(source.account_id)} → ${accountName(target.account_id)}`;
+    if (source && target)
+      return `${accountName(source.account_id)} → ${accountName(target.account_id)}`;
   }
   const labels = [
     ...event.account_postings.map((posting) => accountName(posting.account_id)),
-    ...event.card_postings.map((posting) => cardBookLabel(posting.card_currency_book_id, references)),
+    ...event.card_postings.map((posting) =>
+      cardBookLabel(posting.card_currency_book_id, references),
+    ),
     ...event.loan_postings.map(
       (posting) =>
         references.loans.find((item) => item.id === posting.loan_id)?.name ??
@@ -2202,23 +2644,36 @@ function categoryLabel(event: FinancialEvent, references: References): string {
   const posting = event.result_postings[0];
   if (event.kind === 'account_transfer') return 'Transferencia';
   if (!posting) return 'No aplica';
-  return references.categories.find((category) => category.id === posting.category_id)?.name ?? `Categoría #${posting.category_id}`;
+  return (
+    references.categories.find((category) => category.id === posting.category_id)?.name ??
+    `Categoría #${posting.category_id}`
+  );
 }
 
 function impactLabel(event: FinancialEvent): string {
   if (event.kind === 'card_payment') return 'Caja y obligación; no es gasto';
   if (event.kind === 'loan_disbursement') {
-    return event.result_postings.length ? 'Gasto financiado con deuda' : 'Caja y principal; no es ingreso';
+    return event.result_postings.length
+      ? 'Gasto financiado con deuda'
+      : 'Caja y principal; no es ingreso';
   }
   if (event.kind === 'loan_payment') return 'Caja, principal y costos';
   if (event.kind === 'card_cash_advance') return 'Caja y deuda de tarjeta; no es ingreso';
   if (event.kind === 'account_transfer') return 'Transferencia entre cuentas';
-  if (event.kind === 'refund' || event.kind === 'reversal' || event.kind === 'adjustment') return 'Corrección trazable';
+  if (event.kind === 'refund' || event.kind === 'reversal' || event.kind === 'adjustment')
+    return 'Corrección trazable';
   return event.result_postings[0]?.type === 'income' ? 'Resultado: ingreso' : 'Resultado: gasto';
 }
 
 function componentLabel(component: string): string {
-  const labels: Record<string, string> = { manual: 'manual', interest: 'interés', insurance: 'seguro', fee: 'comisión', other: 'otro costo', purchase: 'compra' };
+  const labels: Record<string, string> = {
+    manual: 'manual',
+    interest: 'interés',
+    insurance: 'seguro',
+    fee: 'comisión',
+    other: 'otro costo',
+    purchase: 'compra',
+  };
   return labels[component] ?? component;
 }
 
@@ -2229,19 +2684,34 @@ function formatDate(value: string): string {
 
 function conflictMessage(code: string): string {
   const messages: Record<string, string> = {
-    reconciled_event_locked: 'Un registro revisado ya no se puede editar. Crea una corrección para mantener el historial.',
+    reconciled_event_locked:
+      'Un registro revisado ya no se puede editar. Crea una corrección para mantener el historial.',
     specialized_event_locked: 'Este registro debe corregirse desde las opciones disponibles.',
     event_already_reconciled: 'El registro ya fue marcado como revisado.',
     event_already_corrected: 'El registro ya tiene una corrección asociada.',
     event_not_refundable: 'Este registro no permite crear una devolución.',
     event_not_adjustable: 'No es posible volver a corregir una corrección.',
-    prepayment_schedule_has_later_payments: 'Primero anula los pagos de cuotas posteriores a este prepago.',
+    prepayment_schedule_has_later_payments:
+      'Primero anula los pagos de cuotas posteriores a este prepago.',
   };
   return messages[code] ?? 'Esta acción no está disponible para el registro actual.';
 }
 
 function XIcon(props: SVGProps<SVGSVGElement>) {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+  );
 }
 
 function FilterIcon(props: SVGProps<SVGSVGElement>) {

@@ -24,24 +24,16 @@ class FinancialCounterparty(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", nullable=False)
     alias: str = Field(nullable=False, max_length=120)
     normalized_alias: str = Field(nullable=False, max_length=120)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     archived_at: datetime | None = Field(default=None, nullable=True)
 
 
 class LoanObligation(SQLModel, table=True):
     __tablename__ = "loan_obligations"
     __table_args__ = (
-        CheckConstraint(
-            "direction IN ('borrowed', 'lent')", name="ck_loan_obligations_direction"
-        ),
-        CheckConstraint(
-            "currency IN ('CLP', 'USD', 'EUR')", name="ck_loan_obligations_currency"
-        ),
+        CheckConstraint("direction IN ('borrowed', 'lent')", name="ck_loan_obligations_direction"),
+        CheckConstraint("currency IN ('CLP', 'USD', 'EUR')", name="ck_loan_obligations_currency"),
         CheckConstraint("principal > 0", name="ck_loan_obligations_principal_positive"),
         CheckConstraint(
             "currency != 'CLP' OR principal = CAST(principal AS BIGINT)",
@@ -61,16 +53,12 @@ class LoanObligation(SQLModel, table=True):
             "rate_period IN ('monthly', 'annual_effective'))",
             name="ck_loan_obligations_rate_method",
         ),
-        CheckConstraint(
-            "cae IS NULL OR cae >= 0", name="ck_loan_obligations_cae_nonnegative"
-        ),
+        CheckConstraint("cae IS NULL OR cae >= 0", name="ck_loan_obligations_cae_nonnegative"),
         CheckConstraint(
             "installment_count BETWEEN 1 AND 600",
             name="ck_loan_obligations_installment_count",
         ),
-        CheckConstraint(
-            "first_due_on >= started_on", name="ck_loan_obligations_dates"
-        ),
+        CheckConstraint("first_due_on >= started_on", name="ck_loan_obligations_dates"),
         CheckConstraint(
             "first_due_on IS NOT NULL OR (amortization_method = 'none' AND rate = 0 "
             "AND installment_count = 1 AND insurance_amount = 0 AND fee_amount = 0 "
@@ -135,25 +123,17 @@ class LoanObligation(SQLModel, table=True):
     amortization_method: str = Field(nullable=False, max_length=24)
     rate: Decimal = Field(sa_column=Column(Numeric(12, 6), nullable=False))
     rate_period: str | None = Field(default=None, nullable=True, max_length=24)
-    cae: Decimal | None = Field(
-        default=None, sa_column=Column(Numeric(12, 6), nullable=True)
-    )
+    cae: Decimal | None = Field(default=None, sa_column=Column(Numeric(12, 6), nullable=True))
     installment_count: int = Field(nullable=False)
     started_on: date = Field(nullable=False)
     first_due_on: date | None = Field(default=None, nullable=True)
     insurance_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     fee_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
-    other_cost_amount: Decimal = Field(
-        sa_column=Column(Numeric(19, 4), nullable=False)
-    )
+    other_cost_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     day_count_convention: str = Field(default="30/360", nullable=False, max_length=16)
     status: str = Field(default="draft", nullable=False, max_length=16)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     archived_at: datetime | None = Field(default=None, nullable=True)
 
 
@@ -198,20 +178,14 @@ class LoanInstallment(SQLModel, table=True):
     interest_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     insurance_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     fee_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
-    other_cost_amount: Decimal = Field(
-        sa_column=Column(Numeric(19, 4), nullable=False)
-    )
+    other_cost_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     total_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     status: str = Field(default="scheduled", nullable=False, max_length=24)
     paid_amount: Decimal = Field(
         default=Decimal("0"), sa_column=Column(Numeric(19, 4), nullable=False)
     )
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class LoanScheduleRevision(SQLModel, table=True):
@@ -235,9 +209,5 @@ class LoanScheduleRevision(SQLModel, table=True):
     loan_id: int = Field(foreign_key="loan_obligations.id", nullable=False)
     event_id: int = Field(foreign_key="financial_events.id", nullable=False)
     boundary_sequence: int = Field(nullable=False)
-    previous_installments: list[dict[str, object]] = Field(
-        sa_column=Column(JSON, nullable=False)
-    )
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    previous_installments: list[dict[str, object]] = Field(sa_column=Column(JSON, nullable=False))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)

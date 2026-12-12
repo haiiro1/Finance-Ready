@@ -88,9 +88,7 @@ def test_login_returns_200(client, registered_user):
     assert response.status_code == 200
 
 
-def test_login_locks_user_until_session_is_created(
-    client, registered_user, session, monkeypatch
-):
+def test_login_locks_user_until_session_is_created(client, registered_user, session, monkeypatch):
     executed_statements = []
     original_exec = session.exec
 
@@ -142,17 +140,13 @@ def test_login_response_contains_user(client, registered_user):
     assert data["user"]["email"] == "login@example.com"
 
 
-def test_login_persists_session_and_returns_matching_expiration(
-    client, registered_user, session
-):
+def test_login_persists_session_and_returns_matching_expiration(client, registered_user, session):
     response = client.post("/api/v1/auth/login", json=_LOGIN_PAYLOAD)
     data = response.json()
     payload = jwt.decode(
         data["access_token"], settings.secret_key, algorithms=[settings.jwt_algorithm]
     )
-    auth_session = session.exec(
-        select(AuthSession).where(AuthSession.id == payload["sid"])
-    ).one()
+    auth_session = session.exec(select(AuthSession).where(AuthSession.id == payload["sid"])).one()
 
     response_expiration = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00"))
     persisted_expiration = auth_session.expires_at
@@ -420,9 +414,7 @@ def test_me_without_token_returns_401(client):
 
 
 def test_me_with_invalid_token_returns_401(client):
-    response = client.get(
-        "/api/v1/auth/me", headers={"Authorization": "Bearer invalid.token.here"}
-    )
+    response = client.get("/api/v1/auth/me", headers={"Authorization": "Bearer invalid.token.here"})
     assert response.status_code == 401
 
 
@@ -475,17 +467,17 @@ def test_logout_revokes_only_current_session(client, registered_user):
     second = client.post("/api/v1/auth/login", json=_LOGIN_PAYLOAD).json()["access_token"]
 
     client.cookies.clear()
-    response = client.post(
-        "/api/v1/auth/logout", headers={"Authorization": f"Bearer {first}"}
-    )
+    response = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {first}"})
 
     assert response.status_code == 204
-    assert client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {first}"}
-    ).status_code == 401
-    assert client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {second}"}
-    ).status_code == 200
+    assert (
+        client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {first}"}).status_code
+        == 401
+    )
+    assert (
+        client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {second}"}).status_code
+        == 200
+    )
 
 
 def test_logout_requires_bearer_even_with_valid_cookies(client, registered_user):
@@ -505,9 +497,7 @@ def test_logout_rejects_invalid_bearer(client):
     assert response.status_code == 401
 
 
-def test_logout_ignores_invalid_cookies_and_revokes_bearer_session(
-    client, registered_user
-):
+def test_logout_ignores_invalid_cookies_and_revokes_bearer_session(client, registered_user):
     login_response = client.post("/api/v1/auth/login", json=_LOGIN_PAYLOAD)
     token = login_response.json()["access_token"]
     client.cookies.clear()
@@ -523,6 +513,7 @@ def test_logout_ignores_invalid_cookies_and_revokes_bearer_session(
     set_cookie = response.headers["set-cookie"]
     assert settings.refresh_cookie_name in set_cookie
     assert settings.csrf_cookie_name in set_cookie
-    assert client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
-    ).status_code == 401
+    assert (
+        client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+        == 401
+    )

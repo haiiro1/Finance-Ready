@@ -14,7 +14,11 @@ export function NewCategoryInline({
   disabled?: boolean;
   onCreated: (category: FinancialCategory) => void;
 }) {
-  const [draft, setDraft] = useState<{ name: string; error: string | null; saving: boolean } | null>(null);
+  const [draft, setDraft] = useState<{
+    name: string;
+    error: string | null;
+    saving: boolean;
+  } | null>(null);
   const errorId = useId();
 
   const create = async () => {
@@ -31,9 +35,10 @@ export function NewCategoryInline({
       setDraft(null);
     } catch (caught) {
       const apiError = caught as { code?: string; message?: string } | null;
-      const message = apiError?.code === 'category_name_conflict'
-        ? 'Ya tienes una categoría con ese nombre. Elígela en la lista.'
-        : (apiError?.message ?? 'No se pudo crear la categoría.');
+      const message =
+        apiError?.code === 'category_name_conflict'
+          ? 'Ya tienes una categoría con ese nombre. Elígela en la lista.'
+          : (apiError?.message ?? 'No se pudo crear la categoría.');
       setDraft({ name: draft.name, saving: false, error: message });
     }
   };
@@ -96,7 +101,11 @@ export function NewCategoryInline({
         </button>
       </div>
       {draft.error && (
-        <p id={errorId} role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+        <p
+          id={errorId}
+          role="alert"
+          className="text-xs font-semibold text-rose-700 dark:text-rose-300"
+        >
           {draft.error}
         </p>
       )}

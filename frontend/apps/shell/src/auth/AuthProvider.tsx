@@ -14,7 +14,8 @@ const ACTIVITY_REFRESH_INTERVAL_MS = 60 * 1000;
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // After an explicit logout there is no session to restore, so there is nothing to load.
+  const [isLoading, setIsLoading] = useState(() => !authStorage.wasLoggedOut());
   const [showExpirationWarning, setShowExpirationWarning] = useState(false);
   const warningTimerRef = useRef<number | null>(null);
   const expirationTimerRef = useRef<number | null>(null);
@@ -100,10 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     authStorage.clear();
-    if (authStorage.wasLoggedOut()) {
-      setIsLoading(false);
-      return cancelSessionTimers;
-    }
+    if (authStorage.wasLoggedOut()) return cancelSessionTimers;
     let cancelled = false;
 
     refreshCurrentSession()

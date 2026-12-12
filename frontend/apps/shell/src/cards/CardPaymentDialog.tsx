@@ -51,7 +51,9 @@ export function CardPaymentDialog({
   onUnauthorized: () => void;
 }) {
   const currency = book.currency;
-  const payAccounts = accounts.filter((item) => item.archived_at === null && item.currency === currency);
+  const payAccounts = accounts.filter(
+    (item) => item.archived_at === null && item.currency === currency,
+  );
   const [options, setOptions] = useState<Option[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cycleId, setCycleId] = useState<number | null>(null);
@@ -118,7 +120,12 @@ export function CardPaymentDialog({
       setError('La fecha y la descripción son obligatorias.');
       return;
     }
-    const body = { account_id: accountId, amount: parsed.value, occurred_on: occurredOn, description: description.trim() };
+    const body = {
+      account_id: accountId,
+      amount: parsed.value,
+      occurred_on: occurredOn,
+      description: description.trim(),
+    };
     const payload = JSON.stringify([selected.cycle.id, body]);
     if (attempt.current?.payload !== payload) {
       attempt.current = { payload, key: crypto.randomUUID() };
@@ -127,7 +134,10 @@ export function CardPaymentDialog({
     setError(null);
     setAmountError(null);
     try {
-      await payBillingCycle(token, card.id, selected.cycle.id, { ...body, idempotency_key: attempt.current.key });
+      await payBillingCycle(token, card.id, selected.cycle.id, {
+        ...body,
+        idempotency_key: attempt.current.key,
+      });
       onPaid(`Pago de ${formatMoney(parsed.value, currency)} registrado en ${card.alias}.`);
     } catch (caught) {
       const apiError = caught as CardsApiError;
@@ -148,11 +158,17 @@ export function CardPaymentDialog({
       closeDisabled={submitting}
     >
       {loadError ? (
-        <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{loadError}</p>
+        <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+          {loadError}
+        </p>
       ) : options === null ? (
-        <p role="status" className="text-sm text-muted-foreground">Cargando lo pendiente…</p>
+        <p role="status" className="text-sm text-muted-foreground">
+          Cargando lo pendiente…
+        </p>
       ) : options.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Esta tarjeta no tiene montos pendientes en {currency}.</p>
+        <p className="text-sm text-muted-foreground">
+          Esta tarjeta no tiene montos pendientes en {currency}.
+        </p>
       ) : (
         <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-5">
           <fieldset>
@@ -172,10 +188,14 @@ export function CardPaymentDialog({
                       active ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'
                     }`}
                   >
-                    <span className="block text-sm font-bold text-foreground">{billed ? 'Facturado' : 'Por facturar'}</span>
+                    <span className="block text-sm font-bold text-foreground">
+                      {billed ? 'Facturado' : 'Por facturar'}
+                    </span>
                     <span className="block text-xs text-muted-foreground">
                       {formatMoney(option.pending, currency)},{' '}
-                      {billed ? `paga hasta el ${formatShortDate(option.cycle.due_on)}` : `cierra el ${formatShortDate(option.cycle.closing_on)}`}
+                      {billed
+                        ? `paga hasta el ${formatShortDate(option.cycle.due_on)}`
+                        : `cierra el ${formatShortDate(option.cycle.closing_on)}`}
                     </span>
                   </button>
                 );
@@ -184,7 +204,9 @@ export function CardPaymentDialog({
           </fieldset>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="pay-account" className="text-xs font-bold text-foreground">¿Desde qué cuenta pagas?</label>
+            <label htmlFor="pay-account" className="text-xs font-bold text-foreground">
+              ¿Desde qué cuenta pagas?
+            </label>
             <select
               id="pay-account"
               value={accountId}
@@ -193,7 +215,9 @@ export function CardPaymentDialog({
               className={FIELD}
             >
               {payAccounts.map((account) => (
-                <option key={account.id} value={account.id}>{account.name}</option>
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
               ))}
             </select>
             <p className="text-xs text-muted-foreground">
@@ -205,7 +229,9 @@ export function CardPaymentDialog({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="pay-amount" className="text-xs font-bold text-foreground">Monto</label>
+              <label htmlFor="pay-amount" className="text-xs font-bold text-foreground">
+                Monto
+              </label>
               <input
                 id="pay-amount"
                 value={amount}
@@ -213,7 +239,9 @@ export function CardPaymentDialog({
                 autoComplete="off"
                 disabled={submitting}
                 aria-invalid={amountError !== null}
-                aria-describedby={amountError ? 'pay-amount-error pay-amount-hint' : 'pay-amount-hint'}
+                aria-describedby={
+                  amountError ? 'pay-amount-error pay-amount-hint' : 'pay-amount-hint'
+                }
                 onChange={(event) => {
                   setAmount(formatMoneyInput(event.target.value, currency));
                   setAmountError(null);
@@ -222,36 +250,72 @@ export function CardPaymentDialog({
                 className={`${FIELD} font-bold`}
               />
               {amountError && (
-                <p id="pay-amount-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                <p
+                  id="pay-amount-error"
+                  role="alert"
+                  className="text-xs font-semibold text-rose-700 dark:text-rose-300"
+                >
                   {amountError}
                 </p>
               )}
               <p id="pay-amount-hint" className="text-xs text-muted-foreground">
-                {selected ? `Pendiente: ${formatMoney(selected.pending, currency)}. Puedes pagar menos.` : ''}
+                {selected
+                  ? `Pendiente: ${formatMoney(selected.pending, currency)}. Puedes pagar menos.`
+                  : ''}
               </p>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="pay-date" className="text-xs font-bold text-foreground">Fecha del pago</label>
-              <input id="pay-date" type="date" value={occurredOn} disabled={submitting} onChange={(event) => setOccurredOn(event.target.value)} className={FIELD} />
+              <label htmlFor="pay-date" className="text-xs font-bold text-foreground">
+                Fecha del pago
+              </label>
+              <input
+                id="pay-date"
+                type="date"
+                value={occurredOn}
+                disabled={submitting}
+                onChange={(event) => setOccurredOn(event.target.value)}
+                className={FIELD}
+              />
             </div>
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="pay-description" className="text-xs font-bold text-foreground">Descripción</label>
-            <input id="pay-description" value={description} maxLength={200} disabled={submitting} onChange={(event) => setDescription(event.target.value)} className={FIELD} />
+            <label htmlFor="pay-description" className="text-xs font-bold text-foreground">
+              Descripción
+            </label>
+            <input
+              id="pay-description"
+              value={description}
+              maxLength={200}
+              disabled={submitting}
+              onChange={(event) => setDescription(event.target.value)}
+              className={FIELD}
+            />
           </div>
 
           {error && (
-            <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+            <p
+              role="alert"
+              className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+            >
               {error}
             </p>
           )}
 
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={onClose} disabled={submitting} className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+            >
               Cancelar
             </button>
-            <button type="submit" disabled={submitting || payAccounts.length === 0} className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
+            <button
+              type="submit"
+              disabled={submitting || payAccounts.length === 0}
+              className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
               {submitting ? 'Pagando…' : 'Registrar pago'}
             </button>
           </div>

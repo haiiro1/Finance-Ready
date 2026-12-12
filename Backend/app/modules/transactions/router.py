@@ -7,9 +7,7 @@ from sqlmodel import Session
 from app.database.models import User
 from app.database.session import get_session
 from app.modules.settings.dependencies import get_financial_user
-from app.modules.transactions import ledger, service
-from app.modules.transactions import operational
-from app.modules.transactions.read_schemas import DashboardResponse
+from app.modules.transactions import ledger, operational, service
 from app.modules.transactions.ledger import (
     EventNotFoundError,
     EventStateError,
@@ -17,6 +15,7 @@ from app.modules.transactions.ledger import (
     InvalidEventValueError,
     InvalidLedgerCursorError,
 )
+from app.modules.transactions.read_schemas import DashboardResponse
 from app.modules.transactions.schemas import (
     CategoryCreate,
     CategoryListResponse,
@@ -93,7 +92,7 @@ def create_event(
 ) -> EventResponse:
     try:
         return ledger.create_manual_event(session, current_user.id, data)
-    except (InvalidEventValueError, EventStateError) as exc:
+    except (InvalidEventValueError, EventStateError, IdempotencyConflictError) as exc:
         _raise_ledger_error(exc)
 
 

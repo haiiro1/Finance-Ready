@@ -116,9 +116,7 @@ def active_account(session: Session, user_id: int, account_id: int) -> Financial
         )
     ).first()
     if account is None:
-        raise InvalidEventValueError(
-            "account_not_found", "Account not found", "account_id"
-        )
+        raise InvalidEventValueError("account_not_found", "Account not found", "account_id")
     return account
 
 
@@ -171,16 +169,12 @@ def event_postings(
     )
     cards = list(
         session.exec(
-            select(CardPosting)
-            .where(CardPosting.event_id == event_id)
-            .order_by(CardPosting.id)
+            select(CardPosting).where(CardPosting.event_id == event_id).order_by(CardPosting.id)
         ).all()
     )
     loans = list(
         session.exec(
-            select(LoanPosting)
-            .where(LoanPosting.event_id == event_id)
-            .order_by(LoanPosting.id)
+            select(LoanPosting).where(LoanPosting.event_id == event_id).order_by(LoanPosting.id)
         ).all()
     )
     return accounts, results, cards, loans
@@ -396,9 +390,7 @@ def audit_event(
     )
 
 
-def _add_manual_postings(
-    session: Session, event: FinancialEvent, data: ManualEventCreate
-) -> None:
+def _add_manual_postings(session: Session, event: FinancialEvent, data: ManualEventCreate) -> None:
     if data.kind == EventKind.account_transfer:
         source = active_account(session, event.user_id, data.source_account_id)
         target = active_account(session, event.user_id, data.target_account_id)
@@ -460,9 +452,12 @@ def _add_manual_postings(
     )
 
 
-def create_manual_event(
-    session: Session, user_id: int, data: ManualEventCreate
-) -> EventResponse:
+def create_manual_event(session: Session, user_id: int, data: ManualEventCreate) -> EventResponse:
+    fingerprint = payload_hash(data) if data.idempotency_key else None
+    if data.idempotency_key:
+        existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
+        if existing is not None:
+            return event_response(session, existing)
     event = FinancialEvent(
         user_id=user_id,
         kind=data.kind.value,
@@ -470,6 +465,8 @@ def create_manual_event(
         occurred_at=data.occurred_at,
         description=data.description,
         note=data.note,
+        idempotency_key=data.idempotency_key,
+        payload_hash=fingerprint,
     )
     session.add(event)
     try:
@@ -479,6 +476,17 @@ def create_manual_event(
         audit_event(session, event, "create")
         session.commit()
         session.refresh(event)
+    except IntegrityError:
+        session.rollback()
+        # A concurrent request with the same key won the insert: return its event.
+        existing = (
+            idempotent_event(session, user_id, data.idempotency_key, fingerprint)
+            if data.idempotency_key
+            else None
+        )
+        if existing is None:
+            raise
+        return event_response(session, existing)
     except Exception:
         session.rollback()
         raise
@@ -518,9 +526,7 @@ def _manual_payload(
     try:
         return ManualEventCreate.model_validate(values)
     except ValueError as exc:
-        raise InvalidEventValueError(
-            "invalid_manual_event", str(exc), None
-        ) from None
+        raise InvalidEventValueError("invalid_manual_event", str(exc), None) from None
 
 
 def update_manual_event(
@@ -528,13 +534,9 @@ def update_manual_event(
 ) -> EventResponse:
     event = owned_event(session, user_id, event_id)
     if event.kind not in _MANUAL_KINDS:
-        raise EventStateError(
-            "specialized_event_locked", "Specialized events must be reversed"
-        )
+        raise EventStateError("specialized_event_locked", "Specialized events must be reversed")
     if event.reconciliation_status == "reconciled":
-        raise EventStateError(
-            "reconciled_event_locked", "Reconciled events cannot be edited"
-        )
+        raise EventStateError("reconciled_event_locked", "Reconciled events cannot be edited")
     merged = _manual_payload(session, event, data)
     before = event_snapshot(session, event)
     accounts, results, _, _ = event_postings(session, event.id)
@@ -578,9 +580,7 @@ def delete_manual_event(session: Session, user_id: int, event_id: int) -> None:
         raise
 
 
-def restore_manual_event(
-    session: Session, user_id: int, event_id: int
-) -> EventResponse:
+def restore_manual_event(session: Session, user_id: int, event_id: int) -> EventResponse:
     event = owned_event(session, user_id, event_id, include_deleted=True)
     if event.deleted_at is None:
         raise EventStateError("event_not_deleted", "Event is not deleted")
@@ -644,14 +644,17 @@ def _inverse_event(
     existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
     if existing is not None:
         return event_response(session, existing)
-    if session.exec(
-        select(FinancialEvent.id).where(
-            FinancialEvent.user_id == user_id,
-            FinancialEvent.original_event_id == original.id,
-            FinancialEvent.kind.in_(("reversal", "refund", "adjustment")),
-            FinancialEvent.deleted_at.is_(None),
-        )
-    ).first() is not None:
+    if (
+        session.exec(
+            select(FinancialEvent.id).where(
+                FinancialEvent.user_id == user_id,
+                FinancialEvent.original_event_id == original.id,
+                FinancialEvent.kind.in_(("reversal", "refund", "adjustment")),
+                FinancialEvent.deleted_at.is_(None),
+            )
+        ).first()
+        is not None
+    ):
         raise EventStateError(
             "event_already_corrected",
             "Event already has an active correction",
@@ -761,9 +764,7 @@ def _inverse_event(
                             Decimal("0"), installment.paid_amount - cash_total
                         )
                         installment.status = (
-                            "scheduled"
-                            if installment.paid_amount == 0
-                            else "partially_paid"
+                            "scheduled" if installment.paid_amount == 0 else "partially_paid"
                         )
                         installment.updated_at = datetime.now(timezone.utc)
                         session.add(installment)
@@ -836,9 +837,7 @@ def adjust_event(
 ) -> EventResponse:
     original = owned_event(session, user_id, event_id)
     if original.kind in {"reversal", "refund", "adjustment"}:
-        raise EventStateError(
-            "event_not_adjustable", "Corrections cannot be adjusted recursively"
-        )
+        raise EventStateError("event_not_adjustable", "Corrections cannot be adjusted recursively")
     return _inverse_event(session, user_id, event_id, data, "adjustment")
 
 
@@ -869,8 +868,7 @@ def _event_filter_conditions(
         conditions.append(FinancialEvent.kind == kind.value)
     if reconciled is not None:
         conditions.append(
-            FinancialEvent.reconciliation_status
-            == ("reconciled" if reconciled else "unreconciled")
+            FinancialEvent.reconciliation_status == ("reconciled" if reconciled else "unreconciled")
         )
     if result_type or category_id:
         result_conditions = [ResultPosting.user_id == user_id]
@@ -879,9 +877,7 @@ def _event_filter_conditions(
         if category_id:
             result_conditions.append(ResultPosting.category_id == category_id)
         conditions.append(
-            FinancialEvent.id.in_(
-                select(ResultPosting.event_id).where(*result_conditions)
-            )
+            FinancialEvent.id.in_(select(ResultPosting.event_id).where(*result_conditions))
         )
     if currency:
         conditions.append(
@@ -1087,7 +1083,8 @@ def transaction_summary(
         list(
             session.exec(
                 select(AccountPosting).where(
-                    AccountPosting.event_id.in_(event_ids), AccountPosting.user_id == user_id,
+                    AccountPosting.event_id.in_(event_ids),
+                    AccountPosting.user_id == user_id,
                 )
             ).all()
         )
@@ -1098,22 +1095,19 @@ def transaction_summary(
         list(
             session.exec(
                 select(ResultPosting).where(
-                    ResultPosting.event_id.in_(event_ids), ResultPosting.user_id == user_id,
+                    ResultPosting.event_id.in_(event_ids),
+                    ResultPosting.user_id == user_id,
                 )
             ).all()
         )
         if event_ids
         else []
     )
-    totals: dict[str, dict[str, Decimal]] = defaultdict(
-        lambda: defaultdict(lambda: Decimal("0"))
-    )
+    totals: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: Decimal("0")))
     monthly: dict[tuple[str, str], dict[str, Decimal]] = defaultdict(
         lambda: defaultdict(lambda: Decimal("0"))
     )
-    category_expenses: dict[tuple[int, str], Decimal] = defaultdict(
-        lambda: Decimal("0")
-    )
+    category_expenses: dict[tuple[int, str], Decimal] = defaultdict(lambda: Decimal("0"))
     event_currencies: dict[int, set[str]] = defaultdict(set)
     for item in accounts:
         sign = Decimal("1") if item.direction == "inflow" else Decimal("-1")

@@ -20,9 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 def _money_constraints(prefix: str, column: str = "amount") -> list[sa.CheckConstraint]:
     return [
         sa.CheckConstraint(f"{column} > 0", name=f"ck_{prefix}_{column}_positive"),
-        sa.CheckConstraint(
-            "currency IN ('CLP', 'USD', 'EUR')", name=f"ck_{prefix}_currency"
-        ),
+        sa.CheckConstraint("currency IN ('CLP', 'USD', 'EUR')", name=f"ck_{prefix}_currency"),
         sa.CheckConstraint(
             f"currency != 'CLP' OR {column} = CAST({column} AS BIGINT)",
             name=f"ck_{prefix}_clp_scale",
@@ -65,9 +63,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id", name="pk_financial_events"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_financial_events_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_financial_events_user_id"),
         sa.ForeignKeyConstraint(
             ["original_event_id"],
             ["financial_events.id"],
@@ -122,9 +118,7 @@ def upgrade() -> None:
         sa.Column("amount", sa.Numeric(19, 4), nullable=False),
         sa.Column("currency", sa.String(length=3), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_account_postings"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_account_postings_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_account_postings_user_id"),
         sa.ForeignKeyConstraint(
             ["event_id"], ["financial_events.id"], name="fk_account_postings_event_id"
         ),
@@ -156,9 +150,7 @@ def upgrade() -> None:
         sa.Column("amount", sa.Numeric(19, 4), nullable=False),
         sa.Column("currency", sa.String(length=3), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_result_postings"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_result_postings_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_result_postings_user_id"),
         sa.ForeignKeyConstraint(
             ["event_id"], ["financial_events.id"], name="fk_result_postings_event_id"
         ),
@@ -195,9 +187,7 @@ def upgrade() -> None:
         sa.Column("amount", sa.Numeric(19, 4), nullable=False),
         sa.Column("currency", sa.String(length=3), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_card_postings"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_card_postings_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_card_postings_user_id"),
         sa.ForeignKeyConstraint(
             ["event_id"], ["financial_events.id"], name="fk_card_postings_event_id"
         ),
@@ -233,9 +223,7 @@ def upgrade() -> None:
         sa.Column("principal_amount", sa.Numeric(19, 4), nullable=False),
         sa.Column("currency", sa.String(length=3), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_loan_postings"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_loan_postings_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_loan_postings_user_id"),
         sa.ForeignKeyConstraint(
             ["event_id"], ["financial_events.id"], name="fk_loan_postings_event_id"
         ),
@@ -260,23 +248,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_loan_postings_user_loan_installment_event", table_name="loan_postings"
-    )
+    op.drop_index("ix_loan_postings_user_loan_installment_event", table_name="loan_postings")
     op.drop_table("loan_postings")
-    op.drop_index(
-        "ix_card_postings_user_book_cycle_event", table_name="card_postings"
-    )
+    op.drop_index("ix_card_postings_user_book_cycle_event", table_name="card_postings")
     op.drop_table("card_postings")
-    op.drop_index(
-        "ix_result_postings_user_category_event", table_name="result_postings"
-    )
+    op.drop_index("ix_result_postings_user_category_event", table_name="result_postings")
     op.drop_table("result_postings")
-    op.drop_index(
-        "ix_account_postings_user_account_event", table_name="account_postings"
-    )
+    op.drop_index("ix_account_postings_user_account_event", table_name="account_postings")
     op.drop_table("account_postings")
-    op.drop_index(
-        "ix_financial_events_user_deleted_occurred", table_name="financial_events"
-    )
+    op.drop_index("ix_financial_events_user_deleted_occurred", table_name="financial_events")
     op.drop_table("financial_events")

@@ -7,9 +7,7 @@ from app.core.config import settings
 
 
 def _sign(payload_json: str) -> str:
-    return hmac.new(
-        settings.secret_key.encode(), payload_json.encode(), hashlib.sha256
-    ).hexdigest()
+    return hmac.new(settings.secret_key.encode(), payload_json.encode(), hashlib.sha256).hexdigest()
 
 
 def encode_cursor(

@@ -66,9 +66,7 @@ def _institution(client: TestClient, token: str, name: str = "Banco Uno") -> int
     return response.json()["id"]
 
 
-def _account(
-    client: TestClient, token: str, institution_id: int, name: str = "Cuenta Uno"
-) -> int:
+def _account(client: TestClient, token: str, institution_id: int, name: str = "Cuenta Uno") -> int:
     response = client.post(
         _ACCOUNTS,
         json={
@@ -203,9 +201,7 @@ def test_debit_card_requires_compatible_owned_account(client, session):
     assert client.get(f"{_CARDS}/{card_id}", headers=_auth(token)).status_code == 200
 
 
-def test_debit_account_and_institution_cannot_archive_while_card_is_active(
-    client, session
-):
+def test_debit_account_and_institution_cannot_archive_while_card_is_active(client, session):
     _, token = _make_user(session, "card-relations@example.com")
     institution_id = _institution(client, token)
     account_id = _account(client, token, institution_id)
@@ -221,9 +217,7 @@ def test_debit_account_and_institution_cannot_archive_while_card_is_active(
     assert account_archive.json()["detail"]["code"] == "account_has_active_cards"
     assert client.delete(f"{_CARDS}/{card_id}", headers=_auth(token)).status_code == 204
     assert client.delete(f"{_ACCOUNTS}/{account_id}", headers=_auth(token)).status_code == 204
-    archive_institution = client.delete(
-        f"{_INSTITUTIONS}/{institution_id}", headers=_auth(token)
-    )
+    archive_institution = client.delete(f"{_INSTITUTIONS}/{institution_id}", headers=_auth(token))
     assert archive_institution.status_code == 204
 
 
@@ -272,9 +266,7 @@ def test_card_alias_is_unique_after_normalization_and_cursor_is_scoped(client, s
     assert changed_filter.status_code == 422
 
 
-def test_credit_book_requires_limit_calendar_and_creates_cycle(
-    client, session, monkeypatch
-):
+def test_credit_book_requires_limit_calendar_and_creates_cycle(client, session, monkeypatch):
     monkeypatch.setattr(card_service, "_today", lambda _session, _user_id: date(2026, 2, 20))
     _, token = _make_user(session, "credit-book@example.com")
     institution_id = _institution(client, token)
@@ -302,15 +294,11 @@ def test_credit_book_requires_limit_calendar_and_creates_cycle(
 
 def test_expired_cycle_closes_and_next_month_is_materialized(client, session, monkeypatch):
     current = {"today": date(2026, 2, 20)}
-    monkeypatch.setattr(
-        card_service, "_today", lambda _session, _user_id: current["today"]
-    )
+    monkeypatch.setattr(card_service, "_today", lambda _session, _user_id: current["today"])
     _, token = _make_user(session, "cycle-rollover@example.com")
     institution_id = _institution(client, token)
     card_id = _card(client, token, institution_id)
-    book_id = _credit_book(
-        client, token, card_id, closing_day=31, due_day=31
-    ).json()["id"]
+    book_id = _credit_book(client, token, card_id, closing_day=31, due_day=31).json()["id"]
     current["today"] = date(2026, 3, 1)
     response = client.get(
         f"{_CARDS}/{card_id}/currency-books/{book_id}/cycles",
@@ -365,9 +353,7 @@ def test_only_first_open_cycle_can_be_adjusted(client, session, monkeypatch):
 def test_prepaid_book_has_currency_but_no_limit_calendar_or_cycles(client, session):
     _, token = _make_user(session, "prepaid-book@example.com")
     institution_id = _institution(client, token)
-    card_id = _card(
-        client, token, institution_id, alias="Prepago", card_type="prepaid"
-    )
+    card_id = _card(client, token, institution_id, alias="Prepago", card_type="prepaid")
     response = client.post(
         f"{_CARDS}/{card_id}/currency-books",
         json={"currency": "USD"},
@@ -397,9 +383,7 @@ def test_archive_restore_card_cascades_only_its_active_books(client, session):
     assert archived_books.status_code == 404
     restored = client.post(f"{_CARDS}/{card_id}/restore", headers=_auth(token))
     assert restored.status_code == 200
-    books = client.get(
-        f"{_CARDS}/{card_id}/currency-books", headers=_auth(token)
-    ).json()["items"]
+    books = client.get(f"{_CARDS}/{card_id}/currency-books", headers=_auth(token)).json()["items"]
     assert books[0]["id"] == book_id
     assert books[0]["archived_at"] is None
 
@@ -420,17 +404,13 @@ def test_card_resources_do_not_leak_between_users(client, session):
     )
 
 
-def test_card_book_and_cycle_mutations_are_audited_without_secrets(
-    client, session, monkeypatch
-):
+def test_card_book_and_cycle_mutations_are_audited_without_secrets(client, session, monkeypatch):
     monkeypatch.setattr(card_service, "_today", lambda _session, _user_id: date(2026, 9, 15))
     user, token = _make_user(session, "card-audit@example.com")
     institution_id = _institution(client, token)
     card_id = _card(client, token, institution_id)
     book_id = _credit_book(client, token, card_id).json()["id"]
-    client.patch(
-        f"{_CARDS}/{card_id}", json={"alias": "Visa auditada"}, headers=_auth(token)
-    )
+    client.patch(f"{_CARDS}/{card_id}", json={"alias": "Visa auditada"}, headers=_auth(token))
     client.patch(
         f"{_CARDS}/{card_id}/currency-books/{book_id}",
         json={"credit_limit": "600000"},

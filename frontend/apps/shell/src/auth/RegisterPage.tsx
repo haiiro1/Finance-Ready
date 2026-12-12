@@ -74,8 +74,7 @@ export function RegisterPage() {
 
             <div className="mb-3.75">
               <label htmlFor="full_name" className="mb-1.75 block text-xs font-bold">
-                Nombre{' '}
-                <span className="font-normal text-muted-foreground">(opcional)</span>
+                Nombre <span className="font-normal text-muted-foreground">(opcional)</span>
               </label>
               <Input
                 id="full_name"
@@ -215,15 +214,7 @@ function OnboardingPanel() {
   );
 }
 
-function OnboardingRow({
-  step,
-  label,
-  desc,
-}: {
-  step: string;
-  label: string;
-  desc: string;
-}) {
+function OnboardingRow({ step, label, desc }: { step: string; label: string; desc: string }) {
   return (
     <div className="flex items-center gap-4 py-3">
       <span className="shrink-0 rounded-full bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-700 dark:bg-teal-900/30 dark:text-teal-400">

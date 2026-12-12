@@ -34,21 +34,19 @@ const calls = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe.each(Object.entries(calls))('%s API errors', (name, call) => {
+describe.each(Object.entries(calls))('%s API errors', (_name, call) => {
   test('domain error keeps code, message and field', async () => {
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          json(409, {
-            detail: {
-              code: 'idempotency_conflict',
-              message: 'Ya enviada',
-              field: 'idempotency_key',
-            },
-          }),
-        ),
+      vi.fn().mockResolvedValue(
+        json(409, {
+          detail: {
+            code: 'idempotency_conflict',
+            message: 'Ya enviada',
+            field: 'idempotency_key',
+          },
+        }),
+      ),
     );
     await expect(call()).rejects.toEqual({
       status: 409,
@@ -67,13 +65,11 @@ describe.each(Object.entries(calls))('%s API errors', (name, call) => {
           json(422, { detail: [{ loc: ['body', 'amount'], msg: 'Invalid decimal' }] }),
         ),
     );
-    // Known gap recorded in HU-0014: categoriesApi drops `field` on 422 lists.
-    const field = name === 'categories' ? null : 'amount';
     await expect(call()).rejects.toMatchObject({
       status: 422,
       code: 'validation_error',
       message: 'Invalid decimal',
-      field,
+      field: 'amount',
     });
   });
 
@@ -102,4 +98,26 @@ test('amounts are sent as the same decimal strings', async () => {
   await calls.transactions();
   const body = JSON.parse(fetchMock.mock.calls[0][1].body as string) as { amount: unknown };
   expect(body.amount).toBe('10.50');
+});
+
+test('a new movement can carry an idempotency key', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(json(201, {}));
+  vi.stubGlobal('fetch', fetchMock);
+  await createManualFinancialEvent(
+    't',
+    {
+      kind: 'manual_income',
+      account_id: 1,
+      category_id: 1,
+      amount: '5',
+      currency: 'CLP',
+      occurred_on: '2026-12-12',
+      description: 'x',
+    },
+    'key-1',
+  );
+  const body = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+    idempotency_key: unknown;
+  };
+  expect(body.idempotency_key).toBe('key-1');
 });

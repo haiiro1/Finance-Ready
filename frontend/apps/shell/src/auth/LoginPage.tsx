@@ -140,7 +140,10 @@ export function LoginPage() {
 
             <div className="mb-4.5 mt-1.5 flex items-center justify-between gap-3 text-xs">
               <label className="flex cursor-pointer select-none items-center gap-2 text-muted-foreground">
-                <input type="checkbox" className="h-3.75 w-3.75 cursor-pointer accent-teal-600 dark:scheme-dark" />
+                <input
+                  type="checkbox"
+                  className="h-3.75 w-3.75 cursor-pointer accent-teal-600 dark:scheme-dark"
+                />
                 Recordarme
               </label>
               <Link

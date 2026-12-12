@@ -39,8 +39,6 @@ def downgrade() -> None:
         sa.UniqueConstraint(
             "provider", "provider_subject", name="uq_user_identities_provider_subject"
         ),
-        sa.UniqueConstraint(
-            "user_id", "provider", name="uq_user_identities_user_provider"
-        ),
+        sa.UniqueConstraint("user_id", "provider", name="uq_user_identities_user_provider"),
     )
     op.create_index("ix_user_identities_user_id", "user_identities", ["user_id"])

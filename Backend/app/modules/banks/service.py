@@ -255,9 +255,7 @@ def list_institutions(
     )
 
 
-def get_institution(
-    session: Session, user_id: int, institution_id: int
-) -> InstitutionResponse:
+def get_institution(session: Session, user_id: int, institution_id: int) -> InstitutionResponse:
     return _institution_response(_active_institution(session, user_id, institution_id))
 
 
@@ -341,9 +339,7 @@ def archive_institution(session: Session, user_id: int, institution_id: int) -> 
     session.commit()
 
 
-def restore_institution(
-    session: Session, user_id: int, institution_id: int
-) -> InstitutionResponse:
+def restore_institution(session: Session, user_id: int, institution_id: int) -> InstitutionResponse:
     institution = session.exec(
         select(FinancialInstitution).where(
             FinancialInstitution.id == institution_id,
@@ -410,9 +406,7 @@ def _validate_related_institution(
         raise InstitutionArchivedError()
 
 
-def create_account(
-    session: Session, user_id: int, data: AccountCreate
-) -> AccountResponse:
+def create_account(session: Session, user_id: int, data: AccountCreate) -> AccountResponse:
     _validate_related_institution(session, user_id, data.institution_id)
     account = FinancialAccount(
         user_id=user_id,
@@ -530,9 +524,7 @@ def update_account(
     account = _active_account(session, user_id, account_id)
     before = _account_snapshot(account)
     institution_id = (
-        data.institution_id
-        if "institution_id" in data.model_fields_set
-        else account.institution_id
+        data.institution_id if "institution_id" in data.model_fields_set else account.institution_id
     )
     kind = data.kind.value if data.kind is not None else account.kind
     currency = data.currency.value if data.currency is not None else account.currency
@@ -617,9 +609,7 @@ def archive_account(session: Session, user_id: int, account_id: int) -> None:
     session.commit()
 
 
-def restore_account(
-    session: Session, user_id: int, account_id: int
-) -> AccountResponse:
+def restore_account(session: Session, user_id: int, account_id: int) -> AccountResponse:
     account = session.exec(
         select(FinancialAccount).where(
             FinancialAccount.id == account_id,

@@ -38,21 +38,20 @@ from app.modules.cards.service import (
     LinkedAccountNotFoundError,
 )
 from app.modules.settings.dependencies import get_financial_user
+from app.modules.transactions import operational
 from app.modules.transactions import operations as transaction_operations
 from app.modules.transactions.ledger import (
     EventStateError,
     IdempotencyConflictError,
     InvalidEventValueError,
 )
+from app.modules.transactions.read_schemas import CardObligation
 from app.modules.transactions.schemas import (
-    CardPaymentCreate,
     CardCashAdvanceCreate,
+    CardPaymentCreate,
     CardPurchaseCreate,
     EventResponse,
 )
-
-from app.modules.transactions import operational
-from app.modules.transactions.read_schemas import CardObligation
 
 router = APIRouter()
 
@@ -70,8 +69,13 @@ def get_card_obligation(
 ) -> CardObligation:
     response.headers["Cache-Control"] = "no-store"
     return operational.card_obligation(
-        session, current_user.id, card_id, book_id,
-        operational.resolve_cutoff(session, current_user.id, cutoff), cycle_id, include_archived,
+        session,
+        current_user.id,
+        card_id,
+        book_id,
+        operational.resolve_cutoff(session, current_user.id, cutoff),
+        cycle_id,
+        include_archived,
     )
 
 
@@ -281,16 +285,12 @@ def list_currency_books(
     session: Session = Depends(get_session),
 ) -> CurrencyBookListResponse:
     try:
-        return service.list_currency_books(
-            session, current_user.id, card_id, include_archived
-        )
+        return service.list_currency_books(session, current_user.id, card_id, include_archived)
     except CardNotFoundError:
         _domain_error("card_not_found", "Card not found", http_status=404)
 
 
-@router.patch(
-    "/{card_id}/currency-books/{book_id}", response_model=CurrencyBookResponse
-)
+@router.patch("/{card_id}/currency-books/{book_id}", response_model=CurrencyBookResponse)
 def update_currency_book(
     card_id: int,
     book_id: int,
@@ -299,9 +299,7 @@ def update_currency_book(
     session: Session = Depends(get_session),
 ) -> CurrencyBookResponse:
     try:
-        return service.update_currency_book(
-            session, current_user.id, card_id, book_id, data
-        )
+        return service.update_currency_book(session, current_user.id, card_id, book_id, data)
     except CardNotFoundError:
         _domain_error("card_not_found", "Card not found", http_status=404)
     except CurrencyBookNotFoundError:
@@ -310,9 +308,7 @@ def update_currency_book(
         _domain_error(exc.code, exc.message, exc.field, 422)
 
 
-@router.delete(
-    "/{card_id}/currency-books/{book_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{card_id}/currency-books/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
 def archive_currency_book(
     card_id: int,
     book_id: int,
@@ -396,9 +392,7 @@ def get_billing_cycle(
     session: Session = Depends(get_session),
 ) -> BillingCycleResponse:
     try:
-        return service.get_billing_cycle(
-            session, current_user.id, card_id, book_id, cycle_id
-        )
+        return service.get_billing_cycle(session, current_user.id, card_id, book_id, cycle_id)
     except CardNotFoundError:
         _domain_error("card_not_found", "Card not found", http_status=404)
     except CurrencyBookNotFoundError:
@@ -450,9 +444,7 @@ def create_purchase(
     session: Session = Depends(get_session),
 ) -> EventResponse:
     try:
-        return transaction_operations.create_card_purchase(
-            session, current_user.id, card_id, data
-        )
+        return transaction_operations.create_card_purchase(session, current_user.id, card_id, data)
     except (
         InvalidEventValueError,
         EventStateError,
@@ -506,4 +498,3 @@ def pay_billing_cycle(
         IdempotencyConflictError,
     ) as exc:
         _raise_transaction_error(exc)
-

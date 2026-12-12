@@ -49,11 +49,16 @@ def main() -> None:
         if not args.watch:
             raise SystemExit(0 if ok else 1)
         temporary = HEALTH_FILE.with_suffix(".tmp")
-        temporary.write_text(json.dumps({
-            "ok": ok,
-            "completed_at": time.time(),
-            "max_age": args.interval_seconds * 2,
-        }), encoding="utf-8")
+        temporary.write_text(
+            json.dumps(
+                {
+                    "ok": ok,
+                    "completed_at": time.time(),
+                    "max_age": args.interval_seconds * 2,
+                }
+            ),
+            encoding="utf-8",
+        )
         temporary.replace(HEALTH_FILE)
         time.sleep(args.interval_seconds)
 

@@ -1,7 +1,4 @@
-import type {
-  FinancialPreferences,
-  FinancialPreferencesUpdate,
-} from '@finance-ready/shared-types';
+import type { FinancialPreferences, FinancialPreferencesUpdate } from '@finance-ready/shared-types';
 import { appConfig } from '../config';
 
 export type SettingsApiError = {
@@ -11,13 +8,14 @@ export type SettingsApiError = {
 };
 
 function parseError(status: number, body: unknown): SettingsApiError {
-  const fallback = status === 401
-    ? 'Tu sesión expiró. Inicia sesión nuevamente.'
-    : status === 403
-      ? 'No tienes permiso para editar estas preferencias.'
-      : status === 422
-        ? 'Revisa las preferencias ingresadas.'
-        : 'No se pudieron obtener o guardar las preferencias. Intenta nuevamente.';
+  const fallback =
+    status === 401
+      ? 'Tu sesión expiró. Inicia sesión nuevamente.'
+      : status === 403
+        ? 'No tienes permiso para editar estas preferencias.'
+        : status === 422
+          ? 'Revisa las preferencias ingresadas.'
+          : 'No se pudieron obtener o guardar las preferencias. Intenta nuevamente.';
   const error: SettingsApiError = { status, message: fallback, field: null };
   if (!body || typeof body !== 'object' || !('detail' in body)) return error;
   const { detail } = body;
@@ -70,7 +68,11 @@ async function request(
     typeof preferences.timezone !== 'string' ||
     typeof preferences.locale !== 'string'
   ) {
-    throw { status: response.status, message: 'El servidor no devolvió preferencias válidas.', field: null } satisfies SettingsApiError;
+    throw {
+      status: response.status,
+      message: 'El servidor no devolvió preferencias válidas.',
+      field: null,
+    } satisfies SettingsApiError;
   }
   return preferences as FinancialPreferences;
 }

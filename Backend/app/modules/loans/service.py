@@ -125,9 +125,7 @@ def _counterparty_response(item: FinancialCounterparty) -> CounterpartyResponse:
     )
 
 
-def _loan_outstanding_principal(
-    session: Session, user_id: int, loan_id: int
-) -> Decimal:
+def _loan_outstanding_principal(session: Session, user_id: int, loan_id: int) -> Decimal:
     postings = session.exec(
         select(LoanPosting)
         .join(FinancialEvent)
@@ -139,9 +137,7 @@ def _loan_outstanding_principal(
     ).all()
     return sum(
         (
-            item.principal_amount
-            if item.direction == "increase"
-            else -item.principal_amount
+            item.principal_amount if item.direction == "increase" else -item.principal_amount
             for item in postings
         ),
         Decimal("0"),
@@ -178,11 +174,7 @@ def _loan_response(
         ).first()
     else:
         paid_installment_count, next_item = installment_summary
-    next_item = (
-        next_item
-        if loan.status == "active" and loan.archived_at is None
-        else None
-    )
+    next_item = next_item if loan.status == "active" and loan.archived_at is None else None
     is_overdue = bool(
         next_item is not None
         and next_item.due_on is not None
@@ -682,9 +674,7 @@ def list_loans(
     if not include_archived:
         conditions.append(LoanObligation.archived_at.is_(None))
     if cursor:
-        position = decode_cursor(
-            cursor, resource="loans", user_id=user_id, filters=filters
-        )
+        position = decode_cursor(cursor, resource="loans", user_id=user_id, filters=filters)
         if position is None:
             raise InvalidCursorError()
         started_text, record_id = position
@@ -812,9 +802,7 @@ def _merged_loan_data(loan: LoanObligation, data: LoanUpdate) -> LoanCreate:
             data.principal if data.principal is not None else loan.principal
         ),
         "amortization_method": (
-            data.amortization_method.value
-            if data.amortization_method
-            else loan.amortization_method
+            data.amortization_method.value if data.amortization_method else loan.amortization_method
         ),
         "rate": _decimal_string(data.rate if data.rate is not None else loan.rate),
         "rate_period": (
@@ -832,28 +820,20 @@ def _merged_loan_data(loan: LoanObligation, data: LoanUpdate) -> LoanCreate:
             else _decimal_string(loan.cae)
         ),
         "installment_count": (
-            data.installment_count
-            if data.installment_count is not None
-            else loan.installment_count
+            data.installment_count if data.installment_count is not None else loan.installment_count
         ),
         "started_on": data.started_on or loan.started_on,
         "first_due_on": (
-            data.first_due_on
-            if "first_due_on" in data.model_fields_set
-            else loan.first_due_on
+            data.first_due_on if "first_due_on" in data.model_fields_set else loan.first_due_on
         ),
         "insurance_amount": _decimal_string(
-            data.insurance_amount
-            if data.insurance_amount is not None
-            else loan.insurance_amount
+            data.insurance_amount if data.insurance_amount is not None else loan.insurance_amount
         ),
         "fee_amount": _decimal_string(
             data.fee_amount if data.fee_amount is not None else loan.fee_amount
         ),
         "other_cost_amount": _decimal_string(
-            data.other_cost_amount
-            if data.other_cost_amount is not None
-            else loan.other_cost_amount
+            data.other_cost_amount if data.other_cost_amount is not None else loan.other_cost_amount
         ),
     }
     try:
@@ -862,9 +842,7 @@ def _merged_loan_data(loan: LoanObligation, data: LoanUpdate) -> LoanCreate:
         raise InvalidLoanValueError("invalid_loan_contract", str(exc)) from None
 
 
-def update_loan(
-    session: Session, user_id: int, loan_id: int, data: LoanUpdate
-) -> LoanResponse:
+def update_loan(session: Session, user_id: int, loan_id: int, data: LoanUpdate) -> LoanResponse:
     loan = _active_loan(session, user_id, loan_id)
     if loan.status != "draft":
         raise LoanStateError(
@@ -939,9 +917,7 @@ def activate_loan(session: Session, user_id: int, loan_id: int) -> LoanResponse:
         select(LoanInstallment.id).where(LoanInstallment.loan_id == loan.id)
     ).first()
     if existing is not None:
-        raise LoanStateError(
-            "loan_installments_exist", "Draft obligation already has installments"
-        )
+        raise LoanStateError("loan_installments_exist", "Draft obligation already has installments")
     try:
         schedule = build_schedule(_terms(loan))
     except ValueError as exc:
@@ -1052,9 +1028,7 @@ def preview_prepayment(
 ) -> PrepaymentPreviewResponse:
     loan = _active_loan(session, user_id, loan_id)
     if loan.status != "active":
-        raise LoanStateError(
-            "loan_not_active", "Prepayment preview requires an active obligation"
-        )
+        raise LoanStateError("loan_not_active", "Prepayment preview requires an active obligation")
     if loan.first_due_on is None:
         raise LoanStateError(
             "loan_without_schedule",
@@ -1062,9 +1036,7 @@ def preview_prepayment(
         )
     try:
         validate_money_scale(loan.currency, data.prepayment_amount, "prepayment_amount")
-        validate_money_scale(
-            loan.currency, data.prepayment_fee_amount, "prepayment_fee_amount"
-        )
+        validate_money_scale(loan.currency, data.prepayment_fee_amount, "prepayment_fee_amount")
     except ValueError as exc:
         raise InvalidLoanValueError(
             "invalid_currency_scale", str(exc), "prepayment_amount"
@@ -1143,8 +1115,7 @@ def preview_prepayment(
                 projected = build_schedule(terms)
             else:
                 original_base_payment = (
-                    installments[sequence].principal_amount
-                    + installments[sequence].interest_amount
+                    installments[sequence].principal_amount + installments[sequence].interest_amount
                 )
                 projected = build_schedule(
                     terms,
@@ -1153,9 +1124,7 @@ def preview_prepayment(
                 )
         except ValueError as exc:
             raise InvalidLoanValueError("invalid_prepayment_schedule", str(exc)) from None
-    estimated_cash = (
-        data.prepayment_amount + accrued_interest + data.prepayment_fee_amount
-    )
+    estimated_cash = data.prepayment_amount + accrued_interest + data.prepayment_fee_amount
     percentage = data.prepayment_amount / remaining_before
     consent_note = (
         " A prepayment below 20% of the outstanding principal may require creditor consent."
@@ -1172,9 +1141,7 @@ def preview_prepayment(
         prepayment_fee_amount=_decimal_string(data.prepayment_fee_amount),
         estimated_cash_required=_decimal_string(estimated_cash),
         remaining_principal_after=_decimal_string(remaining_after),
-        installments=[
-            _installment_response(item, sequence_offset=sequence) for item in projected
-        ],
+        installments=[_installment_response(item, sequence_offset=sequence) for item in projected],
         assumption="Chilean 30/360 estimate using the selected scheduled-payment boundary.",
         disclaimer=(
             "This simulation does not mutate the obligation and does not replace the "
@@ -1198,9 +1165,7 @@ def cancel_loan(session: Session, user_id: int, loan_id: int) -> LoanResponse:
         ).all()
     )
     if any(item.paid_amount > 0 for item in installments):
-        raise LoanStateError(
-            "loan_has_payments", "An obligation with payments cannot be cancelled"
-        )
+        raise LoanStateError("loan_has_payments", "An obligation with payments cannot be cancelled")
     before = _loan_snapshot(loan)
     now = datetime.now(timezone.utc)
     loan.status = "cancelled"

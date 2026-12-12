@@ -4,13 +4,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete
 from sqlmodel import Session
+from test_operational_readings import book, event, today, user
 
 from app.database.models import User
 from app.database.session import engine
 from app.modules.auth.account_deletion import _USER_OWNED_DELETE_ORDER
 from app.modules.transactions import operational
 from app.modules.transactions.models import CardPosting
-from test_operational_readings import book, event, today, user
 
 
 @pytest.mark.postgresql
@@ -31,10 +31,17 @@ def test_dashboard_uses_one_snapshot_across_blocks(monkeypatch):
             with Session(engine) as writer:
                 owner = writer.get(User, user_id)
                 movement = event(writer, owner, "card_purchase", day=today())
-                writer.add(CardPosting(
-                    user_id=user_id, event_id=movement.id, card_currency_book_id=book_id,
-                    billing_cycle_id=cycle_id, direction="increase", amount=Decimal("25"), currency="CLP",
-                ))
+                writer.add(
+                    CardPosting(
+                        user_id=user_id,
+                        event_id=movement.id,
+                        card_currency_book_id=book_id,
+                        billing_cycle_id=cycle_id,
+                        direction="increase",
+                        amount=Decimal("25"),
+                        currency="CLP",
+                    )
+                )
                 writer.commit()
             injected = True
         return result

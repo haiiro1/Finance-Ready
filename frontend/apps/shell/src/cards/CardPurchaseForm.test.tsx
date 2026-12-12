@@ -8,7 +8,8 @@ import type {
   FinancialEvent,
 } from '@finance-ready/shared-types';
 import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
-import { CardPurchaseForm, type CreditBookOption } from './CardPurchaseForm';
+import { CardPurchaseForm } from './CardPurchaseForm';
+import type { CreditBookOption } from './creditBooks';
 import { createCardPurchase, listAllBillingCycles } from './cardsApi';
 
 // Stable like the real AuthProvider: a new logout per render would re-run the load effects forever.

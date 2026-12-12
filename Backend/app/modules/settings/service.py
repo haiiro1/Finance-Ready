@@ -81,14 +81,10 @@ def _provision_once(session: Session, user_id: int) -> FinancialPreferences:
         session.add(preferences)
 
     existing_categories = list(
-        session.exec(
-            select(FinancialCategory).where(FinancialCategory.user_id == user_id)
-        ).all()
+        session.exec(select(FinancialCategory).where(FinancialCategory.user_id == user_id)).all()
     )
     by_seed_key = {
-        category.seed_key: category
-        for category in existing_categories
-        if category.seed_key
+        category.seed_key: category for category in existing_categories if category.seed_key
     }
     by_identity = {
         (category.type, category.normalized_name): category for category in existing_categories
@@ -161,9 +157,7 @@ def ensure_financial_defaults(session: Session, user_id: int) -> FinancialPrefer
     raise RuntimeError("Financial defaults could not be provisioned")
 
 
-def get_financial_preferences(
-    session: Session, user_id: int
-) -> FinancialPreferencesResponse:
+def get_financial_preferences(session: Session, user_id: int) -> FinancialPreferencesResponse:
     preferences = session.exec(
         select(FinancialPreferences).where(FinancialPreferences.user_id == user_id)
     ).one()

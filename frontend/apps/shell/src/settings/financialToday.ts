@@ -3,7 +3,12 @@ import { getFinancialPreferences } from './settingsApi';
 
 /** ISO date (YYYY-MM-DD) of `now` in `timeZone`; the browser's zone when none is given. */
 export function todayIn(timeZone?: string, now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
 }
 
 /** Today in the user's financial timezone, so "vencido" and default dates follow it and not the browser. */

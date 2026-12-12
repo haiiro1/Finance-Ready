@@ -20,7 +20,8 @@ def test_concurrent_close_refreshes_previously_loaded_user():
     loaded = Event()
     first_committed = Event()
     request = AccountDeletionRequest(
-        current_password="Pass1234", confirmation=f"ELIMINAR {email}",
+        current_password="Pass1234",
+        confirmation=f"ELIMINAR {email}",
     )
     with Session(engine) as setup:
         user = User(email=email, hashed_password=hash_password("Pass1234"), email_verified=True)

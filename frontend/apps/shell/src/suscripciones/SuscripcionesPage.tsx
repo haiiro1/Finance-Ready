@@ -3,11 +3,7 @@ import type { SVGProps } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { CurrencyCode } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
-import {
-  formatMoneyInput,
-  normalizeMoneyInput,
-  reformatMoneyInput,
-} from '../transactions/money';
+import { formatMoneyInput, normalizeMoneyInput, reformatMoneyInput } from '../transactions/money';
 import {
   DEMO_METRICS,
   DEMO_SUBSCRIPTIONS,
@@ -116,7 +112,9 @@ export function SuscripcionesPage() {
         {TABS.map(({ id, label }) => (
           <button
             key={id}
-            ref={(el) => { if (el) tabRefs.current[id] = el; }}
+            ref={(el) => {
+              if (el) tabRefs.current[id] = el;
+            }}
             role="tab"
             id={`tab-sus-${id}`}
             aria-selected={activeTab === id}
@@ -137,27 +135,57 @@ export function SuscripcionesPage() {
       </div>
 
       {/* Panels */}
-      <div id="panel-sus-overview" role="tabpanel" aria-labelledby="tab-sus-overview" hidden={activeTab !== 'overview'}>
+      <div
+        id="panel-sus-overview"
+        role="tabpanel"
+        aria-labelledby="tab-sus-overview"
+        hidden={activeTab !== 'overview'}
+      >
         <OverviewPanel onNewSubscription={() => setModalOpen(true)} />
       </div>
 
-      <div id="panel-sus-recurrences" role="tabpanel" aria-labelledby="tab-sus-recurrences" hidden={activeTab !== 'recurrences'}>
+      <div
+        id="panel-sus-recurrences"
+        role="tabpanel"
+        aria-labelledby="tab-sus-recurrences"
+        hidden={activeTab !== 'recurrences'}
+      >
         <RecurrencesPanel />
       </div>
 
-      <div id="panel-sus-renewals" role="tabpanel" aria-labelledby="tab-sus-renewals" hidden={activeTab !== 'renewals'}>
+      <div
+        id="panel-sus-renewals"
+        role="tabpanel"
+        aria-labelledby="tab-sus-renewals"
+        hidden={activeTab !== 'renewals'}
+      >
         <RenewalsPanel />
       </div>
 
-      <div id="panel-sus-participants" role="tabpanel" aria-labelledby="tab-sus-participants" hidden={activeTab !== 'participants'}>
+      <div
+        id="panel-sus-participants"
+        role="tabpanel"
+        aria-labelledby="tab-sus-participants"
+        hidden={activeTab !== 'participants'}
+      >
         <ParticipantsPanel />
       </div>
 
-      <div id="panel-sus-shared" role="tabpanel" aria-labelledby="tab-sus-shared" hidden={activeTab !== 'shared'}>
+      <div
+        id="panel-sus-shared"
+        role="tabpanel"
+        aria-labelledby="tab-sus-shared"
+        hidden={activeTab !== 'shared'}
+      >
         <SharedPaymentsPanel />
       </div>
 
-      <div id="panel-sus-empty" role="tabpanel" aria-labelledby="tab-sus-empty" hidden={activeTab !== 'empty'}>
+      <div
+        id="panel-sus-empty"
+        role="tabpanel"
+        aria-labelledby="tab-sus-empty"
+        hidden={activeTab !== 'empty'}
+      >
         <EmptyStatePanel onNewSubscription={() => setModalOpen(true)} />
       </div>
 
@@ -203,9 +231,7 @@ function OverviewPanel({ onNewSubscription }: { onNewSubscription: () => void })
         <Card className="p-4 lg:p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-foreground">Próximas renovaciones</h3>
-            <span className="text-xs text-muted-foreground">
-              3 de {DEMO_RENEWALS.length}
-            </span>
+            <span className="text-xs text-muted-foreground">3 de {DEMO_RENEWALS.length}</span>
           </div>
           <div className="flex flex-col gap-3">
             {upcomingRenewals.map((r) => (
@@ -228,18 +254,25 @@ function RecurrencesPanel() {
           <table className="w-full min-w-[700px] text-sm">
             <thead>
               <tr className="border-b bg-muted/40">
-                {['Servicio', 'Frecuencia', 'Monto', 'Pagador', 'Participantes', 'Próxima fecha', 'Estado', 'Acción'].map(
-                  (h, i) => (
-                    <th
-                      key={h}
-                      className={`px-4 py-3 text-xs font-bold text-muted-foreground ${
-                        i === 2 ? 'text-right' : i === 4 ? 'text-center' : 'text-left'
-                      }`}
-                    >
-                      {h}
-                    </th>
-                  ),
-                )}
+                {[
+                  'Servicio',
+                  'Frecuencia',
+                  'Monto',
+                  'Pagador',
+                  'Participantes',
+                  'Próxima fecha',
+                  'Estado',
+                  'Acción',
+                ].map((h, i) => (
+                  <th
+                    key={h}
+                    className={`px-4 py-3 text-xs font-bold text-muted-foreground ${
+                      i === 2 ? 'text-right' : i === 4 ? 'text-center' : 'text-left'
+                    }`}
+                  >
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -252,7 +285,8 @@ function RecurrencesPanel() {
       </Card>
 
       <InfoNote>
-        Una suscripción pausada conserva su configuración pero no genera nuevas obligaciones. Una cancelada cierra el ciclo.
+        Una suscripción pausada conserva su configuración pero no genera nuevas obligaciones. Una
+        cancelada cierra el ciclo.
       </InfoNote>
     </div>
   );
@@ -286,7 +320,8 @@ function RenewalsPanel() {
       </div>
 
       <InfoNote>
-        La renovación con el proveedor y el cobro a participantes son eventos distintos. Un pago de participante solo cambia a Pagado con evidencia o confirmación real.
+        La renovación con el proveedor y el cobro a participantes son eventos distintos. Un pago de
+        participante solo cambia a Pagado con evidencia o confirmación real.
       </InfoNote>
     </div>
   );
@@ -304,7 +339,8 @@ function ParticipantsPanel() {
       </div>
 
       <InfoNote>
-        Un pagador puede tener saldos por cobrar a otros participantes. El saldo refleja compromisos pendientes, no dinero disponible.
+        Un pagador puede tener saldos por cobrar a otros participantes. El saldo refleja compromisos
+        pendientes, no dinero disponible.
       </InfoNote>
     </div>
   );
@@ -379,7 +415,8 @@ function SharedPaymentsPanel() {
       </Card>
 
       <InfoNote>
-        Recordar y Ver comprobante estarán disponibles cuando exista integración real. Un pago no cambia a Pagado sin evidencia o confirmación funcional.
+        Recordar y Ver comprobante estarán disponibles cuando exista integración real. Un pago no
+        cambia a Pagado sin evidencia o confirmación funcional.
       </InfoNote>
     </div>
   );
@@ -517,9 +554,7 @@ function NuevaSuscripcionModal({ onClose }: { onClose: () => void }) {
                 value={currency}
                 onChange={(event) => {
                   const nextCurrency = event.target.value as CurrencyCode;
-                  setAmount((current) =>
-                    reformatMoneyInput(current, currency, nextCurrency),
-                  );
+                  setAmount((current) => reformatMoneyInput(current, currency, nextCurrency));
                   setCurrency(nextCurrency);
                 }}
                 className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -559,7 +594,10 @@ function NuevaSuscripcionModal({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="sus-participantes" className="text-xs font-bold text-popover-foreground">
+            <label
+              htmlFor="sus-participantes"
+              className="text-xs font-bold text-popover-foreground"
+            >
               Participantes
             </label>
             <select
@@ -607,7 +645,9 @@ function MetricCard({ metric }: { metric: DemoMetric }) {
   return (
     <Card className="p-4">
       <p className="text-sm font-semibold text-foreground">{metric.label}</p>
-      <p className={`mt-3 text-3xl font-bold tracking-tight ${metric.valueClass}`}>{metric.value}</p>
+      <p className={`mt-3 text-3xl font-bold tracking-tight ${metric.valueClass}`}>
+        {metric.value}
+      </p>
       <p className="mt-1.5 text-xs text-muted-foreground">{metric.sublabel}</p>
       {metric.note && <p className="mt-1 text-[10px] text-muted-foreground/70">{metric.note}</p>}
     </Card>
@@ -685,7 +725,9 @@ function RecurrenceRow({ rec, striped }: { rec: DemoRecurrence; striped: boolean
       <td className="px-4 py-3 text-muted-foreground">{frequencyLabel(rec.frequency)}</td>
       <td className="px-4 py-3 text-right font-semibold text-foreground">
         {rec.amount.display}
-        <span className="ml-1 text-xs font-normal text-muted-foreground">{rec.amount.currency}</span>
+        <span className="ml-1 text-xs font-normal text-muted-foreground">
+          {rec.amount.currency}
+        </span>
       </td>
       <td className="px-4 py-3 text-muted-foreground">{rec.payer}</td>
       <td className="px-4 py-3 text-center text-muted-foreground">{rec.participantCount}</td>
@@ -738,8 +780,12 @@ function ParticipantCard({ participant }: { participant: DemoParticipantSummary 
       </div>
 
       <div className="mt-4">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground/70">Saldo</p>
-        <p className={`mt-0.5 text-2xl font-bold tracking-tight ${balanceColor[participant.balanceStatus]}`}>
+        <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground/70">
+          Saldo
+        </p>
+        <p
+          className={`mt-0.5 text-2xl font-bold tracking-tight ${balanceColor[participant.balanceStatus]}`}
+        >
           {participant.balance.display}
           <span className="ml-1 text-sm font-normal text-muted-foreground">
             {participant.balance.currency}
@@ -770,7 +816,9 @@ function SharedPaymentRow({ payment, striped }: { payment: DemoSharedPayment; st
       <td className="px-4 py-3 text-muted-foreground">{payment.service}</td>
       <td className="px-4 py-3 text-right font-semibold text-foreground">
         {payment.amount.display}
-        <span className="ml-1 text-xs font-normal text-muted-foreground">{payment.amount.currency}</span>
+        <span className="ml-1 text-xs font-normal text-muted-foreground">
+          {payment.amount.currency}
+        </span>
       </td>
       <td className="px-4 py-3 text-muted-foreground">{payment.dueDateLabel}</td>
       <td className="px-4 py-3">
@@ -804,7 +852,9 @@ function SubscriptionStatusPill({ status }: { status: SubscriptionStatus }) {
     cancelada: 'Cancelada',
   };
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}>
+    <span
+      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}
+    >
       {labels[status]}
     </span>
   );
@@ -822,7 +872,9 @@ function PaymentStatusPill({ status }: { status: PaymentStatus }) {
     vencido: 'Vencido',
   };
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}>
+    <span
+      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}
+    >
       {labels[status]}
     </span>
   );
@@ -840,7 +892,9 @@ function RenewalTypePill({ type }: { type: RenewalType }) {
     confirmacion: 'Confirmación',
   };
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold whitespace-nowrap ${cfg[type]}`}>
+    <span
+      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold whitespace-nowrap ${cfg[type]}`}
+    >
       {labels[type]}
     </span>
   );
@@ -858,7 +912,9 @@ function BalanceStatusPill({ status }: { status: BalanceStatus }) {
     al_dia: 'Al día',
   };
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}>
+    <span
+      className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-bold ${cfg[status]}`}
+    >
       {labels[status]}
     </span>
   );
@@ -900,15 +956,32 @@ function frequencyLabel(f: Frequency): string {
 
 function XIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
     </svg>
   );
 }
 
 function InfoIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <circle cx="12" cy="12" r="10" />
       <path d="M12 16v-4" />
       <path d="M12 8h.01" />
@@ -918,7 +991,15 @@ function InfoIcon(props: SVGProps<SVGSVGElement>) {
 
 function SubscriptionIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0" />
       <path d="M12 8v4l3 3" />
     </svg>

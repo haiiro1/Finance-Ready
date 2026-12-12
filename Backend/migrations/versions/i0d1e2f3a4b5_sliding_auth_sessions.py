@@ -36,9 +36,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "auth_sessions",
-        sa.Column(
-            "previous_refresh_valid_until", sa.DateTime(timezone=True), nullable=True
-        ),
+        sa.Column("previous_refresh_valid_until", sa.DateTime(timezone=True), nullable=True),
     )
     op.add_column(
         "auth_sessions",
@@ -46,8 +44,7 @@ def upgrade() -> None:
     )
 
     op.execute(
-        "UPDATE auth_sessions SET absolute_expires_at = expires_at, "
-        "last_activity_at = created_at"
+        "UPDATE auth_sessions SET absolute_expires_at = expires_at, last_activity_at = created_at"
     )
     op.alter_column("auth_sessions", "absolute_expires_at", nullable=False)
     op.alter_column("auth_sessions", "last_activity_at", nullable=False)

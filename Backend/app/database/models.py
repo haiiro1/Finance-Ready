@@ -13,9 +13,7 @@ class EmailVerificationCode(SQLModel, table=True):
     code_hash: str = Field(index=True, unique=True, nullable=False)
     expires_at: datetime = Field(nullable=False)
     used_at: datetime | None = Field(default=None)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class PasswordRecoveryCode(SQLModel, table=True):
@@ -26,9 +24,7 @@ class PasswordRecoveryCode(SQLModel, table=True):
     code_hash: str = Field(index=True, unique=True, nullable=False)
     expires_at: datetime = Field(nullable=False)
     used_at: datetime | None = Field(default=None)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class AuthSession(SQLModel, table=True):
@@ -44,19 +40,11 @@ class AuthSession(SQLModel, table=True):
         ),
     )
 
-    id: str = Field(
-        default_factory=lambda: str(uuid4()), primary_key=True, max_length=36
-    )
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True, max_length=36)
     user_id: int = Field(foreign_key="users.id", nullable=False)
-    expires_at: datetime = Field(
-        sa_column=Column(DateTime(timezone=True), nullable=False)
-    )
-    absolute_expires_at: datetime = Field(
-        sa_column=Column(DateTime(timezone=True), nullable=False)
-    )
-    last_activity_at: datetime = Field(
-        sa_column=Column(DateTime(timezone=True), nullable=False)
-    )
+    expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    absolute_expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    last_activity_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     refresh_token_hash: str | None = Field(default=None, max_length=64)
     previous_refresh_token_hash: str | None = Field(default=None, max_length=64)
     previous_refresh_valid_until: datetime | None = Field(
@@ -76,9 +64,7 @@ class MigrationCheck(SQLModel, table=True):
     __tablename__ = "migration_checks"
 
     id: int | None = Field(default=None, primary_key=True)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class User(SQLModel, table=True):
@@ -105,9 +91,5 @@ class User(SQLModel, table=True):
     deletion_scheduled_for: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)

@@ -40,7 +40,9 @@ describe('canonicalMoney', () => {
 describe('formatMoney', () => {
   test('formats decimal strings without converting them to number', () => {
     expect(formatMoney('1250000', 'CLP')).toBe('$ 1.250.000');
-    expect(formatMoney('-86.40', 'USD')).toBe('− US$ 86,4');
+    expect(formatMoney('-86.40', 'USD')).toBe('− US$ 86,40');
+    expect(formatMoney('0.10', 'EUR')).toBe('EUR\u00a00,10');
+    expect(formatMoney('20.00', 'USD')).toBe('US$\u00a020');
     expect(formatMoney('999999999999999.99', 'EUR')).toBe('EUR 999.999.999.999.999,99');
   });
 });

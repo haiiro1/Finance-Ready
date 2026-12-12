@@ -211,9 +211,7 @@ def _active_card(session: Session, user_id: int, card_id: int) -> FinancialCard:
     return card
 
 
-def _owned_book(
-    session: Session, user_id: int, card_id: int, book_id: int
-) -> CardCurrencyBook:
+def _owned_book(session: Session, user_id: int, card_id: int, book_id: int) -> CardCurrencyBook:
     book = session.exec(
         select(CardCurrencyBook).where(
             CardCurrencyBook.id == book_id,
@@ -226,9 +224,7 @@ def _owned_book(
     return book
 
 
-def _active_book(
-    session: Session, user_id: int, card_id: int, book_id: int
-) -> CardCurrencyBook:
+def _active_book(session: Session, user_id: int, card_id: int, book_id: int) -> CardCurrencyBook:
     _active_card(session, user_id, card_id)
     book = _owned_book(session, user_id, card_id, book_id)
     if book.archived_at is not None:
@@ -373,9 +369,7 @@ def list_cards(
     if not include_archived:
         conditions.append(FinancialCard.archived_at.is_(None))
     if cursor:
-        position = decode_cursor(
-            cursor, resource="cards", user_id=user_id, filters=filters
-        )
+        position = decode_cursor(cursor, resource="cards", user_id=user_id, filters=filters)
         if position is None:
             raise InvalidCursorError()
         normalized_alias, card_id = position
@@ -419,15 +413,11 @@ def get_card(session: Session, user_id: int, card_id: int) -> CardResponse:
     return _card_response(_active_card(session, user_id, card_id))
 
 
-def update_card(
-    session: Session, user_id: int, card_id: int, data: CardUpdate
-) -> CardResponse:
+def update_card(session: Session, user_id: int, card_id: int, data: CardUpdate) -> CardResponse:
     card = _active_card(session, user_id, card_id)
     before = _card_snapshot(card)
     institution_id = (
-        data.institution_id
-        if "institution_id" in data.model_fields_set
-        else card.institution_id
+        data.institution_id if "institution_id" in data.model_fields_set else card.institution_id
     )
     card_type = data.type.value if data.type is not None else card.type
     linked_account_id = (
@@ -441,9 +431,7 @@ def update_card(
         else card.expiration_month
     )
     expiration_year = (
-        data.expiration_year
-        if "expiration_year" in data.model_fields_set
-        else card.expiration_year
+        data.expiration_year if "expiration_year" in data.model_fields_set else card.expiration_year
     )
     if card_type != card.type:
         has_book = session.exec(
@@ -452,9 +440,7 @@ def update_card(
         if has_book is not None:
             raise CardHasBooksError()
     _validate_expiration(expiration_month, expiration_year)
-    _validate_card_relations(
-        session, user_id, institution_id, card_type, linked_account_id
-    )
+    _validate_card_relations(session, user_id, institution_id, card_type, linked_account_id)
     card.institution_id = institution_id
     card.type = card_type
     card.linked_account_id = linked_account_id
@@ -738,9 +724,7 @@ def create_currency_book(
             "Debit cards cannot have currency books",
         )
     currency = data.currency.value
-    _validate_book_values(
-        card.type, currency, data.credit_limit, data.closing_day, data.due_day
-    )
+    _validate_book_values(card.type, currency, data.credit_limit, data.closing_day, data.due_day)
     book = CardCurrencyBook(
         user_id=user_id,
         card_id=card.id,
@@ -801,17 +785,11 @@ def update_currency_book(
     book = _active_book(session, user_id, card_id, book_id)
     before = _book_snapshot(book)
     credit_limit = (
-        data.credit_limit
-        if "credit_limit" in data.model_fields_set
-        else book.credit_limit
+        data.credit_limit if "credit_limit" in data.model_fields_set else book.credit_limit
     )
-    closing_day = (
-        data.closing_day if "closing_day" in data.model_fields_set else book.closing_day
-    )
+    closing_day = data.closing_day if "closing_day" in data.model_fields_set else book.closing_day
     due_day = data.due_day if "due_day" in data.model_fields_set else book.due_day
-    _validate_book_values(
-        book.book_type, book.currency, credit_limit, closing_day, due_day
-    )
+    _validate_book_values(book.book_type, book.currency, credit_limit, closing_day, due_day)
     book.credit_limit = credit_limit
     book.closing_day = closing_day
     book.due_day = due_day
@@ -831,9 +809,7 @@ def update_currency_book(
     return _book_response(book)
 
 
-def archive_currency_book(
-    session: Session, user_id: int, card_id: int, book_id: int
-) -> None:
+def archive_currency_book(session: Session, user_id: int, card_id: int, book_id: int) -> None:
     book = _active_book(session, user_id, card_id, book_id)
     before = _book_snapshot(book)
     now = datetime.now(timezone.utc)
@@ -998,18 +974,12 @@ def update_billing_cycle(
     if cycle.status != "open" or first_cycle_id != cycle.id:
         raise BillingCycleLockedError()
     period_start = (
-        data.period_start
-        if "period_start" in data.model_fields_set
-        else cycle.period_start
+        data.period_start if "period_start" in data.model_fields_set else cycle.period_start
     )
-    closing_on = (
-        data.closing_on if "closing_on" in data.model_fields_set else cycle.closing_on
-    )
+    closing_on = data.closing_on if "closing_on" in data.model_fields_set else cycle.closing_on
     due_on = data.due_on if "due_on" in data.model_fields_set else cycle.due_on
     if period_start is None or closing_on is None or due_on is None:
-        raise InvalidCardValueError(
-            "invalid_cycle_dates", "Cycle dates cannot be null"
-        )
+        raise InvalidCardValueError("invalid_cycle_dates", "Cycle dates cannot be null")
     if period_start > closing_on or due_on <= closing_on:
         raise InvalidCardValueError(
             "invalid_cycle_dates",

@@ -89,8 +89,7 @@ def upgrade() -> None:
             name="ck_financial_accounts_clp_scale",
         ),
         sa.CheckConstraint(
-            "currency = 'CLP' OR opening_amount * 100 = "
-            "CAST(opening_amount * 100 AS BIGINT)",
+            "currency = 'CLP' OR opening_amount * 100 = CAST(opening_amount * 100 AS BIGINT)",
             name="ck_financial_accounts_decimal_scale",
         ),
         sa.CheckConstraint(
