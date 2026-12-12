@@ -64,9 +64,7 @@ def _audit_snapshot(cat: FinancialCategory) -> dict[str, object]:
 
 
 def _sign(payload_json: str) -> str:
-    return hmac.new(
-        settings.secret_key.encode(), payload_json.encode(), hashlib.sha256
-    ).hexdigest()
+    return hmac.new(settings.secret_key.encode(), payload_json.encode(), hashlib.sha256).hexdigest()
 
 
 def _encode_cursor(

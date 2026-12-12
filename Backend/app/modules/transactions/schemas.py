@@ -594,8 +594,7 @@ class LoanPrepaymentCreate(SQLModel):
         if self.after_installment_sequence < 0:
             raise ValueError("after_installment_sequence cannot be negative")
         if (
-            self.accrued_interest_amount is not None
-            or self.prepayment_fee_amount is not None
+            self.accrued_interest_amount is not None or self.prepayment_fee_amount is not None
         ) and self.result_category_id is None:
             raise ValueError("prepayment costs require result_category_id")
         return self

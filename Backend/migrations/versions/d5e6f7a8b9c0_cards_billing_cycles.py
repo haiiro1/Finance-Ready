@@ -35,9 +35,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id", name="pk_financial_cards"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_financial_cards_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_financial_cards_user_id"),
         sa.ForeignKeyConstraint(
             ["institution_id"],
             ["financial_institutions.id"],
@@ -66,9 +64,7 @@ def upgrade() -> None:
             "(expiration_month BETWEEN 1 AND 12 AND expiration_year IS NOT NULL)",
             name="ck_financial_cards_expiration",
         ),
-        sa.UniqueConstraint(
-            "user_id", "normalized_alias", name="uq_financial_cards_user_alias"
-        ),
+        sa.UniqueConstraint("user_id", "normalized_alias", name="uq_financial_cards_user_alias"),
     )
     op.create_index(
         "ix_financial_cards_user_type_archived",
@@ -90,9 +86,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id", name="pk_card_currency_books"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_card_currency_books_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_card_currency_books_user_id"),
         sa.ForeignKeyConstraint(
             ["card_id"],
             ["financial_cards.id"],
@@ -156,9 +150,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_card_billing_cycles"),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_card_billing_cycles_user_id"
-        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_card_billing_cycles_user_id"),
         sa.ForeignKeyConstraint(
             ["card_currency_book_id"],
             ["card_currency_books.id"],
@@ -169,8 +161,7 @@ def upgrade() -> None:
             name="ck_card_billing_cycles_status",
         ),
         sa.CheckConstraint(
-            "period_start <= period_end AND period_end = closing_on "
-            "AND due_on > closing_on",
+            "period_start <= period_end AND period_end = closing_on AND due_on > closing_on",
             name="ck_card_billing_cycles_dates",
         ),
         sa.CheckConstraint(
@@ -207,7 +198,5 @@ def downgrade() -> None:
         table_name="card_currency_books",
     )
     op.drop_table("card_currency_books")
-    op.drop_index(
-        "ix_financial_cards_user_type_archived", table_name="financial_cards"
-    )
+    op.drop_index("ix_financial_cards_user_type_archived", table_name="financial_cards")
     op.drop_table("financial_cards")

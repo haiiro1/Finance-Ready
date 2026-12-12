@@ -23,8 +23,8 @@ from app.modules.auth.data_export import (
 )
 from app.modules.auth.dependencies import get_current_auth_session, get_current_user
 from app.modules.auth.schemas import (
-    AccountDeletionRequest,
     AccountDeletionPolicyResponse,
+    AccountDeletionRequest,
     AccountDeletionResponse,
     AuthResponse,
     EmailVerificationConfirmRequest,
@@ -122,11 +122,7 @@ def _clear_auth_cookies(response: Response) -> None:
 
 def _csrf_token(request: Request, header_token: str | None) -> str:
     cookie_token = request.cookies.get(settings.csrf_cookie_name)
-    if (
-        not cookie_token
-        or not header_token
-        or not hmac.compare_digest(cookie_token, header_token)
-    ):
+    if not cookie_token or not header_token or not hmac.compare_digest(cookie_token, header_token):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid CSRF token",
@@ -375,9 +371,7 @@ def revoke_other_sessions(
     return revoke_other_auth_sessions(user, auth_session, session)
 
 
-@router.post(
-    "/email-verification/confirm", response_model=EmailVerificationConfirmResponse
-)
+@router.post("/email-verification/confirm", response_model=EmailVerificationConfirmResponse)
 def email_verification_confirm(
     request: EmailVerificationConfirmRequest,
     session: Session = Depends(get_session),
@@ -388,9 +382,7 @@ def email_verification_confirm(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.post(
-    "/email-verification/resend", response_model=EmailVerificationResendResponse
-)
+@router.post("/email-verification/resend", response_model=EmailVerificationResendResponse)
 def email_verification_resend(
     request: EmailVerificationResendRequest,
     session: Session = Depends(get_session),

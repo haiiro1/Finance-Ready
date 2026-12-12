@@ -45,9 +45,7 @@ def upgrade() -> None:
             "boundary_sequence >= 0",
             name="ck_loan_schedule_revisions_boundary_nonnegative",
         ),
-        sa.UniqueConstraint(
-            "event_id", name="uq_loan_schedule_revisions_event"
-        ),
+        sa.UniqueConstraint("event_id", name="uq_loan_schedule_revisions_event"),
     )
     op.create_index(
         "ix_loan_schedule_revisions_user_loan_event",

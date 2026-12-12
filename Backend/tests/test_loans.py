@@ -66,9 +66,7 @@ def _institution(client: TestClient, token: str, name: str = "Banco Crédito") -
 
 
 def _counterparty(client: TestClient, token: str, alias: str = "Persona cercana") -> int:
-    response = client.post(
-        f"{_LOANS}/counterparties", json={"alias": alias}, headers=_auth(token)
-    )
+    response = client.post(f"{_LOANS}/counterparties", json={"alias": alias}, headers=_auth(token))
     assert response.status_code == 201
     return response.json()["id"]
 
@@ -230,17 +228,21 @@ def test_preview_does_not_persist_and_activation_is_idempotent(client, session):
         "3333",
         "3334",
     ]
-    assert session.exec(
-        select(func.count(LoanInstallment.id)).where(LoanInstallment.user_id == user.id)
-    ).one() == 0
-    assert client.post(f"{_LOANS}/{loan_id}/activate", headers=_auth(token)).status_code == 200
-    assert client.post(f"{_LOANS}/{loan_id}/activate", headers=_auth(token)).status_code == 200
-    assert session.exec(
-        select(func.count(LoanInstallment.id)).where(LoanInstallment.loan_id == loan_id)
-    ).one() == 3
-    locked = client.patch(
-        f"{_LOANS}/{loan_id}", json={"principal": "20000"}, headers=_auth(token)
+    assert (
+        session.exec(
+            select(func.count(LoanInstallment.id)).where(LoanInstallment.user_id == user.id)
+        ).one()
+        == 0
     )
+    assert client.post(f"{_LOANS}/{loan_id}/activate", headers=_auth(token)).status_code == 200
+    assert client.post(f"{_LOANS}/{loan_id}/activate", headers=_auth(token)).status_code == 200
+    assert (
+        session.exec(
+            select(func.count(LoanInstallment.id)).where(LoanInstallment.loan_id == loan_id)
+        ).one()
+        == 3
+    )
+    locked = client.patch(f"{_LOANS}/{loan_id}", json={"principal": "20000"}, headers=_auth(token))
     assert locked.status_code == 409
     assert locked.json()["detail"]["code"] == "loan_structure_locked"
 
@@ -253,9 +255,7 @@ def test_draft_patch_validates_the_complete_merged_contract(client, session):
         token,
         _loan_payload(name="Editable", counterparty_id=counterparty_id),
     ).json()["id"]
-    invalid = client.patch(
-        f"{_LOANS}/{loan_id}", json={"principal": "0"}, headers=_auth(token)
-    )
+    invalid = client.patch(f"{_LOANS}/{loan_id}", json={"principal": "0"}, headers=_auth(token))
     assert invalid.status_code == 422
     valid = client.patch(
         f"{_LOANS}/{loan_id}",
@@ -264,15 +264,11 @@ def test_draft_patch_validates_the_complete_merged_contract(client, session):
     )
     assert valid.status_code == 200
     assert valid.json()["principal"] == "12000"
-    preview = client.post(
-        f"{_LOANS}/{loan_id}/preview-schedule", headers=_auth(token)
-    ).json()
+    preview = client.post(f"{_LOANS}/{loan_id}/preview-schedule", headers=_auth(token)).json()
     assert len(preview["installments"]) == 4
 
 
-def test_fixed_payment_separates_components_and_cae_does_not_drive_schedule(
-    client, session
-):
+def test_fixed_payment_separates_components_and_cae_does_not_drive_schedule(client, session):
     _, token = _make_user(session, "fixed-payment@example.com")
     institution_id = _institution(client, token)
     payload = _loan_payload(
@@ -283,15 +279,11 @@ def test_fixed_payment_separates_components_and_cae_does_not_drive_schedule(
         rate_period="monthly",
         principal="100000",
     )
-    payload.update(
-        {"insurance_amount": "500", "fee_amount": "100", "other_cost_amount": "50"}
-    )
+    payload.update({"insurance_amount": "500", "fee_amount": "100", "other_cost_amount": "50"})
     loan = _create_loan(client, token, payload)
     assert loan.status_code == 201
     loan_id = loan.json()["id"]
-    preview = client.post(
-        f"{_LOANS}/{loan_id}/preview-schedule", headers=_auth(token)
-    ).json()
+    preview = client.post(f"{_LOANS}/{loan_id}/preview-schedule", headers=_auth(token)).json()
     first = preview["installments"][0]
     assert first["interest_amount"] == "1000"
     assert first["insurance_amount"] == "500"
@@ -301,9 +293,7 @@ def test_fixed_payment_separates_components_and_cae_does_not_drive_schedule(
     assert loan.json()["cae"] == "18.25"
 
 
-def test_overdue_is_derived_without_penalty_or_persisted_status(
-    client, session, monkeypatch
-):
+def test_overdue_is_derived_without_penalty_or_persisted_status(client, session, monkeypatch):
     monkeypatch.setattr(loan_service, "_today", lambda _session, _user_id: date(2028, 2, 1))
     _, token = _make_user(session, "overdue@example.com")
     counterparty_id = _counterparty(client, token)
@@ -313,9 +303,7 @@ def test_overdue_is_derived_without_penalty_or_persisted_status(
         _loan_payload(name="Deuda vencida", counterparty_id=counterparty_id),
     ).json()["id"]
     client.post(f"{_LOANS}/{loan_id}/activate", headers=_auth(token))
-    items = client.get(f"{_LOANS}/{loan_id}/installments", headers=_auth(token)).json()[
-        "items"
-    ]
+    items = client.get(f"{_LOANS}/{loan_id}/installments", headers=_auth(token)).json()["items"]
     assert items[0]["status"] == "overdue"
     persisted = session.exec(
         select(LoanInstallment).where(LoanInstallment.loan_id == loan_id)
@@ -407,9 +395,7 @@ def test_ownership_is_not_revealed_for_loans_and_references(client, session):
     assert foreign_reference.status_code == 404
     assert client.get(f"{_LOANS}/{loan_id}", headers=_auth(other_token)).status_code == 404
     assert (
-        client.post(
-            f"{_LOANS}/{loan_id}/preview-schedule", headers=_auth(other_token)
-        ).status_code
+        client.post(f"{_LOANS}/{loan_id}/preview-schedule", headers=_auth(other_token)).status_code
         == 404
     )
 
@@ -435,9 +421,7 @@ def test_active_loan_blocks_counterparty_archive(client, session):
         token,
         _loan_payload(name="Obligación vigente", counterparty_id=counterparty_id),
     )
-    response = client.delete(
-        f"{_LOANS}/counterparties/{counterparty_id}", headers=_auth(token)
-    )
+    response = client.delete(f"{_LOANS}/counterparties/{counterparty_id}", headers=_auth(token))
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "counterparty_has_active_loans"
 
@@ -459,9 +443,9 @@ def test_cancel_archive_restore_preserves_installment_history(client, session):
     assert client.delete(f"{_LOANS}/{loan_id}", headers=_auth(token)).status_code == 204
     restored = client.post(f"{_LOANS}/{loan_id}/restore", headers=_auth(token))
     assert restored.status_code == 200
-    installments = client.get(
-        f"{_LOANS}/{loan_id}/installments", headers=_auth(token)
-    ).json()["items"]
+    installments = client.get(f"{_LOANS}/{loan_id}/installments", headers=_auth(token)).json()[
+        "items"
+    ]
     assert len(installments) == 3
     assert all(item["status"] == "cancelled" for item in installments)
 

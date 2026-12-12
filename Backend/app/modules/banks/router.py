@@ -51,8 +51,11 @@ def get_account_position(
 ) -> AccountPosition:
     response.headers["Cache-Control"] = "no-store"
     return operational.account_position(
-        session, current_user.id, account_id,
-        operational.resolve_cutoff(session, current_user.id, cutoff), include_archived,
+        session,
+        current_user.id,
+        account_id,
+        operational.resolve_cutoff(session, current_user.id, cutoff),
+        include_archived,
     )
 
 

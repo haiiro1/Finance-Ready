@@ -126,9 +126,7 @@ def update_profile(
     user: User,
     session: Session,
 ) -> UserResponse:
-    locked_user = session.exec(
-        select(User).where(User.id == user.id).with_for_update()
-    ).first()
+    locked_user = session.exec(select(User).where(User.id == user.id).with_for_update()).first()
     if locked_user is None:
         raise InvalidSessionError("Invalid session")
 
@@ -151,16 +149,12 @@ def _create_auth_session(user: User, session: Session) -> SessionTokens:
         raise ValueError("Cannot create a session for an unpersisted user")
 
     # Share the user-row lock with password reset so session creation is serialized.
-    locked_user = session.exec(
-        select(User).where(User.id == user.id).with_for_update()
-    ).first()
+    locked_user = session.exec(select(User).where(User.id == user.id).with_for_update()).first()
     if locked_user is None:
         raise ValueError("Cannot create a session for a missing user")
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    absolute_expires_at = now + timedelta(
-        hours=settings.session_absolute_timeout_hours
-    )
+    absolute_expires_at = now + timedelta(hours=settings.session_absolute_timeout_hours)
     session_expires_at = min(
         now + timedelta(minutes=settings.session_idle_timeout_minutes),
         absolute_expires_at,
@@ -229,8 +223,7 @@ def _create_verification_code_record(user: User, session: Session) -> str:
         EmailVerificationCode(
             user_id=user.id,
             code_hash=hash_verification_code(plain_code),
-            expires_at=now
-            + timedelta(minutes=settings.email_verification_code_expire_minutes),
+            expires_at=now + timedelta(minutes=settings.email_verification_code_expire_minutes),
         )
     )
     session.commit()
@@ -287,7 +280,9 @@ def authenticate_user(
 ) -> User:
     # Keep the password check and session insert in the same reset-safe critical section.
     user = session.exec(
-        select(User).where(User.email == email).with_for_update()
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
     if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
@@ -295,9 +290,7 @@ def authenticate_user(
     if user.deletion_scheduled_for is not None:
         scheduled_for = _as_utc(user.deletion_scheduled_for)
         if scheduled_for <= datetime.now(timezone.utc):
-            raise AccountDeletionGraceExpiredError(
-                "Account deletion grace period has expired"
-            )
+            raise AccountDeletionGraceExpiredError("Account deletion grace period has expired")
         if not reactivate_account:
             raise AccountPendingDeletionError(scheduled_for)
         user.deletion_requested_at = None
@@ -312,9 +305,7 @@ def authenticate_user(
     return user
 
 
-def login_user(
-    request: UserLoginRequest, session: Session
-) -> tuple[AuthResponse, SessionTokens]:
+def login_user(request: UserLoginRequest, session: Session) -> tuple[AuthResponse, SessionTokens]:
     email = request.email.strip().lower()
     user = authenticate_user(
         email,
@@ -328,9 +319,7 @@ def login_user(
     return _auth_response(user, tokens), tokens
 
 
-_GENERIC_RECOVERY_MESSAGE = (
-    "If the account exists, password recovery instructions were generated."
-)
+_GENERIC_RECOVERY_MESSAGE = "If the account exists, password recovery instructions were generated."
 _INVALID_CODE_MESSAGE = "Invalid or expired recovery code."
 _GENERIC_VERIFICATION_MESSAGE = (
     "If the account exists, email verification instructions were generated."
@@ -343,7 +332,9 @@ def request_password_recovery(
 ) -> PasswordRecoveryRequestResponse:
     email = request.email.strip().lower()
     user = session.exec(
-        select(User).where(User.email == email).with_for_update()
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
 
@@ -366,17 +357,14 @@ def request_password_recovery(
         PasswordRecoveryCode(
             user_id=user.id,
             code_hash=hash_recovery_code(plain_code),
-            expires_at=now
-            + timedelta(minutes=settings.password_recovery_code_expire_minutes),
+            expires_at=now + timedelta(minutes=settings.password_recovery_code_expire_minutes),
         )
     )
     session.commit()
 
     email_sent = send_recovery_email(user.email, plain_code)
 
-    recovery_code_in_response = (
-        plain_code if settings.app_env in ("local", "development") else None
-    )
+    recovery_code_in_response = plain_code if settings.app_env in ("local", "development") else None
     return PasswordRecoveryRequestResponse(
         message=_GENERIC_RECOVERY_MESSAGE,
         recovery_code=recovery_code_in_response,
@@ -389,7 +377,9 @@ def confirm_password_reset(
 ) -> PasswordResetConfirmResponse:
     email = request.email.strip().lower()
     user = session.exec(
-        select(User).where(User.email == email).with_for_update()
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
 
@@ -466,9 +456,7 @@ def change_password(
     current_auth_session: AuthSession,
     session: Session,
 ) -> PasswordChangeResponse:
-    locked_user = session.exec(
-        select(User).where(User.id == user.id).with_for_update()
-    ).first()
+    locked_user = session.exec(select(User).where(User.id == user.id).with_for_update()).first()
     if locked_user is None:
         raise InvalidSessionError("Invalid session")
     if not locked_user.hashed_password:
@@ -510,9 +498,7 @@ def revoke_other_auth_sessions(
     current_auth_session: AuthSession,
     session: Session,
 ) -> RevokeOtherSessionsResponse:
-    locked_user = session.exec(
-        select(User).where(User.id == user.id).with_for_update()
-    ).first()
+    locked_user = session.exec(select(User).where(User.id == user.id).with_for_update()).first()
     if locked_user is None:
         raise InvalidSessionError("Invalid session")
 
@@ -546,7 +532,9 @@ def request_account_deletion(
     session: Session,
 ) -> AccountDeletionResponse:
     locked_user = session.exec(
-        select(User).where(User.id == user.id).with_for_update()
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
     if locked_user is None:
@@ -674,9 +662,7 @@ def refresh_auth_session(
         raise InvalidSessionError("Invalid session") from exc
 
     auth_session = session.exec(
-        select(AuthSession)
-        .where(AuthSession.id == session_id)
-        .with_for_update()
+        select(AuthSession).where(AuthSession.id == session_id).with_for_update()
     ).first()
     if not auth_session or auth_session.revoked_at is not None:
         raise InvalidSessionError("Invalid session")
@@ -692,16 +678,12 @@ def refresh_auth_session(
         session.commit()
         raise InvalidSessionError("Session expired")
 
-    matches_current = verify_session_token(
-        refresh_token, auth_session.refresh_token_hash
-    )
+    matches_current = verify_session_token(refresh_token, auth_session.refresh_token_hash)
     previous_valid_until = auth_session.previous_refresh_valid_until
     matches_previous = (
         previous_valid_until is not None
         and now < _as_utc(previous_valid_until)
-        and verify_session_token(
-            refresh_token, auth_session.previous_refresh_token_hash
-        )
+        and verify_session_token(refresh_token, auth_session.previous_refresh_token_hash)
     )
     if not matches_current and not matches_previous:
         auth_session.revoked_at = now
@@ -727,9 +709,7 @@ def refresh_auth_session(
     next_version = 0 if refresh_version is None else refresh_version + 1
     next_refresh_token = generate_refresh_token(auth_session.id, next_version)
     if matches_previous:
-        if not verify_session_token(
-            next_refresh_token, auth_session.refresh_token_hash
-        ):
+        if not verify_session_token(next_refresh_token, auth_session.refresh_token_hash):
             auth_session.revoked_at = now
             session.add(auth_session)
             session.commit()

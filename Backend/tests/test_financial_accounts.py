@@ -38,9 +38,7 @@ def client_fixture(session: Session):
     app.dependency_overrides.clear()
 
 
-def _make_user(
-    session: Session, email: str, verified: bool = True
-) -> tuple[User, str]:
+def _make_user(session: Session, email: str, verified: bool = True) -> tuple[User, str]:
     user = User(
         email=email,
         hashed_password=hash_password("Password123"),
@@ -183,9 +181,7 @@ def test_valid_currency_scales_are_accepted(client, session, currency, amount):
         ("USD", "1000000000000000"),
     ],
 )
-def test_invalid_amount_format_or_scale_is_rejected(
-    client, session, currency, amount
-):
+def test_invalid_amount_format_or_scale_is_rejected(client, session, currency, amount):
     _, token = _make_user(
         session,
         f"scale-invalid-{currency.lower()}-{len(str(amount))}@example.com",
@@ -261,8 +257,7 @@ def test_account_ownership_is_not_revealed(client, session):
     )
     assert client.delete(f"{_ACCOUNTS}/{account_id}", headers=_auth(token_b)).status_code == 404
     assert (
-        client.post(f"{_ACCOUNTS}/{account_id}/restore", headers=_auth(token_b)).status_code
-        == 404
+        client.post(f"{_ACCOUNTS}/{account_id}/restore", headers=_auth(token_b)).status_code == 404
     )
 
 
@@ -316,9 +311,7 @@ def test_archive_restore_and_institution_consistency(client, session):
     assert blocked.json()["detail"]["code"] == "institution_has_active_accounts"
     assert client.delete(f"{_ACCOUNTS}/{account_id}", headers=_auth(token)).status_code == 204
     assert client.get(f"{_ACCOUNTS}/{account_id}", headers=_auth(token)).status_code == 404
-    archive_institution = client.delete(
-        f"{_INSTITUTIONS}/{institution_id}", headers=_auth(token)
-    )
+    archive_institution = client.delete(f"{_INSTITUTIONS}/{institution_id}", headers=_auth(token))
     assert archive_institution.status_code == 204
 
     blocked_restore = client.post(f"{_ACCOUNTS}/{account_id}/restore", headers=_auth(token))
@@ -363,9 +356,7 @@ def test_cursor_cannot_be_reused_by_another_user(client, session):
     _, token_b = _make_user(session, "cursor-account-b@example.com")
     for index in range(3):
         _create_account(client, token_a, name=f"Cuenta A {index}")
-    cursor = client.get(f"{_ACCOUNTS}?limit=2", headers=_auth(token_a)).json()[
-        "next_cursor"
-    ]
+    cursor = client.get(f"{_ACCOUNTS}?limit=2", headers=_auth(token_a)).json()["next_cursor"]
     response = client.get(f"{_ACCOUNTS}?limit=2&cursor={cursor}", headers=_auth(token_b))
     assert response.status_code == 422
 
@@ -374,9 +365,7 @@ def test_cursor_cannot_be_reused_by_another_user(client, session):
     "extra_field",
     ["user_id", "credentials", "card_number", "pan", "cvv", "current_balance"],
 )
-def test_account_rejects_ownership_credentials_and_card_fields(
-    client, session, extra_field
-):
+def test_account_rejects_ownership_credentials_and_card_fields(client, session, extra_field):
     _, token = _make_user(session, f"account-extra-{extra_field}@example.com")
     payload = _account_payload(name="Cuenta segura")
     payload[extra_field] = "secret"
@@ -411,9 +400,7 @@ def test_account_mutations_are_audited_with_decimal_strings(client, session):
         ).all()
     )
     assert [event.action for event in events] == ["create", "update", "archive", "restore"]
-    assert all(
-        isinstance(event.after_data.get("opening_amount"), str) for event in events
-    )
+    assert all(isinstance(event.after_data.get("opening_amount"), str) for event in events)
     allowed = {
         "institution_id",
         "name",
@@ -424,6 +411,5 @@ def test_account_mutations_are_audited_with_decimal_strings(client, session):
         "archived_at",
     }
     assert all(
-        set((event.before_data or {}) | (event.after_data or {})) <= allowed
-        for event in events
+        set((event.before_data or {}) | (event.after_data or {})) <= allowed for event in events
     )

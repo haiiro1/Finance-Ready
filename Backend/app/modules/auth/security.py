@@ -17,9 +17,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 
-def create_access_token(
-    subject: str | int, session_id: str, expires_at: datetime
-) -> str:
+def create_access_token(subject: str | int, session_id: str, expires_at: datetime) -> str:
     payload = {
         "sub": str(subject),
         "sid": session_id,
@@ -48,9 +46,7 @@ def get_token_identity(token: str) -> tuple[str, str]:
 
 def generate_refresh_token(session_id: str, version: int = 0) -> str:
     payload = f"{session_id}.{version}"
-    signature = hmac.new(
-        settings.secret_key.encode(), payload.encode(), "sha256"
-    ).hexdigest()
+    signature = hmac.new(settings.secret_key.encode(), payload.encode(), "sha256").hexdigest()
     return f"{payload}.{signature}"
 
 
@@ -90,9 +86,7 @@ def generate_csrf_token() -> str:
 
 
 def hash_session_token(token: str) -> str:
-    return hmac.new(
-        settings.secret_key.encode(), token.encode(), "sha256"
-    ).hexdigest()
+    return hmac.new(settings.secret_key.encode(), token.encode(), "sha256").hexdigest()
 
 
 def verify_session_token(token: str, token_hash: str | None) -> bool:
@@ -106,9 +100,7 @@ def generate_recovery_code() -> str:
 
 
 def hash_recovery_code(code: str) -> str:
-    return hmac.new(
-        settings.secret_key.encode(), code.encode(), "sha256"
-    ).hexdigest()
+    return hmac.new(settings.secret_key.encode(), code.encode(), "sha256").hexdigest()
 
 
 def verify_recovery_code(code: str, code_hash: str) -> bool:

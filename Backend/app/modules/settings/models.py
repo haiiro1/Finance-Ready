@@ -1,4 +1,5 @@
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime
+from datetime import timezone as dt_timezone
 
 from sqlalchemy import JSON, CheckConstraint, Column, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
@@ -51,18 +52,14 @@ class FinancialAuditEvent(SQLModel, table=True):
     before_data: dict[str, object] | None = Field(
         default=None,
         sa_column=Column(
-            JSON(none_as_null=True).with_variant(
-                JSONB(none_as_null=True), "postgresql"
-            ),
+            JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"),
             nullable=True,
         ),
     )
     after_data: dict[str, object] | None = Field(
         default=None,
         sa_column=Column(
-            JSON(none_as_null=True).with_variant(
-                JSONB(none_as_null=True), "postgresql"
-            ),
+            JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"),
             nullable=True,
         ),
     )

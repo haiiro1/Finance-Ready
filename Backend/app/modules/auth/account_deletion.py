@@ -116,6 +116,7 @@ def purge_expired_accounts(session: Session, limit: int = 100) -> tuple[int, int
                 # Database exception text can expose row contents or SQL parameters.
                 logger.error(
                     "auth.account_purge_failed account_ref=%s error_type=%s",
-                    _account_reference(user_id), type(exc).__name__,
+                    _account_reference(user_id),
+                    type(exc).__name__,
                 )
     return purged, failed

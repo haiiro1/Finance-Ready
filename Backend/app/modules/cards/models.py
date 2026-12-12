@@ -40,21 +40,15 @@ class FinancialCard(SQLModel, table=True):
     last_four: str | None = Field(default=None, nullable=True, max_length=4)
     expiration_month: int | None = Field(default=None, nullable=True)
     expiration_year: int | None = Field(default=None, nullable=True)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     archived_at: datetime | None = Field(default=None, nullable=True)
 
 
 class CardCurrencyBook(SQLModel, table=True):
     __tablename__ = "card_currency_books"
     __table_args__ = (
-        CheckConstraint(
-            "book_type IN ('credit', 'prepaid')", name="ck_card_currency_books_type"
-        ),
+        CheckConstraint("book_type IN ('credit', 'prepaid')", name="ck_card_currency_books_type"),
         CheckConstraint(
             "currency IN ('CLP', 'USD', 'EUR')", name="ck_card_currency_books_currency"
         ),
@@ -105,12 +99,8 @@ class CardCurrencyBook(SQLModel, table=True):
     )
     closing_day: int | None = Field(default=None, nullable=True)
     due_day: int | None = Field(default=None, nullable=True)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     archived_at: datetime | None = Field(default=None, nullable=True)
 
 
@@ -146,9 +136,7 @@ class CardBillingCycle(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", nullable=False)
-    card_currency_book_id: int = Field(
-        foreign_key="card_currency_books.id", nullable=False
-    )
+    card_currency_book_id: int = Field(foreign_key="card_currency_books.id", nullable=False)
     period_start: date = Field(nullable=False)
     period_end: date = Field(nullable=False)
     closing_on: date = Field(nullable=False)
@@ -156,9 +144,5 @@ class CardBillingCycle(SQLModel, table=True):
     status: str = Field(default="open", nullable=False, max_length=16)
     closed_at: datetime | None = Field(default=None, nullable=True)
     paid_at: datetime | None = Field(default=None, nullable=True)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)

@@ -27,12 +27,8 @@ class FinancialInstitution(SQLModel, table=True):
     name: str = Field(nullable=False, max_length=120)
     normalized_name: str = Field(nullable=False, max_length=120)
     alias: str | None = Field(default=None, nullable=True, max_length=80)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     archived_at: datetime | None = Field(default=None, nullable=True)
 
 
@@ -56,8 +52,7 @@ class FinancialAccount(SQLModel, table=True):
             name="ck_financial_accounts_clp_scale",
         ),
         CheckConstraint(
-            "currency = 'CLP' OR opening_amount * 100 = "
-            "CAST(opening_amount * 100 AS BIGINT)",
+            "currency = 'CLP' OR opening_amount * 100 = CAST(opening_amount * 100 AS BIGINT)",
             name="ck_financial_accounts_decimal_scale",
         ),
         CheckConstraint(
@@ -96,15 +91,9 @@ class FinancialAccount(SQLModel, table=True):
     normalized_name: str = Field(nullable=False, max_length=120)
     kind: str = Field(nullable=False, max_length=24)
     currency: str = Field(nullable=False, max_length=3)
-    opening_amount: Decimal = Field(
-        sa_column=Column(Numeric(19, 4), nullable=False)
-    )
+    opening_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     opening_on: date = Field(nullable=False)
     seed_key: str | None = Field(default=None, nullable=True, max_length=64)
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     archived_at: datetime | None = Field(default=None, nullable=True)

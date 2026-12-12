@@ -131,16 +131,12 @@ def test_manual_events_summary_and_opening_position(client, session):
 
     income_response = client.post(
         _TRANSACTIONS,
-        json=_manual_payload(
-            "manual_income", "300", account_id=checking, category_id=income
-        ),
+        json=_manual_payload("manual_income", "300", account_id=checking, category_id=income),
         headers=_auth(token),
     )
     expense_response = client.post(
         _TRANSACTIONS,
-        json=_manual_payload(
-            "manual_expense", "100", account_id=checking, category_id=expense
-        ),
+        json=_manual_payload("manual_expense", "100", account_id=checking, category_id=expense),
         headers=_auth(token),
     )
     transfer_response = client.post(
@@ -312,9 +308,7 @@ def test_manual_event_edit_reconcile_lock_and_reversal(client, session):
     category = _category(client, token, "Ingreso editable", "income")
     created = client.post(
         _TRANSACTIONS,
-        json=_manual_payload(
-            "manual_income", "100", account_id=account, category_id=category
-        ),
+        json=_manual_payload("manual_income", "100", account_id=account, category_id=category),
         headers=_auth(token),
     )
     event_id = created.json()["id"]
@@ -395,9 +389,7 @@ def test_manual_event_retry_with_same_key_does_not_duplicate(client, session):
     assert [item["id"] for item in history].count(first.json()["id"]) == 1
     assert len([item for item in history if item["kind"] == "manual_expense"]) == 1
 
-    changed = client.post(
-        _TRANSACTIONS, json={**payload, "amount": "4600"}, headers=_auth(token)
-    )
+    changed = client.post(_TRANSACTIONS, json={**payload, "amount": "4600"}, headers=_auth(token))
     assert changed.status_code == 409
     assert changed.json()["detail"]["code"] == "idempotency_conflict"
 
@@ -419,9 +411,7 @@ def test_ownership_money_scale_cursor_and_duplicate_warning(client, session):
     assert forbidden.status_code == 404
     invalid_scale = client.post(
         _TRANSACTIONS,
-        json=_manual_payload(
-            "manual_expense", "10.50", account_id=account, category_id=category
-        ),
+        json=_manual_payload("manual_expense", "10.50", account_id=account, category_id=category),
         headers=_auth(token),
     )
     assert invalid_scale.status_code == 422
@@ -437,9 +427,7 @@ def test_ownership_money_scale_cursor_and_duplicate_warning(client, session):
     second = client.post(_TRANSACTIONS, json=payload, headers=_auth(token))
     assert first.json()["duplicate_warning"] is False
     assert second.json()["duplicate_warning"] is True
-    listing = client.get(
-        _TRANSACTIONS, params={"limit": 1}, headers=_auth(token)
-    ).json()
+    listing = client.get(_TRANSACTIONS, params={"limit": 1}, headers=_auth(token)).json()
     altered = client.get(
         _TRANSACTIONS,
         params={"limit": 1, "kind": "manual_income", "cursor": listing["next_cursor"]},
@@ -452,9 +440,7 @@ def _card_setup(client: TestClient, token: str) -> tuple[int, int, int, int]:
     institution = client.post(
         _INSTITUTIONS, json={"name": "Banco tarjeta"}, headers=_auth(token)
     ).json()["id"]
-    account = _account(
-        client, token, "Cuenta pago", institution_id=institution, opening="100000"
-    )
+    account = _account(client, token, "Cuenta pago", institution_id=institution, opening="100000")
     card = client.post(
         _CARDS,
         json={
@@ -669,9 +655,9 @@ def test_loan_disbursement_and_payment_separate_principal_from_result(client, se
         headers=_auth(token),
     ).json()["id"]
     assert client.post(f"{_LOANS}/{loan}/activate", headers=_auth(token)).status_code == 200
-    installment = client.get(
-        f"{_LOANS}/{loan}/installments", headers=_auth(token)
-    ).json()["items"][0]
+    installment = client.get(f"{_LOANS}/{loan}/installments", headers=_auth(token)).json()["items"][
+        0
+    ]
     disbursement = client.post(
         f"{_LOANS}/{loan}/disbursements",
         json={
@@ -726,9 +712,7 @@ def test_loan_disbursement_and_payment_separate_principal_from_result(client, se
         headers=_auth(token),
     )
     assert unrelated.status_code == 201, unrelated.text
-    loans_only = client.get(
-        _TRANSACTIONS, params={"loans_only": True}, headers=_auth(token)
-    )
+    loans_only = client.get(_TRANSACTIONS, params={"loans_only": True}, headers=_auth(token))
     assert loans_only.status_code == 200, loans_only.text
     assert {item["id"] for item in loans_only.json()["items"]} == {
         disbursement.json()["id"],
@@ -755,9 +739,7 @@ def test_event_and_audit_roll_back_together(client, session, monkeypatch):
     with pytest.raises(RuntimeError, match="forced audit failure"):
         client.post(
             _TRANSACTIONS,
-            json=_manual_payload(
-                "manual_income", "100", account_id=account, category_id=category
-            ),
+            json=_manual_payload("manual_income", "100", account_id=account, category_id=category),
             headers=_auth(token),
         )
     assert session.exec(select(func.count(FinancialEvent.id))).one() == 0

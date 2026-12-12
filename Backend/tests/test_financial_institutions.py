@@ -37,9 +37,7 @@ def client_fixture(session: Session):
     app.dependency_overrides.clear()
 
 
-def _make_user(
-    session: Session, email: str, verified: bool = True
-) -> tuple[User, str]:
+def _make_user(session: Session, email: str, verified: bool = True) -> tuple[User, str]:
     user = User(
         email=email,
         hashed_password=hash_password("Password123"),
@@ -112,8 +110,7 @@ def test_institution_ownership_is_not_revealed(client, session):
     )
     assert client.delete(f"{_BASE}/{institution_id}", headers=_auth(token_b)).status_code == 404
     assert (
-        client.post(f"{_BASE}/{institution_id}/restore", headers=_auth(token_b)).status_code
-        == 404
+        client.post(f"{_BASE}/{institution_id}/restore", headers=_auth(token_b)).status_code == 404
     )
 
 
@@ -140,9 +137,7 @@ def test_archive_restore_and_include_archived(client, session):
     }
 
     archived = client.get(f"{_BASE}?include_archived=true", headers=_auth(token)).json()
-    assert next(item for item in archived["items"] if item["id"] == institution_id)[
-        "archived_at"
-    ]
+    assert next(item for item in archived["items"] if item["id"] == institution_id)["archived_at"]
     restored = client.post(f"{_BASE}/{institution_id}/restore", headers=_auth(token))
     assert restored.status_code == 200
     assert restored.json()["archived_at"] is None
@@ -158,9 +153,7 @@ def test_institution_cursor_is_signed_and_bound_to_filters(client, session):
     assert first_page["has_more"] is True
     cursor = first_page["next_cursor"]
 
-    second_page = client.get(
-        f"{_BASE}?limit=2&cursor={cursor}", headers=_auth(token)
-    )
+    second_page = client.get(f"{_BASE}?limit=2&cursor={cursor}", headers=_auth(token))
     assert second_page.status_code == 200
     changed_filter = client.get(
         f"{_BASE}?limit=2&include_archived=true&cursor={cursor}",
@@ -210,8 +203,7 @@ def test_institution_mutations_are_audited(client, session):
     assert [event.action for event in events] == ["create", "update", "archive", "restore"]
     allowed = {"name", "alias", "archived_at"}
     assert all(
-        set((event.before_data or {}) | (event.after_data or {})) <= allowed
-        for event in events
+        set((event.before_data or {}) | (event.after_data or {})) <= allowed for event in events
     )
 
 

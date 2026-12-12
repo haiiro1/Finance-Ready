@@ -35,10 +35,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_auth_cookie_must_be_secure(self) -> "Settings":
-        if (
-            self.app_env.lower() in {"prod", "production"}
-            and not self.auth_cookie_secure
-        ):
+        if self.app_env.lower() in {"prod", "production"} and not self.auth_cookie_secure:
             raise ValueError("AUTH_COOKIE_SECURE must be true in production")
         return self
 

@@ -57,9 +57,7 @@ def test_password_reset_revokes_session_created_by_concurrent_transaction(monkey
             raise TimeoutError("Timed out waiting to release session creation")
         return original_generate_refresh_token(session_id, version)
 
-    monkeypatch.setattr(
-        auth_service, "generate_refresh_token", pause_session_creation
-    )
+    monkeypatch.setattr(auth_service, "generate_refresh_token", pause_session_creation)
 
     def create_session():
         with Session(engine) as worker_session:
@@ -125,13 +123,9 @@ def test_password_reset_revokes_session_created_by_concurrent_transaction(monkey
         allow_session_commit.set()
         if user_id is not None:
             with Session(engine) as cleanup_session:
+                cleanup_session.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
                 cleanup_session.execute(
-                    delete(AuthSession).where(AuthSession.user_id == user_id)
-                )
-                cleanup_session.execute(
-                    delete(PasswordRecoveryCode).where(
-                        PasswordRecoveryCode.user_id == user_id
-                    )
+                    delete(PasswordRecoveryCode).where(PasswordRecoveryCode.user_id == user_id)
                 )
                 cleanup_session.execute(delete(User).where(User.id == user_id))
                 cleanup_session.commit()

@@ -48,9 +48,7 @@ from app.modules.transactions.schemas import (
 )
 
 
-def _owned_active_card(
-    session: Session, user_id: int, card_id: int
-) -> FinancialCard:
+def _owned_active_card(session: Session, user_id: int, card_id: int) -> FinancialCard:
     card = session.exec(
         select(FinancialCard).where(
             FinancialCard.id == card_id,
@@ -82,9 +80,7 @@ def _owned_active_book(
     return book
 
 
-def _owned_cycle(
-    session: Session, user_id: int, book_id: int, cycle_id: int
-) -> CardBillingCycle:
+def _owned_cycle(session: Session, user_id: int, book_id: int, cycle_id: int) -> CardBillingCycle:
     cycle = session.exec(
         select(CardBillingCycle).where(
             CardBillingCycle.id == cycle_id,
@@ -139,14 +135,9 @@ def _card_outstanding(
     ]
     if cycle_id is not None:
         conditions.append(CardPosting.billing_cycle_id == cycle_id)
-    postings = session.exec(
-        select(CardPosting).join(FinancialEvent).where(*conditions)
-    ).all()
+    postings = session.exec(select(CardPosting).join(FinancialEvent).where(*conditions)).all()
     return sum(
-        (
-            item.amount if item.direction == "increase" else -item.amount
-            for item in postings
-        ),
+        (item.amount if item.direction == "increase" else -item.amount for item in postings),
         Decimal("0"),
     )
 
@@ -163,9 +154,7 @@ def _loan_outstanding(session: Session, user_id: int, loan_id: int) -> Decimal:
     ).all()
     return sum(
         (
-            item.principal_amount
-            if item.direction == "increase"
-            else -item.principal_amount
+            item.principal_amount if item.direction == "increase" else -item.principal_amount
             for item in postings
         ),
         Decimal("0"),
@@ -189,9 +178,7 @@ def _installment_paid_components(
     )
     principal = sum(
         (
-            item.principal_amount
-            if item.direction == "decrease"
-            else -item.principal_amount
+            item.principal_amount if item.direction == "decrease" else -item.principal_amount
             for item in loan_postings
         ),
         Decimal("0"),
@@ -268,9 +255,15 @@ def create_card_purchase(
         )
 
     return _create_card_charge(
-        session, user_id, book, data, fingerprint,
-        kind="card_purchase", principal=data.billed_amount,
-        principal_field="billed_amount", add_principal=add_principal,
+        session,
+        user_id,
+        book,
+        data,
+        fingerprint,
+        kind="card_purchase",
+        principal=data.billed_amount,
+        principal_field="billed_amount",
+        add_principal=add_principal,
     )
 
 
@@ -307,9 +300,15 @@ def create_card_cash_advance(
         )
 
     return _create_card_charge(
-        session, user_id, book, data, fingerprint,
-        kind="card_cash_advance", principal=data.amount,
-        principal_field="amount", add_principal=add_principal,
+        session,
+        user_id,
+        book,
+        data,
+        fingerprint,
+        kind="card_cash_advance",
+        principal=data.amount,
+        principal_field="amount",
+        add_principal=add_principal,
     )
 
 
@@ -352,9 +351,7 @@ def _create_card_charge(
                 raise ValueError("original_currency must be CLP, USD, or EUR")
             validate_scale(original_currency, original_amount, "original_amount")
     except ValueError as exc:
-        raise InvalidEventValueError(
-            "invalid_currency_scale", str(exc), principal_field
-        ) from None
+        raise InvalidEventValueError("invalid_currency_scale", str(exc), principal_field) from None
     if data.financial_cost_category_id is not None:
         active_category(session, user_id, data.financial_cost_category_id, "expense")
     cycles = list(
@@ -393,12 +390,11 @@ def _create_card_charge(
             },
         )
         cycles.append(next_cycle)
-    total = principal + (data.interest_amount or Decimal("0")) + (
-        data.fee_amount or Decimal("0")
-    )
-    if book.credit_limit is not None and _card_outstanding(
-        session, user_id, book.id
-    ) + total > book.credit_limit:
+    total = principal + (data.interest_amount or Decimal("0")) + (data.fee_amount or Decimal("0"))
+    if (
+        book.credit_limit is not None
+        and _card_outstanding(session, user_id, book.id) + total > book.credit_limit
+    ):
         raise EventStateError("credit_limit_exceeded", "Purchase exceeds the credit limit")
     event = FinancialEvent(
         user_id=user_id,
@@ -452,9 +448,7 @@ def _create_card_charge(
                     currency=book.currency,
                 )
             )
-        return _finish_idempotent(
-            session, event, data.idempotency_key, fingerprint
-        )
+        return _finish_idempotent(session, event, data.idempotency_key, fingerprint)
     except Exception:
         if session.in_transaction():
             session.rollback()
@@ -544,9 +538,7 @@ def pay_card_cycle(
             cycle.paid_at = now
             cycle.updated_at = now
             session.add(cycle)
-        return _finish_idempotent(
-            session, event, data.idempotency_key, fingerprint
-        )
+        return _finish_idempotent(session, event, data.idempotency_key, fingerprint)
     except Exception:
         if session.in_transaction():
             session.rollback()
@@ -582,9 +574,7 @@ def disburse_loan(
             )
         active_category(session, user_id, data.category_id, "expense")
     if _loan_outstanding(session, user_id, loan.id) != 0:
-        raise EventStateError(
-            "loan_already_disbursed", "Obligation already has a disbursement"
-        )
+        raise EventStateError("loan_already_disbursed", "Obligation already has a disbursement")
     event = FinancialEvent(
         user_id=user_id,
         kind="loan_disbursement",
@@ -630,9 +620,7 @@ def disburse_loan(
                 currency=loan.currency,
             )
         )
-        return _finish_idempotent(
-            session, event, data.idempotency_key, fingerprint
-        )
+        return _finish_idempotent(session, event, data.idempotency_key, fingerprint)
     except Exception:
         if session.in_transaction():
             session.rollback()
@@ -716,9 +704,7 @@ def _apply_loan_payment(
         if installment is not None:
             installment.paid_amount += total
             installment.status = (
-                "paid"
-                if installment.paid_amount == installment.total_amount
-                else "partially_paid"
+                "paid" if installment.paid_amount == installment.total_amount else "partially_paid"
             )
             installment.updated_at = datetime.now(timezone.utc)
             session.add(installment)
@@ -800,19 +786,13 @@ def pay_loan(
             raise InvalidEventValueError(
                 "installment_not_found", "Installment not found", "installment_id"
             )
-        paid_components = _installment_paid_components(
-            session, user_id, loan.id, installment.id
-        )
+        paid_components = _installment_paid_components(session, user_id, loan.id, installment.id)
         remaining_components = {
-            "principal_amount": installment.principal_amount
-            - paid_components["principal"],
-            "interest_amount": installment.interest_amount
-            - paid_components["interest"],
-            "insurance_amount": installment.insurance_amount
-            - paid_components["insurance"],
+            "principal_amount": installment.principal_amount - paid_components["principal"],
+            "interest_amount": installment.interest_amount - paid_components["interest"],
+            "insurance_amount": installment.insurance_amount - paid_components["insurance"],
             "fee_amount": installment.fee_amount - paid_components["fee"],
-            "other_cost_amount": installment.other_cost_amount
-            - paid_components["other"],
+            "other_cost_amount": installment.other_cost_amount - paid_components["other"],
         }
         for field, amount in values.items():
             provided = amount or Decimal("0")
@@ -822,16 +802,13 @@ def pay_loan(
                     "Payment component exceeds the amount remaining in the installment",
                     field,
                 )
-        if (
-            data.principal_amount == remaining_components["principal_amount"]
-            and any(
-                (values[field] or Decimal("0")) != remaining_components[field]
-                for field in (
-                    "interest_amount",
-                    "insurance_amount",
-                    "fee_amount",
-                    "other_cost_amount",
-                )
+        if data.principal_amount == remaining_components["principal_amount"] and any(
+            (values[field] or Decimal("0")) != remaining_components[field]
+            for field in (
+                "interest_amount",
+                "insurance_amount",
+                "fee_amount",
+                "other_cost_amount",
             )
         ):
             raise InvalidEventValueError(
@@ -1027,9 +1004,7 @@ def prepay_loan(
             loan.status = "paid"
             loan.updated_at = datetime.now(timezone.utc)
             session.add(loan)
-        return _finish_idempotent(
-            session, event, data.idempotency_key, fingerprint
-        )
+        return _finish_idempotent(session, event, data.idempotency_key, fingerprint)
     except Exception:
         if session.in_transaction():
             session.rollback()

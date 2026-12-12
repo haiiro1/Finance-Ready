@@ -31,6 +31,4 @@ def downgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("email", name="uq_gmail_credentials_email"),
     )
-    op.create_index(
-        "ix_gmail_credentials_email", "gmail_credentials", ["email"], unique=False
-    )
+    op.create_index("ix_gmail_credentials_email", "gmail_credentials", ["email"], unique=False)

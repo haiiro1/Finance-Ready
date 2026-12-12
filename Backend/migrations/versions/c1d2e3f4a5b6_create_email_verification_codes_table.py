@@ -30,9 +30,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("code_hash", name="uq_email_verification_codes_code_hash"),
     )
-    op.create_index(
-        "ix_email_verification_codes_user_id", "email_verification_codes", ["user_id"]
-    )
+    op.create_index("ix_email_verification_codes_user_id", "email_verification_codes", ["user_id"])
     op.create_index(
         "ix_email_verification_codes_expires_at",
         "email_verification_codes",

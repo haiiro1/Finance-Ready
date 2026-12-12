@@ -46,9 +46,9 @@ def monthly_rate(rate: Decimal, rate_period: str | None) -> Decimal:
         return percentage
     if rate_period == "annual_effective":
         with localcontext(Context(prec=40, rounding=ROUND_HALF_UP)) as context:
-            return context.power(
-                Decimal("1") + percentage, Decimal("1") / Decimal("12")
-            ) - Decimal("1")
+            return context.power(Decimal("1") + percentage, Decimal("1") / Decimal("12")) - Decimal(
+                "1"
+            )
     raise ValueError("rate_period is required for a positive rate")
 
 
@@ -76,9 +76,7 @@ def build_schedule(
     maximum_count: int | None = None,
 ) -> list[CalculatedInstallment]:
     rate = monthly_rate(terms.rate, terms.rate_period)
-    payment = payment_override or fixed_payment(
-        terms.principal, rate, terms.installment_count
-    )
+    payment = payment_override or fixed_payment(terms.principal, rate, terms.installment_count)
     rounded_payment = materialize(payment, terms.currency)
     remaining = terms.principal
     count = maximum_count or terms.installment_count

@@ -9,9 +9,16 @@ def test_healthcheck_rejects_failure_stale_and_missing_heartbeat(tmp_path, monke
     monkeypatch.setattr(purge_accounts.time, "time", lambda: 1000)
     assert not purge_accounts.healthy()
     for ok, completed_at, expected in [(True, 999, True), (False, 999, False), (True, 100, False)]:
-        heartbeat.write_text(json.dumps({
-            "ok": ok, "completed_at": completed_at, "max_age": 60,
-        }), encoding="utf-8")
+        heartbeat.write_text(
+            json.dumps(
+                {
+                    "ok": ok,
+                    "completed_at": completed_at,
+                    "max_age": 60,
+                }
+            ),
+            encoding="utf-8",
+        )
         assert purge_accounts.healthy() is expected
 
 

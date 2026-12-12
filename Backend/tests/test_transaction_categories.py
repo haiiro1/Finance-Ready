@@ -72,6 +72,7 @@ def _create_id(client, token: str, payload: dict | None = None) -> int:
 
 # ── Auth guards ──────────────────────────────────────────────────────────────
 
+
 def test_create_requires_auth(client):
     r = client.post(_BASE, json=_EXPENSE_PAYLOAD)
     assert r.status_code == 401
@@ -89,6 +90,7 @@ def test_unverified_user_gets_403(client, session):
 
 
 # ── Create ───────────────────────────────────────────────────────────────────
+
 
 def test_create_expense_returns_201(client, session):
     _, token = _make_user(session, "a@example.com")
@@ -136,6 +138,7 @@ def test_name_trimmed_on_create(client, session):
 
 # ── Duplicate detection ──────────────────────────────────────────────────────
 
+
 def test_duplicate_name_same_type_returns_409(client, session):
     _, token = _make_user(session, "g@example.com")
     payload = {"name": "Comida", "type": "expense", "color_token": "sky"}
@@ -175,6 +178,7 @@ def test_same_name_different_users_allowed(client, session):
 
 
 # ── List ─────────────────────────────────────────────────────────────────────
+
 
 def test_list_isolated_by_user(client, session):
     _, token_a = _make_user(session, "l1@example.com")
@@ -237,6 +241,7 @@ def test_list_limit_max_100(client, session):
 
 # ── Detail ───────────────────────────────────────────────────────────────────
 
+
 def test_get_own_category(client, session):
     _, token = _make_user(session, "r@example.com")
     cid = _create_id(client, token)
@@ -254,6 +259,7 @@ def test_get_other_users_category_returns_404(client, session):
 
 
 # ── Update ───────────────────────────────────────────────────────────────────
+
 
 def test_update_name_and_color(client, session):
     _, token = _make_user(session, "t@example.com")
@@ -292,6 +298,7 @@ def test_update_other_users_category_returns_404(client, session):
 
 # ── Delete ───────────────────────────────────────────────────────────────────
 
+
 def test_delete_returns_204(client, session):
     _, token = _make_user(session, "x@example.com")
     cid = _create_id(client, token)
@@ -326,6 +333,7 @@ def test_delete_other_users_category_returns_404(client, session):
 
 # ── Restore ──────────────────────────────────────────────────────────────────
 
+
 def test_restore_deleted_category(client, session):
     _, token = _make_user(session, "bb@example.com")
     cid = _create_id(client, token)
@@ -355,6 +363,7 @@ def test_restore_other_users_category_returns_404(client, session):
 
 
 # ── Protected seeded categories ───────────────────────────────────────────────
+
 
 def _protected_category(client, token: str, category_type: str) -> dict:
     response = client.get(f"{_BASE}?type={category_type}", headers=_auth(token))
@@ -425,6 +434,7 @@ def test_category_mutations_write_sanitized_audit_events(client, session):
 
 # ── extra=forbid (Fix 1) ─────────────────────────────────────────────────────
 
+
 def test_create_rejects_user_id_in_body(client, session):
     _, token = _make_user(session, "ee@example.com")
     r = client.post(
@@ -459,6 +469,7 @@ def test_patch_rejects_user_id_in_body(client, session):
 
 # ── Invalid cursor (Fix 2) ───────────────────────────────────────────────────
 
+
 def test_invalid_cursor_returns_422(client, session):
     _, token = _make_user(session, "hh@example.com")
     r = client.get(f"{_BASE}?cursor=not-a-valid-cursor", headers=_auth(token))
@@ -490,6 +501,7 @@ def test_cursor_cross_user_returns_422(client, session):
 
 
 # ── Unicode NFKC normalization (Fix 3) ───────────────────────────────────────
+
 
 def test_nfkc_duplicate_composed_decomposed(client, session):
     _, token = _make_user(session, "jj@example.com")
