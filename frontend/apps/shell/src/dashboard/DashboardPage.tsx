@@ -16,6 +16,16 @@ export function DashboardPage() {
     name={user.full_name ?? user.email.split('@')[0] ?? 'usuario'} />;
 }
 
+// Reads as a label, not a value: colored marker (same tones as the due list) plus medium weight.
+function BlockTitle({ id, dot, children }: { id: string; dot: string; children: string }) {
+  return (
+    <h3 id={id} className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+      <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+      {children}
+    </h3>
+  );
+}
+
 function DashboardWorkspace({ token, name }: { token: string; name: string }) {
   const { logout } = useAuth();
   const [data, setData] = useState<FinancialDashboard | null>(null);
@@ -99,7 +109,7 @@ function DashboardContent({ data, token, onRetry }: { data: FinancialDashboard; 
 
       <Card className="grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         <section aria-labelledby="dash-have" className="flex flex-col gap-1 p-5 lg:p-6">
-          <h3 id="dash-have" className="text-sm text-muted-foreground">Tienes en tus cuentas</h3>
+          <BlockTitle id="dash-have" dot="bg-emerald-600">Tienes en tus cuentas</BlockTitle>
           {data.errors.accounts ? <BlockError message={data.errors.accounts} onRetry={onRetry} />
             : mainAccount ? (
               <>
@@ -116,7 +126,7 @@ function DashboardContent({ data, token, onRetry }: { data: FinancialDashboard; 
         </section>
 
         <section aria-labelledby="dash-owe" className="flex flex-col gap-2 p-5 lg:p-6">
-          <h3 id="dash-owe" className="text-sm text-muted-foreground">Debes</h3>
+          <BlockTitle id="dash-owe" dot="bg-amber-500">Lo que debes</BlockTitle>
           {debtError ? <BlockError message={debtError} onRetry={onRetry} />
             : debts.length ? (
               <dl className="flex flex-col gap-1.5 text-sm">
@@ -126,7 +136,7 @@ function DashboardContent({ data, token, onRetry }: { data: FinancialDashboard; 
         </section>
 
         <section aria-labelledby="dash-owed" className="flex flex-col gap-2 p-5 lg:p-6">
-          <h3 id="dash-owed" className="text-sm text-muted-foreground">Te deben</h3>
+          <BlockTitle id="dash-owed" dot="bg-teal-600">Lo que te deben</BlockTitle>
           {data.errors.loans ? <BlockError message={data.errors.loans} onRetry={onRetry} />
             : receivables.length ? receivables.map((row) => (
               <p key={row.currency} className="text-xl font-bold tabular-nums text-foreground">
