@@ -17,6 +17,7 @@ import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards } from '../cards/cardsApi';
 import { DialogShell } from '../shell/DialogShell';
+import { SharedPaymentsPanel, ShareRuleSection } from './SharedPayments';
 import {
   changeSubscriptionStatus,
   createSubscription,
@@ -36,8 +37,16 @@ import {
 } from '../transactions/money';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import { listFinancialEvents } from '../transactions/transactionsApi';
-import type { TransactionsApiError } from '../transactions/transactionsApi';
 import { errorMessage, frequencyLabel } from '../subscriptions/subscriptionText';
+import {
+  INPUT_CLASS,
+  PRIMARY_BUTTON,
+  SECONDARY_BUTTON,
+  asApiError,
+  formatDate,
+  localToday,
+  useIdempotencyKey,
+} from './subscriptionUi';
 
 type Filter = 'active' | 'paused' | 'cancelled' | 'all';
 
@@ -62,53 +71,6 @@ type ListState = {
   nextCursor: string | null;
   error: string | null;
 };
-
-const INPUT_CLASS =
-  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
-const SECONDARY_BUTTON =
-  'inline-flex h-10 items-center justify-center rounded-lg border border-input px-3.5 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
-const PRIMARY_BUTTON =
-  'inline-flex h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
-
-function asApiError(error: unknown): TransactionsApiError {
-  if (error !== null && typeof error === 'object' && 'code' in error) {
-    return error as TransactionsApiError;
-  }
-  return { status: null, code: 'unexpected_error', message: '', field: null };
-}
-
-function createKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-/** Same intent keeps the same idempotency key, so a retry after a lost response is not duplicated. */
-function useIdempotencyKey() {
-  const attempt = useRef<{ fingerprint: string; key: string } | null>(null);
-  return (payload: unknown) => {
-    const fingerprint = JSON.stringify(payload);
-    if (attempt.current?.fingerprint !== fingerprint) {
-      attempt.current = { fingerprint, key: createKey() };
-    }
-    return attempt.current.key;
-  };
-}
-
-function formatDate(value: string, withYear = false): string {
-  const date = new Date(`${value}T12:00:00`);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat('es-CL', {
-    day: 'numeric',
-    month: 'short',
-    ...(withYear || !sameYear ? { year: 'numeric' } : {}),
-  }).format(date);
-}
-
-function localToday(): string {
-  const now = new Date();
-  const offset = now.getTimezoneOffset() * 60000;
-  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
-}
 
 function instrumentLabel(subscription: Subscription, references: References | null): string {
   if (subscription.account_id) {
@@ -137,6 +99,8 @@ export function SuscripcionesPage() {
   // Kept apart from the list so the dialog stays open when a change moves it out of the filter.
   const [selected, setSelected] = useState<Subscription | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // Paying a renewal can create new responsibilities; the shared panel reloads when this changes.
+  const [sharedVersion, setSharedVersion] = useState('initial');
   const createTriggerRef = useRef<HTMLButtonElement>(null);
   const requestKey = `${filter}:${reload}`;
   const loading = list?.key !== requestKey;
@@ -387,13 +351,14 @@ export function SuscripcionesPage() {
         )}
       </Card>
 
-      <Card className="p-4 sm:p-5">
-        <h3 className="text-sm font-semibold text-foreground">Pagos compartidos</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Pronto podrás repartir una suscripción con otras personas y llevar la cuenta de lo que te
-          deben. Por ahora cada suscripción es solo tuya.
-        </p>
-      </Card>
+      {token && (
+        <SharedPaymentsPanel
+          token={token}
+          accounts={references?.accounts ?? null}
+          version={sharedVersion}
+          onUnauthorized={logout}
+        />
+      )}
 
       {creating && references && token && (
         <SubscriptionFormDialog
@@ -424,6 +389,7 @@ export function SuscripcionesPage() {
           onChanged={(updated, message) => {
             replaceItem(updated);
             setSelected(updated);
+            setSharedVersion(updated.updated_at);
             if (message) setFeedback(message);
           }}
           onUnauthorized={logout}
@@ -835,6 +801,13 @@ function SubscriptionDialog({
             </button>
           )}
         </div>
+
+        <ShareRuleSection
+          token={token}
+          subscription={subscription}
+          onSaved={(message) => onChanged(subscription, message)}
+          onUnauthorized={onUnauthorized}
+        />
 
         <section aria-labelledby="renewals-title" className="border-t border-border pt-4">
           <h3 id="renewals-title" className="text-sm font-semibold text-foreground">

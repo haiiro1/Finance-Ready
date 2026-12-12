@@ -31,6 +31,14 @@ vi.mock('../subscriptions/subscriptionsApi', () => ({
   listRenewals: vi.fn(),
   payRenewal: vi.fn(),
   skipRenewal: vi.fn(),
+  listParticipants: vi.fn(async () => ({ items: [] })),
+  listResponsibilities: vi.fn(async () => ({ items: [] })),
+  getShareRule: vi.fn(async () => ({ subscription_id: 1, owner_weight: 1, shares: [] })),
+  setShareRule: vi.fn(),
+  createParticipant: vi.fn(),
+  renameParticipant: vi.fn(),
+  archiveParticipant: vi.fn(),
+  reimburse: vi.fn(),
 }));
 
 const account = {
