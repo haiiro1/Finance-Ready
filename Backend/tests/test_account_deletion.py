@@ -25,6 +25,7 @@ from app.modules.loans.models import (
 )
 from app.modules.settings.models import FinancialAuditEvent
 from app.modules.settings.service import ensure_financial_defaults
+from app.modules.subscriptions.models import FinancialSubscription, SubscriptionRenewal
 from app.modules.transactions.models import (
     AccountPosting,
     CardPosting,
@@ -440,6 +441,29 @@ def test_purge_account_with_every_persisted_domain(session):
             action="create",
             after_data={"name": "Cash"},
             correlation_id="test-export-deletion",
+        )
+    )
+    subscription = persist(
+        FinancialSubscription(
+            user_id=user_id,
+            name="Streaming",
+            amount=Decimal("9990"),
+            currency="CLP",
+            frequency="monthly",
+            anchor_on=today,
+            next_renewal_on=today,
+            account_id=account.id,
+        )
+    )
+    persist(
+        SubscriptionRenewal(
+            user_id=user_id,
+            subscription_id=subscription.id,
+            due_on=today,
+            status="paid",
+            event_id=original.id,
+            idempotency_key="renewal-1",
+            payload_hash="hash",
         )
     )
     persist(

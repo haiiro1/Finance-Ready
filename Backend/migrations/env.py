@@ -9,6 +9,7 @@ from app.modules.banks import models as banks_models  # noqa: F401
 from app.modules.cards import models as cards_models  # noqa: F401
 from app.modules.loans import models as loans_models  # noqa: F401
 from app.modules.settings import models as settings_models  # noqa: F401
+from app.modules.subscriptions import models as subscriptions_models  # noqa: F401
 from app.modules.transactions import models as transactions_models  # noqa: F401
 
 # this is the Alembic Config object, which provides
