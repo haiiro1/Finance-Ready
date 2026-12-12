@@ -106,8 +106,10 @@ test('adding a person sends only the alias', async () => {
   );
   await flush();
   expect(container.textContent).toContain('Nadie te debe nada');
-  await change(container.querySelector('input[placeholder="Ej: Ana"]')!, '  Ana  ');
-  await click(button(container, 'Agregar'));
+  await click(button(container, 'Personas'));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await change(dialog.querySelector('input[placeholder="Ej: Ana"]')!, '  Ana  ');
+  await click(button(dialog, 'Agregar'));
   await flush();
   expect(createParticipant).toHaveBeenCalledWith('t', 'Ana');
 });
