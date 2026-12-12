@@ -145,6 +145,13 @@ def update_profile(
     return _user_response(locked_user)
 
 
+def _idle_expiration(now: datetime, absolute_expires_at: datetime, persistent: bool) -> datetime:
+    # Remembered sessions have no short idle timeout; they end at their absolute limit.
+    if persistent:
+        return absolute_expires_at
+    return min(now + timedelta(minutes=settings.session_idle_timeout_minutes), absolute_expires_at)
+
+
 def _create_auth_session(user: User, session: Session, persistent: bool = True) -> SessionTokens:
     if user.id is None:
         raise ValueError("Cannot create a session for an unpersisted user")
@@ -155,11 +162,12 @@ def _create_auth_session(user: User, session: Session, persistent: bool = True) 
         raise ValueError("Cannot create a session for a missing user")
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    absolute_expires_at = now + timedelta(hours=settings.session_absolute_timeout_hours)
-    session_expires_at = min(
-        now + timedelta(minutes=settings.session_idle_timeout_minutes),
-        absolute_expires_at,
+    absolute_expires_at = now + (
+        timedelta(days=settings.remember_me_session_days)
+        if persistent
+        else timedelta(hours=settings.session_absolute_timeout_hours)
     )
+    session_expires_at = _idle_expiration(now, absolute_expires_at, persistent)
     auth_session = AuthSession(
         user_id=user.id,
         expires_at=session_expires_at,
@@ -701,10 +709,7 @@ def refresh_auth_session(
         session.commit()
         raise InvalidSessionError("Invalid session")
 
-    session_expires_at = min(
-        now + timedelta(minutes=settings.session_idle_timeout_minutes),
-        absolute_expires_at,
-    )
+    session_expires_at = _idle_expiration(now, absolute_expires_at, auth_session.persistent)
     access_expires_at = min(
         now + timedelta(minutes=settings.access_token_expire_minutes),
         session_expires_at,

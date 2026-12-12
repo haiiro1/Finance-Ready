@@ -555,3 +555,30 @@ def test_login_with_remember_me_keeps_cookies_after_browser_closes(client, regis
     refreshed = client.post("/api/v1/auth/refresh", headers={"X-CSRF-Token": csrf_token})
     assert refreshed.status_code == 200
     assert all("max-age=" in value.lower() for value in _auth_cookie_headers(refreshed))
+
+
+def test_remember_me_session_lasts_seven_days_without_idle_timeout(
+    client, registered_user, session
+):
+    before = datetime.now(timezone.utc)
+    response = client.post("/api/v1/auth/login", json={**_LOGIN_PAYLOAD, "remember_me": True})
+    assert response.status_code == 200
+    auth_session = session.exec(select(AuthSession)).one()
+    absolute = auth_session.absolute_expires_at
+    idle = auth_session.expires_at
+    if absolute.tzinfo is None:
+        absolute = absolute.replace(tzinfo=timezone.utc)
+        idle = idle.replace(tzinfo=timezone.utc)
+    assert absolute >= before + timedelta(days=7) - timedelta(seconds=5)
+    assert idle == absolute
+
+    # Using the API must not shorten it back to the 30-minute idle window.
+    me = client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {response.json()['access_token']}"}
+    )
+    assert me.status_code == 200
+    session.refresh(auth_session)
+    expires = auth_session.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    assert expires == absolute
