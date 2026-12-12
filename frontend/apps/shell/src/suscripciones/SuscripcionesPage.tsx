@@ -1161,7 +1161,7 @@ function SubscriptionFormDialog({
         </FormSection>
 
         {!subscription && (
-          <FormSection title="¿La compartes?" note="Opcional. Marca quién te devuelve una parte.">
+          <FormSection title="¿La compartes?" note="Opcional. Marca quién te paga una parte.">
             <ShareOnCreate
               token={token}
               value={share}
@@ -1519,7 +1519,7 @@ function PayRenewalDialog({
         {owed && (
           <FormSection
             title="Lo que te deberán"
-            note={'Aparecerá en "Te deben" hasta que registres que te devolvieron.'}
+            note={'Aparecerá en "Te deben" hasta que registres que te pagaron.'}
           >
             <ul className="flex flex-col gap-2">
               {owed.map((row, index) => (

@@ -81,15 +81,15 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   await flush();
   expect(listResponsibilities).toHaveBeenCalledWith('t', 'pending');
   expect(plain(container.textContent)).toContain('Tedebe$1.333');
-  expect(plain(container.textContent)).toContain('yadevolvió$2.000');
+  expect(plain(container.textContent)).toContain('yapagó$2.000');
 
-  await click(button(container, 'Registrar devolución'));
+  await click(button(container, 'Registrar pago'));
   const dialog = document.querySelector('[role="dialog"]')!;
   const options = [...dialog.querySelectorAll('option')].map((option) => option.textContent);
   expect(options).toEqual(['Cuenta CLP']);
   expect(dialog.textContent?.replace(/\s/g, '')).toContain('Falta$1.333');
   const submit = [...dialog.querySelectorAll('button')].find(
-    (item) => item.textContent === 'Registrar devolución',
+    (item) => item.textContent === 'Registrar pago',
   )!;
   await click(submit);
   await flush();
@@ -99,7 +99,7 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   const [first, second] = vi.mocked(reimburse).mock.calls;
   expect(first[2]).toMatchObject({ account_id: 1, amount: '1333' });
   expect(second[2].idempotency_key).toBe(first[2].idempotency_key);
-  expect(container.textContent).toContain('Registraste que Ana te devolvió');
+  expect(container.textContent).toContain('Registraste que Ana te pagó');
   expect(listResponsibilities).toHaveBeenCalledTimes(2);
 });
 

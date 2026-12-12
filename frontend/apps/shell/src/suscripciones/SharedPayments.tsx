@@ -282,7 +282,7 @@ function ResponsibilityRow({
         <p className="text-xs text-muted-foreground">
           Cobro del {formatDate(item.due_on, true)}. Su parte:{' '}
           {formatMoney(item.amount, item.currency)}
-          {partial && `, ya devolvió ${formatMoney(item.reimbursed_amount, item.currency)}`}.
+          {partial && `, ya pagó ${formatMoney(item.reimbursed_amount, item.currency)}`}.
         </p>
       </div>
       <div className="flex items-center gap-3">
@@ -298,9 +298,9 @@ function ResponsibilityRow({
             type="button"
             onClick={onReimburse}
             className={SECONDARY_BUTTON}
-            aria-label={`Registrar devolución de ${item.participant_alias} por ${item.subscription_name}`}
+            aria-label={`Registrar pago de ${item.participant_alias} por ${item.subscription_name}`}
           >
-            Registrar devolución
+            Registrar pago
           </button>
         )}
       </div>
@@ -487,7 +487,7 @@ function ReimbursementDialog({
         idempotency_key: keyFor({ id: item.id, ...payload }),
       });
       onDone(
-        `Registraste que ${item.participant_alias} te devolvió ${formatMoney(canonical, item.currency)}.`,
+        `Registraste que ${item.participant_alias} te pagó ${formatMoney(canonical, item.currency)}.`,
       );
     } catch (caught) {
       const apiError = asApiError(caught);
@@ -500,7 +500,7 @@ function ReimbursementDialog({
 
   return (
     <DialogShell
-      title={`${item.participant_alias} te devuelve`}
+      title={`${item.participant_alias} te paga`}
       description={`${item.subscription_name}, cobro del ${formatDate(item.due_on, true)}.`}
       onClose={onClose}
       closeDisabled={busy}
@@ -512,7 +512,7 @@ function ReimbursementDialog({
             {/[1-9]/.test(item.reimbursed_amount) && (
               <>
                 <br />
-                ya devolvió {formatMoney(item.reimbursed_amount, item.currency)}
+                ya pagó {formatMoney(item.reimbursed_amount, item.currency)}
               </>
             )}
           </p>
@@ -524,7 +524,7 @@ function ReimbursementDialog({
           </p>
         </div>
         <FormSection
-          title="Lo que te devolvió"
+          title="Lo que te pagó"
           note="Registra solo dinero que ya recibiste. Entra a tu cuenta y baja tu gasto en la suscripción; no cuenta como ingreso."
         >
           <div className="flex flex-col gap-1.5">
@@ -605,7 +605,7 @@ function ReimbursementDialog({
             Cancelar
           </button>
           <button type="submit" disabled={busy || accounts.length === 0} className={PRIMARY_BUTTON}>
-            {busy ? 'Registrando…' : 'Registrar devolución'}
+            {busy ? 'Registrando…' : 'Registrar pago'}
           </button>
         </div>
       </form>
