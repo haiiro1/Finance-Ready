@@ -1030,8 +1030,13 @@ function SubscriptionFormDialog({
             </select>
           </FormField>
         </div>
-        <fieldset className="grid grid-cols-[6rem_1fr] gap-3">
-          <legend className="mb-1.5 text-xs font-bold text-popover-foreground">Se cobra</legend>
+        <fieldset className="grid grid-cols-[auto_6rem_1fr] items-center gap-3">
+          <legend className="mb-1.5 text-xs font-bold text-popover-foreground">
+            Cada cuánto se cobra
+          </legend>
+          <span className="text-sm text-foreground" aria-hidden="true">
+            Cada
+          </span>
           <label className="sr-only" htmlFor={`${formId}-interval`}>
             Cada cuántos períodos
           </label>
@@ -1059,6 +1064,10 @@ function SubscriptionFormDialog({
             <option value="monthly">{interval === '1' ? 'mes' : 'meses'}</option>
             <option value="yearly">{interval === '1' ? 'año' : 'años'}</option>
           </select>
+          <span className="col-span-3 text-xs text-muted-foreground">
+            Por ejemplo, cada 1 mes para un plan mensual o cada 1 año para uno anual. Se repite
+            hasta que la pauses o la canceles.
+          </span>
         </fieldset>
         <FormField label="Fecha de un cobro" htmlFor={`${formId}-anchor`}>
           <input
