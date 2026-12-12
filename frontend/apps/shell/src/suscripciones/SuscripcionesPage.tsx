@@ -17,11 +17,13 @@ import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards } from '../cards/cardsApi';
 import { DialogShell } from '../shell/DialogShell';
-import { SharedPaymentsPanel, ShareRuleSection } from './SharedPayments';
+import { SharedPaymentsPanel, ShareOnCreate, ShareRuleSection } from './SharedPayments';
+import type { NewShare } from './SharedPayments';
 import {
   changeSubscriptionStatus,
   createSubscription,
   listRenewals,
+  setShareRule,
   listSubscriptions,
   payRenewal,
   skipRenewal,
@@ -927,6 +929,7 @@ function SubscriptionFormDialog({
         : '',
   );
   const [categoryId, setCategoryId] = useState(String(subscription?.category_id ?? ''));
+  const [share, setShare] = useState<NewShare>({ people: [], mePays: true });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const accounts = references.accounts.filter((item) => item.currency === currency);
@@ -962,11 +965,22 @@ function SubscriptionFormDialog({
     };
     setSubmitting(true);
     try {
-      onSaved(
-        subscription
-          ? await updateSubscription(token, subscription.id, payload)
-          : await createSubscription(token, payload),
-      );
+      if (subscription) return onSaved(await updateSubscription(token, subscription.id, payload));
+      const created = await createSubscription(token, payload);
+      if (share.people.length) {
+        // The subscription exists already: a failed split is reported, never retried as a new one.
+        await setShareRule(token, created.id, {
+          owner_weight: share.mePays ? 1 : 0,
+          shares: share.people.map((id) => ({ participant_id: id, weight: 1 })),
+        }).catch((caught: unknown) => {
+          const apiError = asApiError(caught);
+          if (apiError.status === 401) throw apiError;
+          window.alert(
+            `Se creó ${created.name}, pero no se pudo guardar el reparto. Ábrela y usa "Repartir".`,
+          );
+        });
+      }
+      onSaved(created);
     } catch (caught) {
       const apiError = asApiError(caught);
       if (apiError.status === 401) return onUnauthorized();
@@ -1112,6 +1126,15 @@ function SubscriptionFormDialog({
             )}
           </select>
         </FormField>
+        {!subscription && (
+          <ShareOnCreate
+            token={token}
+            value={share}
+            onChange={setShare}
+            disabled={submitting}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
         <CategoryField
           id={`${formId}-category`}
           token={token}

@@ -596,10 +596,10 @@ export function ShareRuleSection({
     const valid = (value: number, min: number) =>
       Number.isInteger(value) && value >= min && value <= 100;
     if (!valid(owner, 0) || shares.some((item) => !valid(item.weight, 1))) {
-      return setError('Las partes deben ser números enteros entre 1 y 100 (la tuya puede ser 0).');
+      return setError('Las partes deben ser números enteros entre 1 y 100.');
     }
     if (owner === 0 && shares.length === 0)
-      return setError('Alguien tiene que pagar la suscripción.');
+      return setError('Si tú no pagas, marca al menos a una persona.');
     setBusy(true);
     setError(null);
     try {
@@ -649,15 +649,25 @@ export function ShareRuleSection({
         <form onSubmit={save} className="mt-3 flex flex-col gap-3" noValidate>
           <p className="text-sm text-muted-foreground">
             Indica cuántas partes paga cada uno: 1 y 1 es mitad y mitad. Al registrar cada pago,
-            Finance Ready calcula los montos; si no da exacto, la diferencia de redondeo queda a tu
-            cargo.
+            Finance Ready calcula los montos.
           </p>
-          <WeightField
-            id={`${ids}-owner`}
-            label="Tus partes"
-            value={draft.owner}
-            onChange={(value) => setDraft({ ...draft, owner: value })}
-          />
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={draft.owner === '0'}
+              onChange={(event) => setDraft({ ...draft, owner: event.target.checked ? '0' : '1' })}
+              className="h-4 w-4 rounded border-input"
+            />
+            Yo no pago: solo se cobra en mi tarjeta o cuenta
+          </label>
+          {draft.owner !== '0' && (
+            <WeightField
+              id={`${ids}-owner`}
+              label="Tus partes"
+              value={draft.owner}
+              onChange={(value) => setDraft({ ...draft, owner: value })}
+            />
+          )}
           {data.participants.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Primero agrega personas en "Pagos compartidos", debajo de la lista.
@@ -719,7 +729,9 @@ export function ShareRuleSection({
       ) : (
         <ul className="mt-2 flex flex-col gap-1 text-sm text-foreground">
           <li>
-            Tú: {partsLabel(rule.owner_weight)} de {totalParts}
+            {rule.owner_weight
+              ? `Tú: ${partsLabel(rule.owner_weight)} de ${totalParts}`
+              : 'Tú no pagas: solo se cobra en tu medio de pago.'}
           </li>
           {rule.shares.map((item) => (
             <li key={item.participant_id}>
@@ -764,5 +776,148 @@ function WeightField({
         className={`${INPUT_CLASS} w-24`}
       />
     </div>
+  );
+}
+
+export type NewShare = { people: number[]; mePays: boolean };
+
+/** Who shares a new subscription, picked while creating it: equal parts, editable later. */
+export function ShareOnCreate({
+  token,
+  value,
+  onChange,
+  disabled,
+  onUnauthorized,
+}: {
+  token: string;
+  value: NewShare;
+  onChange: (value: NewShare) => void;
+  disabled: boolean;
+  onUnauthorized: () => void;
+}) {
+  const ids = useId();
+  const [people, setPeople] = useState<SubscriptionParticipant[] | null>(null);
+  const [alias, setAlias] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    listParticipants(token)
+      .then((result) => {
+        if (active) setPeople(result.items);
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        const apiError = asApiError(caught);
+        if (apiError.status === 401) return onUnauthorized();
+        setPeople([]);
+        setError(errorMessage(apiError));
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, onUnauthorized]);
+
+  const toggle = (id: number, checked: boolean) =>
+    onChange({
+      ...value,
+      people: checked ? [...value.people, id] : value.people.filter((item) => item !== id),
+    });
+
+  const add = async () => {
+    const name = alias.trim();
+    if (!name) return;
+    setAdding(true);
+    setError(null);
+    try {
+      const person = await createParticipant(token, name);
+      setPeople((current) => [...(current ?? []), person]);
+      onChange({ ...value, people: [...value.people, person.id] });
+      setAlias('');
+    } catch (caught) {
+      const apiError = asApiError(caught);
+      if (apiError.status === 401) return onUnauthorized();
+      setError(errorMessage(apiError));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const shared = value.people.length > 0;
+  return (
+    <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
+      <legend className="px-1 text-xs font-bold text-popover-foreground">
+        ¿La compartes? (opcional)
+      </legend>
+      {people === null ? (
+        <div aria-busy="true" className="h-8 animate-pulse rounded bg-muted" />
+      ) : (
+        people.map((person) => (
+          <label key={person.id} className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={value.people.includes(person.id)}
+              onChange={(event) => toggle(person.id, event.target.checked)}
+              disabled={disabled}
+              className="h-4 w-4 rounded border-input"
+            />
+            {person.alias}
+          </label>
+        ))
+      )}
+      <div className="flex items-end gap-2">
+        <div className="flex flex-1 flex-col gap-1">
+          <label htmlFor={`${ids}-alias`} className="text-xs text-muted-foreground">
+            Agregar persona
+          </label>
+          <input
+            id={`${ids}-alias`}
+            value={alias}
+            maxLength={80}
+            placeholder="Ej: Ana"
+            onChange={(event) => setAlias(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void add();
+              }
+            }}
+            className={INPUT_CLASS}
+            disabled={disabled || adding}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => void add()}
+          disabled={disabled || adding || !alias.trim()}
+          className={SECONDARY_BUTTON}
+        >
+          {adding ? 'Agregando…' : 'Agregar'}
+        </button>
+      </div>
+      {shared && (
+        <label className="flex items-center gap-2 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={!value.mePays}
+            onChange={(event) => onChange({ ...value, mePays: !event.target.checked })}
+            disabled={disabled}
+            className="h-4 w-4 rounded border-input"
+          />
+          Yo no pago: solo se cobra en mi tarjeta o cuenta
+        </label>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {shared
+          ? `Se divide en partes iguales entre ${value.people.length + (value.mePays ? 1 : 0)}. Puedes cambiar las partes después en el detalle.`
+          : 'Si la pagas con otras personas, márcalas para saber cuánto te debe cada una.'}
+      </p>
+      {error && (
+        <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+          {error}
+        </p>
+      )}
+    </fieldset>
   );
 }

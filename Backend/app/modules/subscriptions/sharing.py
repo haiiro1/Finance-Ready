@@ -65,11 +65,17 @@ def split(amount: Decimal, currency: str, owner_weight: int, weights: list[int])
     """Each participant's part, rounded down to the currency's unit.
 
     The rounding residue stays with the owner (who paid the provider), so the parts plus the
-    owner's part always add up to exactly `amount`.
+    owner's part always add up to exactly `amount`. An owner with no part keeps no residue.
     """
     unit = Decimal("1") if currency == "CLP" else Decimal("0.01")
     total = owner_weight + sum(weights)
-    return [(amount * weight / total).quantize(unit, rounding=ROUND_DOWN) for weight in weights]
+    parts = [(amount * weight / total).quantize(unit, rounding=ROUND_DOWN) for weight in weights]
+    if owner_weight == 0:
+        # The owner doesn't pay: the residue goes, one unit each, to the first participants.
+        residue = int((amount - sum(parts)) / unit)
+        for index in range(residue):
+            parts[index % len(parts)] += unit
+    return parts
 
 
 # ── Participants ──
