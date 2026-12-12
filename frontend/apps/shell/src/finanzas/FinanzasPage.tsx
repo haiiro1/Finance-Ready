@@ -6,11 +6,9 @@ import type {
   CurrencyCode,
   FinancialAccount,
   FinancialCard,
-  FinancialCategorySummary,
   FinancialCategory,
   FinancialEvent,
   FinancialEventKind,
-  FinancialMonthlySummary,
   FinancialTransactionSummary,
   LoanObligation,
   ManualFinancialEventCreateRequest,
@@ -24,6 +22,8 @@ import { CardPurchaseForm } from '../cards/CardPurchaseForm';
 import { useCreditBooks } from '../cards/creditBooks';
 import { listAllLoans } from '../loans/loansApi';
 import { DialogShell } from '../shell/DialogShell';
+import { ExpenseCategories, MonthlyEvolution } from './AnalysisCards';
+import { formatMonth } from './analysisMath';
 import { getFinancialPreferences } from '../settings/settingsApi';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
@@ -1217,148 +1217,6 @@ function FinancialSummary({
   );
 }
 
-function MonthlyEvolution({ items }: { items: FinancialMonthlySummary[] }) {
-  const currencies = [...new Set(items.map((item) => item.currency))].sort();
-
-  return (
-    <Card className="p-4 sm:p-5">
-      <h3 className="text-sm font-bold text-foreground">Evolución mensual</h3>
-      <p className="mt-1 text-xs text-muted-foreground">Ingresos y gastos por mes.</p>
-      {currencies.length === 0 ? (
-        <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
-          No hay datos mensuales para esta selección.
-        </p>
-      ) : (
-        currencies.map((currency) => {
-          const rows = items.filter((item) => item.currency === currency);
-          const maximum = maxMagnitude(rows.flatMap((item) => [item.income, item.expense]));
-          return (
-            <section key={currency} className="mt-5" aria-labelledby={`monthly-${currency}`}>
-              <h4 id={`monthly-${currency}`} className="text-xs font-bold text-foreground">
-                {currency}
-              </h4>
-              <ul className="mt-3 space-y-4" aria-label={`Datos mensuales exactos en ${currency}`}>
-                {rows.map((item) => (
-                  <li
-                    key={`${item.month}-${currency}`}
-                    className="rounded-lg border border-border p-3"
-                  >
-                    <p className="mb-3 text-xs font-bold text-foreground">
-                      {formatMonth(item.month)}
-                    </p>
-                    <div className="space-y-2.5">
-                      <AnalyticsBar
-                        label="Ingresos"
-                        value={item.income}
-                        currency={currency}
-                        maximum={maximum}
-                        tone="bg-emerald-600"
-                      />
-                      <AnalyticsBar
-                        label="Gastos adquiridos"
-                        value={item.expense}
-                        currency={currency}
-                        maximum={maximum}
-                        tone="bg-slate-500"
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })
-      )}
-    </Card>
-  );
-}
-
-function ExpenseCategories({
-  items,
-  categories,
-}: {
-  items: FinancialCategorySummary[];
-  categories: FinancialCategory[];
-}) {
-  const currencies = [...new Set(items.map((item) => item.currency))].sort();
-  const names = new Map(categories.map((category) => [category.id, category.name]));
-
-  return (
-    <Card className="p-4 sm:p-5">
-      <h3 className="text-sm font-bold text-foreground">Gastos por categoría</h3>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Gasto adquirido neto, separado por moneda.
-      </p>
-      {currencies.length === 0 ? (
-        <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
-          No hay gastos por categoría para esta selección.
-        </p>
-      ) : (
-        currencies.map((currency) => {
-          const rows = items
-            .filter((item) => item.currency === currency)
-            .sort((left, right) => compareMagnitude(right.amount, left.amount));
-          const maximum = maxMagnitude(rows.map((item) => item.amount));
-          return (
-            <section key={currency} className="mt-5" aria-labelledby={`categories-${currency}`}>
-              <h4 id={`categories-${currency}`} className="text-xs font-bold text-foreground">
-                {currency}
-              </h4>
-              <ul
-                className="mt-3 space-y-3"
-                aria-label={`Gastos exactos por categoría en ${currency}`}
-              >
-                {rows.map((item) => (
-                  <li key={`${item.category_id}-${currency}`}>
-                    <AnalyticsBar
-                      label={names.get(item.category_id) ?? `Categoría #${item.category_id}`}
-                      value={item.amount}
-                      currency={currency}
-                      maximum={maximum}
-                      tone="bg-slate-500"
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })
-      )}
-    </Card>
-  );
-}
-
-function AnalyticsBar({
-  label,
-  value,
-  currency,
-  maximum,
-  tone,
-}: {
-  label: string;
-  value: string;
-  currency: CurrencyCode;
-  maximum: bigint;
-  tone: string;
-}) {
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3 text-xs">
-        <span className="font-medium text-foreground">{label}</span>
-        <span className="whitespace-nowrap font-semibold tabular-nums text-foreground">
-          {formatMoney(value, currency)}
-        </span>
-      </div>
-      <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <div
-          className={`h-full rounded-full ${tone}`}
-          style={{ width: visualPercentage(value, maximum) }}
-        />
-      </div>
-    </div>
-  );
-}
-
 function EventList({
   events,
   references,
@@ -1486,60 +1344,6 @@ function EventRow({
       />
     </button>
   );
-}
-
-function decimalToScaled(value: string): bigint {
-  const negative = value.startsWith('-');
-  const unsigned = negative || value.startsWith('+') ? value.slice(1) : value;
-  const [integer, fraction = ''] = unsigned.split('.');
-  const scaled = BigInt(integer || '0') * 10_000n + BigInt(fraction.padEnd(4, '0').slice(0, 4));
-  return negative ? -scaled : scaled;
-}
-
-function magnitude(value: string): bigint {
-  const scaled = decimalToScaled(value);
-  return scaled < 0n ? -scaled : scaled;
-}
-
-function maxMagnitude(values: string[]): bigint {
-  return values.reduce((maximum, value) => {
-    const current = magnitude(value);
-    return current > maximum ? current : maximum;
-  }, 0n);
-}
-
-function compareMagnitude(left: string, right: string): number {
-  const leftValue = magnitude(left);
-  const rightValue = magnitude(right);
-  if (leftValue === rightValue) return 0;
-  return leftValue > rightValue ? 1 : -1;
-}
-
-function visualPercentage(value: string, maximum: bigint): string {
-  const current = magnitude(value);
-  if (current === 0n || maximum === 0n) return '0%';
-  const percentage = (current * 100n) / maximum;
-  return `${percentage === 0n ? 1n : percentage}%`;
-}
-
-function formatMonth(value: string): string {
-  const [year, rawMonth] = value.split('-');
-  const month = Number(rawMonth);
-  const labels = [
-    'enero',
-    'febrero',
-    'marzo',
-    'abril',
-    'mayo',
-    'junio',
-    'julio',
-    'agosto',
-    'septiembre',
-    'octubre',
-    'noviembre',
-    'diciembre',
-  ];
-  return month >= 1 && month <= 12 ? `${labels[month - 1]} ${year}` : value;
 }
 
 function capitalize(value: string): string {
