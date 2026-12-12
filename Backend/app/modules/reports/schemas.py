@@ -44,3 +44,43 @@ class ObservedReportResponse(SQLModel):
     loans: list[LoanCurrencySummary] | None = None  # outstanding principal at the cutoff
     installments: list[InstallmentStatus] | None = None
     errors: dict[str, str]
+
+
+class ProjectedCommitment(SQLModel):
+    """One known future amount, traceable to the record it comes from."""
+
+    source: str  # loan_installment | card_cycle | subscription_renewal
+    source_id: int  # installment, billing cycle or subscription id
+    parent_id: int  # loan, card or subscription id
+    label: str
+    due_on: date
+    amount: str
+    currency: str
+    direction: str  # payable: you pay it; receivable: someone pays you
+    overdue: bool  # due before the cutoff and still unpaid
+
+
+class ProjectedTotals(SQLModel):
+    currency: str
+    payable: str
+    receivable: str
+
+
+class ProjectedMonth(ProjectedTotals):
+    month: str  # YYYY-MM
+
+
+class ProjectionResponse(SQLModel):
+    """Known commitments only: no averages, estimates, conversions or future balances."""
+
+    generated_at: datetime
+    timezone: str
+    cutoff_on: date  # today in the financial timezone; horizon starts here
+    horizon_months: int
+    horizon_end: date  # last day included
+    sources: list[str]  # sources that loaded
+    errors: dict[str, str]  # sources that failed: their items are missing, not zero
+    items: list[ProjectedCommitment]
+    overdue: list[ProjectedTotals]  # unpaid and already past due, per currency
+    months: list[ProjectedMonth]  # due from the cutoff to horizon_end, per month and currency
+    limitations: list[str]
