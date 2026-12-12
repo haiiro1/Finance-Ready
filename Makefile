@@ -7,7 +7,7 @@ S ?= backend
 	build up down restart \
 	up-service logs logs-service ps shell \
 	backend-lint backend-fix backend-test test-docker \
-	frontend-lint frontend-format frontend-format-check frontend-build \
+	frontend-lint frontend-test frontend-format frontend-format-check frontend-build \
 	lint test format validate \
 	clean nuke
 
@@ -33,11 +33,12 @@ help:
 	@printf "  backend-test           Ejecuta Pytest en Backend/\n"
 	@printf "  test-docker            Ejecuta Pytest dentro del contenedor backend\n"
 	@printf "  frontend-lint          Ejecuta ESLint en frontend/\n"
+	@printf "  frontend-test          Ejecuta los tests de frontend (Vitest)\n"
 	@printf "  frontend-format        Aplica Prettier en frontend/\n"
 	@printf "  frontend-format-check  Verifica formato con Prettier en frontend/\n"
 	@printf "  frontend-build         Compila el workspace frontend\n"
 	@printf "  lint                   Ejecuta lint backend + frontend\n"
-	@printf "  test                   Ejecuta tests backend localmente\n"
+	@printf "  test                   Ejecuta tests backend y frontend localmente\n"
 	@printf "  format                 Aplica formato frontend\n"
 	@printf "  validate               Ejecuta lint, tests, formato check y build\n"
 	@printf "\n\033[0;33mLimpieza\033[0m\n"
@@ -99,6 +100,9 @@ test-docker:
 frontend-lint:
 	cd frontend && pnpm.cmd lint
 
+frontend-test:
+	cd frontend && pnpm.cmd test
+
 frontend-format:
 	cd frontend && pnpm.cmd format
 
@@ -112,11 +116,11 @@ frontend-build:
 
 lint: backend-lint frontend-lint
 
-test: backend-test
+test: backend-test frontend-test
 
 format: frontend-format
 
-validate: backend-lint backend-test frontend-lint frontend-format-check frontend-build
+validate: backend-lint backend-test frontend-lint frontend-test frontend-format-check frontend-build
 
 # --- Limpieza ---
 

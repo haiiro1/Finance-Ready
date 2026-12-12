@@ -129,11 +129,12 @@ make backend-fix             # Auto-fix con Ruff en Backend/
 make backend-test            # Pytest en Backend/
 make test-docker             # Pytest dentro del contenedor backend
 make frontend-lint           # ESLint en frontend/
+make frontend-test           # Vitest en frontend/ (pnpm test)
 make frontend-format         # Prettier en frontend/
 make frontend-format-check   # Verifica formato con Prettier
 make frontend-build          # Compila el workspace frontend
 make lint                    # lint backend + frontend
-make test                    # tests backend
+make test                    # tests backend + frontend
 make validate                # lint + tests + format check + build
 
 # Limpieza
