@@ -1,4 +1,4 @@
-import { cloneElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { cloneElement, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   CardBillingCycle,
   CurrencyCode,
@@ -36,6 +36,7 @@ import {
   type CardsApiError,
 } from '../cards/cardsApi';
 import { listFinancialCategories } from '../transactions/categoriesApi';
+import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
@@ -361,6 +362,24 @@ function errorMessage(error: LoansApiError): string {
     idempotency_conflict: 'La operación ya fue enviada con datos diferentes.',
   };
   return messages[error.code] ?? error.message;
+}
+
+// Every loan form can create a category in place; the new one joins the workspace list.
+const CategoryCreatedContext = createContext<(category: FinancialCategory) => void>(() => undefined);
+
+function LoanNewCategory({ type, onSelect }: { type: 'income' | 'expense'; onSelect: (categoryId: string) => void }) {
+  const { token } = useAuth();
+  const addCategory = useContext(CategoryCreatedContext);
+  return (
+    <NewCategoryInline
+      token={token}
+      type={type}
+      onCreated={(category) => {
+        addCategory(category);
+        onSelect(String(category.id));
+      }}
+    />
+  );
 }
 
 export function LoansWorkspace() {
@@ -941,6 +960,8 @@ export function LoansWorkspace() {
     }
   }
 
+  const addCategory = useCallback((category: FinancialCategory) => setCategories((current) => [...current, category]), []);
+
   function categoriesFor(loan: LoanObligation): FinancialCategory[] {
     const type = loan.direction === 'borrowed' ? 'expense' : 'income';
     return categories.filter((category) => category.deleted_at === null && category.type === type);
@@ -1247,6 +1268,7 @@ export function LoansWorkspace() {
   const focusedView = selectedLoan !== null;
 
   return (
+    <CategoryCreatedContext.Provider value={addCategory}>
     <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -1465,6 +1487,7 @@ export function LoansWorkspace() {
         </Card>
       )}
     </div>
+    </CategoryCreatedContext.Provider>
   );
 }
 
@@ -1498,6 +1521,7 @@ function LoanForm({
   onActivate: () => void;
 }) {
   const { token } = useAuth();
+  const addCategory = useContext(CategoryCreatedContext);
   const [cardOrigin, setCardOrigin] = useState(Boolean(initialCardKey));
   const [cardKey, setCardKey] = useState(initialCardKey || creditBooks[0]?.key || '');
   const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({ amount: null, installments: 1 });
@@ -1796,7 +1820,9 @@ function LoanForm({
               label="Categoría del gasto"
               help="El monto inicial se registrará como gasto en esta categoría al activar la deuda."
               required
-            >
+            
+            after={<LoanNewCategory type="expense" onSelect={(id) => onChange({ disbursementCategoryId: id })} />}
+          >
               <select
                 value={form.disbursementCategoryId}
                 onChange={(event) => onChange({ disbursementCategoryId: event.target.value })}
@@ -1987,7 +2013,9 @@ function LoanForm({
                     value={form.advanceFee}
                     onChange={(value) => onChange({ advanceFee: value })}
                   />
-                  <Field {...validationProps} label="Categoría del costo" help="Categoría de gasto para el interés y la comisión.">
+                  <Field {...validationProps} label="Categoría del costo" help="Categoría de gasto para el interés y la comisión."
+            after={<LoanNewCategory type="expense" onSelect={(id) => onChange({ advanceCostCategoryId: id })} />}
+          >
                     <select
                       value={form.advanceCostCategoryId}
                       onChange={(event) => onChange({ advanceCostCategoryId: event.target.value })}
@@ -2022,6 +2050,7 @@ function LoanForm({
                 selectedKey={cardKey}
                 hideBookSelect
                 categories={categories}
+                onCategoryCreated={addCategory}
                 defaultDescription={form.name}
                 descriptionLabel="¿Qué compraste?"
                 submitLabel="Registrar compra en la tarjeta"
@@ -3276,7 +3305,9 @@ function DisbursementForm({
         </Field>
       )}
       {loan.direction === 'borrowed' && form.mode === 'purchase' ? (
-        <Field label="Categoría del gasto" help="El monto inicial se registrará como gasto en esta categoría." required>
+        <Field label="Categoría del gasto" help="El monto inicial se registrará como gasto en esta categoría." required
+            after={<LoanNewCategory type="expense" onSelect={(id) => onChange({ categoryId: id })} />}
+          >
           <select
             value={form.categoryId}
             onChange={(event) => onChange({ categoryId: event.target.value })}
@@ -3476,7 +3507,9 @@ function PaymentForm({
           label="Categoría del gasto o ingreso"
           help="Clasifica solo los intereses y cobros. El abono al capital no se contabiliza nuevamente como gasto o ingreso."
           required
-        >
+        
+            after={<LoanNewCategory type={loan.direction === 'borrowed' ? 'expense' : 'income'} onSelect={(id) => onChange({ categoryId: id })} />}
+          >
           <select
             value={form.categoryId}
             onChange={(e) => onChange({ categoryId: e.target.value })}
@@ -3657,7 +3690,9 @@ function PrepaymentForm({
               label="Categoría de los cobros"
               help="Categoría usada para registrar el interés y la comisión del prepago en Finanzas."
               required
-            >
+            
+            after={<LoanNewCategory type={loan.direction === 'borrowed' ? 'expense' : 'income'} onSelect={(id) => onChange({ categoryId: id })} />}
+          >
               <select
                 value={form.categoryId}
                 onChange={(e) => onChange({ categoryId: e.target.value })}
@@ -3816,6 +3851,7 @@ function Field({
   required = false,
   invalid = false,
   errorId,
+  after,
   children,
 }: {
   label: string;
@@ -3823,6 +3859,8 @@ function Field({
   required?: boolean;
   invalid?: boolean;
   errorId?: string;
+  /** Rendered under the control, e.g. "+ Nueva categoría". */
+  after?: React.ReactNode;
   children: React.ReactElement<{
     id?: string;
     required?: boolean;
@@ -3850,6 +3888,7 @@ function Field({
         'aria-invalid': invalid,
         'aria-describedby': errorId ? `${helpId} ${errorId}` : helpId,
       })}
+      {after}
     </div>
   );
 }

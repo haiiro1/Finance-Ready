@@ -25,6 +25,7 @@ import { listAllLoans } from '../loans/loansApi';
 import { DialogShell } from '../shell/DialogShell';
 import { getFinancialPreferences } from '../settings/settingsApi';
 import { listAllCategories } from '../transactions/categoriesApi';
+import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
@@ -722,6 +723,9 @@ export function FinanzasPage() {
           }}
           onCheckDuplicate={hasPotentialDuplicate}
           onSave={saveManualEvent}
+          onCategoryCreated={(category) =>
+            setReferences((current) => ({ ...current, categories: [...current.categories, category] }))
+          }
           onCardPurchaseSaved={() => {
             setEditor(null);
             refreshAfterMutation('Compra con tarjeta registrada. Aumenta la deuda de la tarjeta.');
@@ -1416,10 +1420,12 @@ function ManualEventDialog({
   onClose,
   onCheckDuplicate,
   onSave,
+  onCategoryCreated,
   onCardPurchaseSaved,
 }: {
   event: FinancialEvent | null;
   references: References;
+  onCategoryCreated: (category: FinancialCategory) => void;
   onClose: () => void;
   onCheckDuplicate: (data: ManualFinancialEventCreateRequest, excludedEventId: number | null) => Promise<boolean>;
   onSave: (data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest, eventId: number | null) => Promise<FinancialEvent>;
@@ -1686,6 +1692,7 @@ function ManualEventDialog({
               selectedKey={bookKey}
               onSelectedKeyChange={setBookKey}
               categories={expenseCategories}
+              onCategoryCreated={onCategoryCreated}
               onSaved={onCardPurchaseSaved}
               onCancel={onClose}
             />
@@ -1804,6 +1811,15 @@ function ManualEventDialog({
                 <option key={category.id} value={category.id}>{category.name}</option>
               ))}
             </select>
+            <NewCategoryInline
+              token={token}
+              type={categoryType}
+              disabled={submitting}
+              onCreated={(category) => {
+                onCategoryCreated(category);
+                setCategoryId(category.id);
+              }}
+            />
           </FormField>
         )}
 
