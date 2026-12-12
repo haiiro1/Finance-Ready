@@ -668,43 +668,56 @@ export function ShareRuleSection({
               onChange={(value) => setDraft({ ...draft, owner: value })}
             />
           )}
-          {data.participants.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Primero agrega personas en "Pagos compartidos", debajo de la lista.
-            </p>
-          ) : (
-            data.participants.map((person) => {
-              const included = person.id in draft.weights;
-              return (
-                <div key={person.id} className="flex flex-wrap items-end gap-3">
-                  <label className="flex h-10 items-center gap-2 text-sm text-foreground">
-                    <input
-                      type="checkbox"
-                      checked={included}
-                      onChange={(event) => {
-                        const weights = { ...draft.weights };
-                        if (event.target.checked) weights[person.id] = '1';
-                        else delete weights[person.id];
-                        setDraft({ ...draft, weights });
-                      }}
-                      className="h-4 w-4 rounded border-input"
-                    />
-                    {person.alias}
-                  </label>
-                  {included && (
-                    <WeightField
-                      id={`${ids}-p${person.id}`}
-                      label={`Partes de ${person.alias}`}
-                      value={draft.weights[person.id]}
-                      onChange={(value) =>
-                        setDraft({ ...draft, weights: { ...draft.weights, [person.id]: value } })
-                      }
-                    />
-                  )}
-                </div>
+          {data.participants.map((person) => {
+            const included = person.id in draft.weights;
+            return (
+              <div key={person.id} className="flex flex-wrap items-end gap-3">
+                <label className="flex h-10 items-center gap-2 text-sm text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={included}
+                    onChange={(event) => {
+                      const weights = { ...draft.weights };
+                      if (event.target.checked) weights[person.id] = '1';
+                      else delete weights[person.id];
+                      setDraft({ ...draft, weights });
+                    }}
+                    className="h-4 w-4 rounded border-input"
+                  />
+                  {person.alias}
+                </label>
+                {included && (
+                  <WeightField
+                    id={`${ids}-p${person.id}`}
+                    label={`Partes de ${person.alias}`}
+                    value={draft.weights[person.id]}
+                    onChange={(value) =>
+                      setDraft({ ...draft, weights: { ...draft.weights, [person.id]: value } })
+                    }
+                  />
+                )}
+              </div>
+            );
+          })}
+          <AddPersonInline
+            token={token}
+            disabled={busy}
+            onUnauthorized={onUnauthorized}
+            onAdded={(person) => {
+              setState((current) =>
+                current?.data
+                  ? {
+                      ...current,
+                      data: {
+                        ...current.data,
+                        participants: [...current.data.participants, person],
+                      },
+                    }
+                  : current,
               );
-            })
-          )}
+              setDraft({ ...draft, weights: { ...draft.weights, [person.id]: '1' } });
+            }}
+          />
           {error && (
             <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
               {error}
@@ -795,10 +808,7 @@ export function ShareOnCreate({
   disabled: boolean;
   onUnauthorized: () => void;
 }) {
-  const ids = useId();
   const [people, setPeople] = useState<SubscriptionParticipant[] | null>(null);
-  const [alias, setAlias] = useState('');
-  const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -825,25 +835,6 @@ export function ShareOnCreate({
       people: checked ? [...value.people, id] : value.people.filter((item) => item !== id),
     });
 
-  const add = async () => {
-    const name = alias.trim();
-    if (!name) return;
-    setAdding(true);
-    setError(null);
-    try {
-      const person = await createParticipant(token, name);
-      setPeople((current) => [...(current ?? []), person]);
-      onChange({ ...value, people: [...value.people, person.id] });
-      setAlias('');
-    } catch (caught) {
-      const apiError = asApiError(caught);
-      if (apiError.status === 401) return onUnauthorized();
-      setError(errorMessage(apiError));
-    } finally {
-      setAdding(false);
-    }
-  };
-
   const shared = value.people.length > 0;
   return (
     <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
@@ -866,36 +857,15 @@ export function ShareOnCreate({
           </label>
         ))
       )}
-      <div className="flex items-end gap-2">
-        <div className="flex flex-1 flex-col gap-1">
-          <label htmlFor={`${ids}-alias`} className="text-xs text-muted-foreground">
-            Agregar persona
-          </label>
-          <input
-            id={`${ids}-alias`}
-            value={alias}
-            maxLength={80}
-            placeholder="Ej: Ana"
-            onChange={(event) => setAlias(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void add();
-              }
-            }}
-            className={INPUT_CLASS}
-            disabled={disabled || adding}
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => void add()}
-          disabled={disabled || adding || !alias.trim()}
-          className={SECONDARY_BUTTON}
-        >
-          {adding ? 'Agregando…' : 'Agregar'}
-        </button>
-      </div>
+      <AddPersonInline
+        token={token}
+        disabled={disabled}
+        onUnauthorized={onUnauthorized}
+        onAdded={(person) => {
+          setPeople((current) => [...(current ?? []), person]);
+          onChange({ ...value, people: [...value.people, person.id] });
+        }}
+      />
       {shared && (
         <label className="flex items-center gap-2 text-sm text-foreground">
           <input
@@ -919,5 +889,80 @@ export function ShareOnCreate({
         </p>
       )}
     </fieldset>
+  );
+}
+
+/** Creates a person right where they are needed, without leaving the form. */
+function AddPersonInline({
+  token,
+  disabled,
+  onAdded,
+  onUnauthorized,
+}: {
+  token: string;
+  disabled: boolean;
+  onAdded: (person: SubscriptionParticipant) => void;
+  onUnauthorized: () => void;
+}) {
+  const id = useId();
+  const [alias, setAlias] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const add = async () => {
+    const name = alias.trim();
+    if (!name) return;
+    setAdding(true);
+    setError(null);
+    try {
+      onAdded(await createParticipant(token, name));
+      setAlias('');
+    } catch (caught) {
+      const apiError = asApiError(caught);
+      if (apiError.status === 401) return onUnauthorized();
+      setError(errorMessage(apiError));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-end gap-2">
+        <div className="flex flex-1 flex-col gap-1">
+          <label htmlFor={id} className="text-xs text-muted-foreground">
+            Agregar persona
+          </label>
+          <input
+            id={id}
+            value={alias}
+            maxLength={80}
+            placeholder="Ej: Ana"
+            onChange={(event) => setAlias(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void add();
+              }
+            }}
+            className={INPUT_CLASS}
+            disabled={disabled || adding}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => void add()}
+          disabled={disabled || adding || !alias.trim()}
+          className={SECONDARY_BUTTON}
+        >
+          {adding ? 'Agregando…' : 'Agregar'}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

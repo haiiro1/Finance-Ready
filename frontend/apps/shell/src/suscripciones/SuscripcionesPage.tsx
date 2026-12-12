@@ -11,17 +11,20 @@ import type {
   SubscriptionCreate,
   SubscriptionFrequency,
   SubscriptionRenewalList,
+  SubscriptionSummary,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards } from '../cards/cardsApi';
 import { DialogShell } from '../shell/DialogShell';
+import { CostOverview, UpcomingCharges } from './SubscriptionOverview';
 import { SharedPaymentsPanel, ShareOnCreate, ShareRuleSection } from './SharedPayments';
 import type { NewShare } from './SharedPayments';
 import {
   changeSubscriptionStatus,
   createSubscription,
+  getSubscriptionSummary,
   listRenewals,
   setShareRule,
   listSubscriptions,
@@ -45,8 +48,10 @@ import {
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
   asApiError,
+  daysBetween,
   formatDate,
   localToday,
+  relativeDay,
   useIdempotencyKey,
 } from './subscriptionUi';
 
@@ -103,6 +108,7 @@ export function SuscripcionesPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   // Paying a renewal can create new responsibilities; the shared panel reloads when this changes.
   const [sharedVersion, setSharedVersion] = useState('initial');
+  const [summary, setSummary] = useState<SubscriptionSummary | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
   const requestKey = `${filter}:${reload}`;
   const loading = list?.key !== requestKey;
@@ -156,6 +162,22 @@ export function SuscripcionesPage() {
   }, [token, referencesAttempt, logout]);
 
   const items = loading ? [] : (list?.items ?? []);
+
+  // The summary is a side panel: if it fails the list still works, so it just stays hidden.
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    getSubscriptionSummary(token)
+      .then((result) => {
+        if (active) setSummary(result);
+      })
+      .catch((caught: unknown) => {
+        if (active && asApiError(caught).status === 401) logout();
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, reload, sharedVersion, logout]);
 
   const replaceItem = (updated: Subscription) => {
     setList((current) => {
@@ -251,8 +273,17 @@ export function SuscripcionesPage() {
         </div>
       )}
 
+      {summary && (
+        <CostOverview
+          items={summary.items}
+          onSeeShared={() =>
+            document.getElementById('pagos-compartidos')?.scrollIntoView({ behavior: 'smooth' })
+          }
+        />
+      )}
+
       {filter === 'active' && !loading && !list?.error && items.length > 0 && (
-        <NextChargeSummary items={items} references={references} onOpen={setSelected} />
+        <UpcomingCharges items={items} today={localToday()} onOpen={setSelected} />
       )}
 
       <div
@@ -335,6 +366,7 @@ export function SuscripcionesPage() {
                 <SubscriptionRow
                   subscription={item}
                   references={references}
+                  sharedWith={summary?.shared_with[item.id] ?? 0}
                   onOpen={() => setSelected(item)}
                 />
               </li>
@@ -354,12 +386,14 @@ export function SuscripcionesPage() {
       </Card>
 
       {token && (
-        <SharedPaymentsPanel
-          token={token}
-          accounts={references?.accounts ?? null}
-          version={sharedVersion}
-          onUnauthorized={logout}
-        />
+        <div id="pagos-compartidos" className="scroll-mt-4">
+          <SharedPaymentsPanel
+            token={token}
+            accounts={references?.accounts ?? null}
+            version={sharedVersion}
+            onUnauthorized={logout}
+          />
+        </div>
       )}
 
       {creating && references && token && (
@@ -401,83 +435,15 @@ export function SuscripcionesPage() {
   );
 }
 
-function NextChargeSummary({
-  items,
-  references,
-  onOpen,
-}: {
-  items: Subscription[];
-  references: References | null;
-  onOpen: (subscription: Subscription) => void;
-}) {
-  const overdue = items.filter((item) => item.is_overdue);
-  // Overdue charges get their own warning below; the headline is the next one still ahead.
-  const upcoming = items.filter((item) => !item.is_overdue);
-  const next = (upcoming.length ? upcoming : items).reduce<Subscription | null>(
-    (best, item) =>
-      item.next_renewal_on && (!best || item.next_renewal_on < (best.next_renewal_on ?? ''))
-        ? item
-        : best,
-    null,
-  );
-  if (!next?.next_renewal_on) return null;
-  return (
-    <Card className="overflow-hidden">
-      <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
-        <div>
-          <h3 className="text-sm text-muted-foreground">Próximo cobro</h3>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
-            {formatMoney(next.amount, next.currency)}
-          </p>
-          <p className="mt-1 text-sm text-foreground">
-            {next.name}, {formatDate(next.next_renewal_on)}
-            {(next.account_id || next.card_id) && (
-              <span className="text-muted-foreground"> en {instrumentLabel(next, references)}</span>
-            )}
-          </p>
-        </div>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:text-right">
-          <dt className="text-muted-foreground">Activas</dt>
-          <dd className="text-right font-semibold tabular-nums text-foreground">{items.length}</dd>
-          <dt className="text-muted-foreground">Por registrar</dt>
-          <dd
-            className={`text-right font-semibold tabular-nums ${
-              overdue.length ? 'text-amber-700 dark:text-amber-300' : 'text-foreground'
-            }`}
-          >
-            {overdue.length}
-          </dd>
-        </dl>
-      </div>
-      {overdue.length > 0 && (
-        <div className="border-t border-border bg-amber-50/60 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/20 dark:text-amber-200 sm:px-5">
-          Ya pasó la fecha de cobro de{' '}
-          {overdue.map((item, index) => (
-            <span key={item.id}>
-              {index > 0 && (index === overdue.length - 1 ? ' y ' : ', ')}
-              <button
-                type="button"
-                onClick={() => onOpen(item)}
-                className="font-semibold underline underline-offset-2"
-              >
-                {item.name}
-              </button>
-            </span>
-          ))}
-          . Registra el pago o márcalo como omitido.
-        </div>
-      )}
-    </Card>
-  );
-}
-
 function SubscriptionRow({
   subscription,
   references,
+  sharedWith,
   onOpen,
 }: {
   subscription: Subscription;
   references: References | null;
+  sharedWith: number;
   onOpen: () => void;
 }) {
   const statusLabel = subscription.archived_at
@@ -516,6 +482,11 @@ function SubscriptionRow({
             {frequencyLabel(subscription.frequency, subscription.interval_count)}
           </span>
           <span className="max-w-full truncate">{instrumentLabel(subscription, references)}</span>
+          {sharedWith > 0 && (
+            <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+              Compartida con {sharedWith === 1 ? '1 persona' : `${sharedWith} personas`}
+            </span>
+          )}
           {statusLabel && <span className="font-semibold">{statusLabel}</span>}
           {subscription.is_overdue && (
             <span className="font-semibold text-amber-700 dark:text-amber-300">
@@ -530,7 +501,9 @@ function SubscriptionRow({
         </p>
         {subscription.next_renewal_on && !statusLabel && (
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {formatDate(subscription.next_renewal_on)}
+            {subscription.is_overdue
+              ? formatDate(subscription.next_renewal_on)
+              : `${relativeDay(daysBetween(localToday(), subscription.next_renewal_on))}, ${formatDate(subscription.next_renewal_on)}`}
           </p>
         )}
       </div>

@@ -40,7 +40,15 @@ const base: ProjectionReport = {
     },
   ],
   overdue: [{ currency: 'CLP', payable: '0', receivable: '50000' }],
-  months: [{ month: '2026-12', currency: 'USD', payable: '2.99', receivable: '0' }],
+  months: [
+    {
+      month: '2026-12',
+      currency: 'USD',
+      payable: '2.99',
+      receivable: '0',
+      payable_by_source: { subscription_renewal: '2.99' },
+    },
+  ],
   limitations: ['Solo incluye compromisos registrados.'],
 };
 const plain = (value: string | null | undefined) => (value ?? '').replace(/\s/g, '');

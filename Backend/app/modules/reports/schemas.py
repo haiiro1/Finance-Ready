@@ -68,6 +68,8 @@ class ProjectedTotals(SQLModel):
 
 class ProjectedMonth(ProjectedTotals):
     month: str  # YYYY-MM
+    # payable per source (loan_installment, card_cycle, subscription_renewal); only non-zero
+    payable_by_source: dict[str, str] = {}
 
 
 class ProjectionResponse(SQLModel):

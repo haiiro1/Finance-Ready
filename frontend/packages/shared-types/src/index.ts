@@ -997,6 +997,28 @@ export type ProjectionReport = {
   errors: Partial<Record<'loans' | 'cards' | 'subscriptions', string>>;
   items: ProjectedCommitment[];
   overdue: ProjectedTotals[];
-  months: Array<ProjectedTotals & { month: string }>;
+  months: Array<
+    ProjectedTotals & {
+      month: string;
+      /** Payable per source; only sources with an amount. */
+      payable_by_source: Partial<Record<ProjectedCommitment['source'], string>>;
+    }
+  >;
   limitations: string[];
+};
+
+/** Monthly cost of active subscriptions in one currency (weekly and yearly plans converted). */
+export type SubscriptionCostSummary = {
+  currency: CurrencyCode;
+  active_count: number;
+  monthly_cost: string;
+  my_monthly_part: string;
+  owed_to_me: string;
+  approximate: boolean;
+};
+
+export type SubscriptionSummary = {
+  items: SubscriptionCostSummary[];
+  /** Subscription id -> how many people share it now. */
+  shared_with: Record<string, number>;
 };
