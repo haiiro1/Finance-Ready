@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { FinancialSummaryGroup, ObservedReport } from '@finance-ready/shared-types';
+import type {
+  FinancialSummaryGroup,
+  ObservedReport,
+  ProjectionReport,
+} from '@finance-ready/shared-types';
 import { button, change, click, flush, render } from '../test/dom';
 import { ReportesPage } from './ReportesPage';
-import { getObservedReport } from './reportsApi';
+import { getObservedReport, getProjections } from './reportsApi';
 import { presetPeriod } from './reportPeriods';
 
 const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
@@ -11,7 +15,7 @@ vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
 vi.mock('../transactions/categoriesApi', () => ({
   listAllCategories: vi.fn(async () => [{ id: 3, name: 'Comida', type: 'expense' }]),
 }));
-vi.mock('./reportsApi', () => ({ getObservedReport: vi.fn() }));
+vi.mock('./reportsApi', () => ({ getObservedReport: vi.fn(), getProjections: vi.fn() }));
 
 function group(currency: 'CLP' | 'USD', values: Partial<FinancialSummaryGroup>) {
   return {
@@ -89,6 +93,43 @@ const report: ObservedReport = {
 // Ignores spaces (formatMoney uses a non-breaking one after the symbol).
 const plain = (value: string | null) => (value ?? '').replace(/\s/g, '');
 
+const projection: ProjectionReport = {
+  generated_at: '2026-12-12T12:00:00Z',
+  timezone: 'America/Santiago',
+  cutoff_on: '2026-12-12',
+  horizon_months: 3,
+  horizon_end: '2027-03-12',
+  sources: ['loans', 'subscriptions'],
+  errors: { cards: 'No se pudo cargar esta fuente.' },
+  items: [
+    {
+      source: 'subscription_renewal',
+      source_id: 1,
+      parent_id: 1,
+      label: 'Streaming',
+      due_on: '2026-12-20',
+      amount: '9990',
+      currency: 'CLP',
+      direction: 'payable',
+      overdue: false,
+    },
+    {
+      source: 'loan_installment',
+      source_id: 4,
+      parent_id: 2,
+      label: 'Préstamo a Ana, cuota 1',
+      due_on: '2026-12-01',
+      amount: '50000',
+      currency: 'CLP',
+      direction: 'receivable',
+      overdue: true,
+    },
+  ],
+  overdue: [{ currency: 'CLP', payable: '0', receivable: '50000' }],
+  months: [{ month: '2026-12', currency: 'CLP', payable: '9990', receivable: '0' }],
+  limitations: ['Solo incluye compromisos registrados.'],
+};
+
 beforeEach(() => {
   vi.mocked(getObservedReport).mockReset();
 });
@@ -118,10 +159,13 @@ test('shows observed totals per currency, comparison and obligations without dem
   // A failing block says so; the others still show their data.
   expect(panel.querySelector('[role="alert"]')?.textContent).toContain('No se pudo cargar');
 
+  vi.mocked(getProjections).mockResolvedValue(projection);
   await click(button(container, 'Proyecciones'));
-  expect(container.querySelector('#panel-projections')?.textContent).toContain(
-    'aún no disponibles',
-  );
+  await flush();
+  const projections = container.querySelector('#panel-projections')!;
+  expect(projections.textContent).toContain('no gastos ocurridos');
+  expect(plain(projections.textContent)).toContain('$9.990');
+  expect(getProjections).toHaveBeenCalledWith('token', 3);
 });
 
 test('currency filter keeps one currency and a load error can be retried', async () => {
