@@ -1911,7 +1911,7 @@ function CardBrandMark({ network }: { network: string | null }) {
     );
   }
   return (
-    <span className="max-w-24 truncate text-[10px] font-black uppercase tracking-wider text-white">
+    <span className="max-w-24 truncate text-xs font-bold text-white">
       {network?.trim() || 'Finance Ready'}
     </span>
   );
