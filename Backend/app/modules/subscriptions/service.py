@@ -566,6 +566,10 @@ def _record_renewal(
         item.updated_at = datetime.now(timezone.utc)
         session.add(item)
         session.flush()
+        if event is not None:
+            from app.modules.subscriptions.sharing import create_responsibilities
+
+            create_responsibilities(session, item, renewal, _event_expense(session, event)[0])
         _audit(session, item, f"renewal_{status}", before)
         session.commit()
     except IntegrityError:

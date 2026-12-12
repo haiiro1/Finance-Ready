@@ -15,7 +15,14 @@ from app.modules.loans.models import (
     LoanScheduleRevision,
 )
 from app.modules.settings.models import FinancialPreferences
-from app.modules.subscriptions.models import FinancialSubscription, SubscriptionRenewal
+from app.modules.subscriptions.models import (
+    FinancialSubscription,
+    SubscriptionParticipant,
+    SubscriptionReimbursement,
+    SubscriptionRenewal,
+    SubscriptionResponsibility,
+    SubscriptionShare,
+)
 from app.modules.transactions.models import (
     AccountPosting,
     CardPosting,
@@ -283,6 +290,7 @@ _DOMAIN_COLLECTIONS: dict[
                 "account_id",
                 "card_id",
                 "category_id",
+                "owner_weight",
                 "paused_at",
                 "cancelled_at",
                 "created_at",
@@ -293,6 +301,27 @@ _DOMAIN_COLLECTIONS: dict[
         "renewals": (
             SubscriptionRenewal,
             ("id", "subscription_id", "due_on", "status", "event_id", "created_at"),
+        ),
+        "participants": (
+            SubscriptionParticipant,
+            ("id", "alias", "created_at", "updated_at", "archived_at"),
+        ),
+        "shares": (SubscriptionShare, ("id", "subscription_id", "participant_id", "weight")),
+        "responsibilities": (
+            SubscriptionResponsibility,
+            (
+                "id",
+                "subscription_id",
+                "renewal_id",
+                "participant_id",
+                "amount",
+                "currency",
+                "created_at",
+            ),
+        ),
+        "reimbursements": (
+            SubscriptionReimbursement,
+            ("id", "responsibility_id", "event_id", "amount", "created_at"),
         ),
     },
 }

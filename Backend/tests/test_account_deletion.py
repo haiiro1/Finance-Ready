@@ -25,7 +25,14 @@ from app.modules.loans.models import (
 )
 from app.modules.settings.models import FinancialAuditEvent
 from app.modules.settings.service import ensure_financial_defaults
-from app.modules.subscriptions.models import FinancialSubscription, SubscriptionRenewal
+from app.modules.subscriptions.models import (
+    FinancialSubscription,
+    SubscriptionParticipant,
+    SubscriptionReimbursement,
+    SubscriptionRenewal,
+    SubscriptionResponsibility,
+    SubscriptionShare,
+)
 from app.modules.transactions.models import (
     AccountPosting,
     CardPosting,
@@ -371,7 +378,7 @@ def test_purge_account_with_every_persisted_domain(session):
             description="Expense",
         )
     )
-    persist(
+    reimbursement_event = persist(
         FinancialEvent(
             user_id=user_id,
             kind="reversal",
@@ -455,7 +462,7 @@ def test_purge_account_with_every_persisted_domain(session):
             account_id=account.id,
         )
     )
-    persist(
+    renewal = persist(
         SubscriptionRenewal(
             user_id=user_id,
             subscription_id=subscription.id,
@@ -463,6 +470,35 @@ def test_purge_account_with_every_persisted_domain(session):
             status="paid",
             event_id=original.id,
             idempotency_key="renewal-1",
+            payload_hash="hash",
+        )
+    )
+    participant = persist(SubscriptionParticipant(user_id=user_id, alias="Ana"))
+    persist(
+        SubscriptionShare(
+            user_id=user_id,
+            subscription_id=subscription.id,
+            participant_id=participant.id,
+            weight=1,
+        )
+    )
+    responsibility = persist(
+        SubscriptionResponsibility(
+            user_id=user_id,
+            subscription_id=subscription.id,
+            renewal_id=renewal.id,
+            participant_id=participant.id,
+            amount=Decimal("4995"),
+            currency="CLP",
+        )
+    )
+    persist(
+        SubscriptionReimbursement(
+            user_id=user_id,
+            responsibility_id=responsibility.id,
+            event_id=reimbursement_event.id,
+            amount=Decimal("4995"),
+            idempotency_key="reimbursement-1",
             payload_hash="hash",
         )
     )

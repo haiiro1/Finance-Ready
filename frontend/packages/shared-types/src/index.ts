@@ -817,6 +817,8 @@ export type Subscription = {
   account_id: number | null;
   card_id: number | null;
   category_id: number | null;
+  /** The user's own part when the cost is shared (participants' weights are in the split rule). */
+  owner_weight: number;
   paid_renewal_count: number;
   last_paid_on: string | null;
   paused_at: string | null;
@@ -913,4 +915,57 @@ export type ObservedReport = {
   errors: Partial<
     Record<'activity' | 'comparison' | 'positions' | 'cards' | 'loans' | 'installments', string>
   >;
+};
+
+/** Someone the user splits costs with: only an alias, no account or contact data. */
+export type SubscriptionParticipant = {
+  id: number;
+  alias: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type SubscriptionShareRule = {
+  subscription_id: number;
+  owner_weight: number;
+  shares: { participant_id: number; alias: string; weight: number }[];
+};
+
+/** Applies to future paid renewals; an empty list means the user pays it all. */
+export type SubscriptionShareRuleUpdate = {
+  owner_weight: number;
+  shares: { participant_id: number; weight: number }[];
+};
+
+/** What one participant owes for one paid renewal. */
+export type SubscriptionResponsibility = {
+  id: number;
+  subscription_id: number;
+  subscription_name: string;
+  renewal_id: number;
+  due_on: string;
+  participant_id: number;
+  participant_alias: string;
+  amount: string;
+  reimbursed_amount: string;
+  pending_amount: string;
+  currency: CurrencyCode;
+  status: 'pending' | 'settled';
+  created_at: string;
+};
+
+export type SubscriptionReimbursementRequest = {
+  account_id: number;
+  amount: string;
+  occurred_on: string;
+  idempotency_key: string;
+  description?: string | null;
+};
+
+export type SubscriptionReimbursement = {
+  id: number;
+  event_id: number;
+  amount: string;
+  responsibility: SubscriptionResponsibility;
 };

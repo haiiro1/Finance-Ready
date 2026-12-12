@@ -59,6 +59,7 @@ const subscription: Subscription = {
   account_id: 4,
   card_id: null,
   category_id: 9,
+  owner_weight: 1,
   paid_renewal_count: 0,
   last_paid_on: null,
   paused_at: null,

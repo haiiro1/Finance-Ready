@@ -5,12 +5,21 @@ from app.database.models import User
 from app.database.session import get_session
 from app.modules.settings.dependencies import get_financial_user
 from app.modules.settings.schemas import CurrencyCode
-from app.modules.subscriptions import service
+from app.modules.subscriptions import service, sharing
 from app.modules.subscriptions.schemas import (
+    ParticipantCreate,
+    ParticipantListResponse,
+    ParticipantResponse,
+    ReimbursementCreate,
+    ReimbursementResponse,
     RenewalActionResponse,
     RenewalListResponse,
     RenewalPayRequest,
     RenewalSkipRequest,
+    ResponsibilityListResponse,
+    ResponsibilityStatus,
+    ShareRuleResponse,
+    ShareRuleUpdate,
     SubscriptionCreate,
     SubscriptionListResponse,
     SubscriptionResponse,
@@ -90,6 +99,97 @@ def create_subscription(
     session: Session = Depends(get_session),
 ):
     return _run(lambda: service.create_subscription(session, current_user.id, data))
+
+
+@router.get("/participants", response_model=ParticipantListResponse)
+def list_participants(
+    include_archived: bool = False,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.list_participants(session, current_user.id, include_archived))
+
+
+@router.post(
+    "/participants", response_model=ParticipantResponse, status_code=status.HTTP_201_CREATED
+)
+def create_participant(
+    data: ParticipantCreate,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.create_participant(session, current_user.id, data))
+
+
+@router.patch("/participants/{participant_id}", response_model=ParticipantResponse)
+def rename_participant(
+    participant_id: int,
+    data: ParticipantCreate,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.rename_participant(session, current_user.id, participant_id, data))
+
+
+@router.post("/participants/{participant_id}/archive", response_model=ParticipantResponse)
+def archive_participant(
+    participant_id: int,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.archive_participant(session, current_user.id, participant_id))
+
+
+@router.get("/responsibilities", response_model=ResponsibilityListResponse)
+def list_responsibilities(
+    status_filter: ResponsibilityStatus | None = Query(default=None, alias="status"),
+    participant_id: int | None = None,
+    subscription_id: int | None = None,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(
+        lambda: sharing.list_responsibilities(
+            session,
+            current_user.id,
+            status=status_filter,
+            participant_id=participant_id,
+            subscription_id=subscription_id,
+        )
+    )
+
+
+@router.post(
+    "/responsibilities/{responsibility_id}/reimbursements",
+    response_model=ReimbursementResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def reimburse(
+    responsibility_id: int,
+    data: ReimbursementCreate,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.reimburse(session, current_user.id, responsibility_id, data))
+
+
+@router.get("/{subscription_id}/shares", response_model=ShareRuleResponse)
+def get_shares(
+    subscription_id: int,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.get_rule(session, current_user.id, subscription_id))
+
+
+@router.put("/{subscription_id}/shares", response_model=ShareRuleResponse)
+def set_shares(
+    subscription_id: int,
+    data: ShareRuleUpdate,
+    current_user: User = Depends(get_financial_user),
+    session: Session = Depends(get_session),
+):
+    return _run(lambda: sharing.set_rule(session, current_user.id, subscription_id, data))
 
 
 @router.get("/{subscription_id}", response_model=SubscriptionResponse)
