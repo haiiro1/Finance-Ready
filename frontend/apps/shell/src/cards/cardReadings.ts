@@ -76,11 +76,6 @@ export async function loadBookReading(
   return { obligation: total.obligation, cycles, billed };
 }
 
-export function todayIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
 export function formatShortDate(value: string): string {
   return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'long' }).format(new Date(`${value}T12:00:00`));
 }

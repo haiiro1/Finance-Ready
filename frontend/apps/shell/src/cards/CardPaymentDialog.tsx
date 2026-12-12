@@ -15,7 +15,7 @@ import {
   normalizeMoneyInput,
 } from '../transactions/money';
 import { getCardObligation, payBillingCycle, type CardsApiError } from './cardsApi';
-import { formatShortDate, isPositiveAmount, payableCycles, todayIso } from './cardReadings';
+import { formatShortDate, isPositiveAmount, payableCycles } from './cardReadings';
 
 type Option = { cycle: CardBillingCycle; pending: string };
 
@@ -26,6 +26,7 @@ const PAYMENT_ERRORS: Record<string, string> = {
   billing_cycle_not_found: 'Este período ya no está disponible. Cierra y vuelve a intentarlo.',
   idempotency_conflict: 'Este pago ya se estaba procesando. Revisa la deuda antes de reintentar.',
 };
+const AMOUNT_ERRORS = new Set(['payment_exceeds_outstanding', 'invalid_currency_scale']);
 
 export function CardPaymentDialog({
   token,
@@ -33,6 +34,7 @@ export function CardPaymentDialog({
   book,
   cycles,
   accounts,
+  today,
   onClose,
   onPaid,
   onUnauthorized,
@@ -42,6 +44,8 @@ export function CardPaymentDialog({
   book: CardCurrencyBook;
   cycles: CardBillingCycle[];
   accounts: FinancialAccount[];
+  /** Default payment date: today in the financial timezone. */
+  today: string;
   onClose: () => void;
   onPaid: (message: string) => void;
   onUnauthorized: () => void;
@@ -53,9 +57,10 @@ export function CardPaymentDialog({
   const [cycleId, setCycleId] = useState<number | null>(null);
   const [accountId, setAccountId] = useState(payAccounts[0]?.id ?? 0);
   const [amount, setAmount] = useState('');
-  const [occurredOn, setOccurredOn] = useState(todayIso());
+  const [occurredOn, setOccurredOn] = useState(today);
   const [description, setDescription] = useState(`Pago ${card.alias}`);
   const [error, setError] = useState<string | null>(null);
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // One key per distinct payload: a retry of the same payment is idempotent, a changed one is new.
   const attempt = useRef<{ payload: string; key: string } | null>(null);
@@ -94,6 +99,7 @@ export function CardPaymentDialog({
     setCycleId(option.cycle.id);
     setAmount(formatCanonicalMoneyInput(option.pending, currency));
     setError(null);
+    setAmountError(null);
   };
 
   const submit = async (event: FormEvent) => {
@@ -105,7 +111,7 @@ export function CardPaymentDialog({
     }
     const parsed = canonicalMoney(amount, currency);
     if (!parsed.value) {
-      setError(parsed.error);
+      setAmountError(parsed.error);
       return;
     }
     if (!occurredOn || !description.trim()) {
@@ -115,17 +121,20 @@ export function CardPaymentDialog({
     const body = { account_id: accountId, amount: parsed.value, occurred_on: occurredOn, description: description.trim() };
     const payload = JSON.stringify([selected.cycle.id, body]);
     if (attempt.current?.payload !== payload) {
-      attempt.current = { payload, key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+      attempt.current = { payload, key: crypto.randomUUID() };
     }
     setSubmitting(true);
     setError(null);
+    setAmountError(null);
     try {
       await payBillingCycle(token, card.id, selected.cycle.id, { ...body, idempotency_key: attempt.current.key });
       onPaid(`Pago de ${formatMoney(parsed.value, currency)} registrado en ${card.alias}.`);
     } catch (caught) {
       const apiError = caught as CardsApiError;
       if (apiError.status === 401) return onUnauthorized();
-      setError(PAYMENT_ERRORS[apiError.code] ?? apiError.message);
+      const message = PAYMENT_ERRORS[apiError.code] ?? apiError.message;
+      if (AMOUNT_ERRORS.has(apiError.code)) setAmountError(message);
+      else setError(message);
     } finally {
       setSubmitting(false);
     }
@@ -203,11 +212,20 @@ export function CardPaymentDialog({
                 inputMode="decimal"
                 autoComplete="off"
                 disabled={submitting}
-                aria-describedby="pay-amount-hint"
-                onChange={(event) => setAmount(formatMoneyInput(event.target.value, currency))}
+                aria-invalid={amountError !== null}
+                aria-describedby={amountError ? 'pay-amount-error pay-amount-hint' : 'pay-amount-hint'}
+                onChange={(event) => {
+                  setAmount(formatMoneyInput(event.target.value, currency));
+                  setAmountError(null);
+                }}
                 onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
                 className={`${FIELD} font-bold`}
               />
+              {amountError && (
+                <p id="pay-amount-error" role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {amountError}
+                </p>
+              )}
               <p id="pay-amount-hint" className="text-xs text-muted-foreground">
                 {selected ? `Pendiente: ${formatMoney(selected.pending, currency)}. Puedes pagar menos.` : ''}
               </p>

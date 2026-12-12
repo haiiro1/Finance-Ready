@@ -7,6 +7,7 @@ import type {
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import type { BanksApiError } from '../banks/banksApi';
 import {
@@ -238,6 +239,18 @@ function mutationMessage(error: BanksApiError): string {
 
 export function BancosTarjetasPage() {
   const { token, logout } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const clearPayRequest = useCallback(
+    () =>
+      setSearchParams(
+        (current) => {
+          current.delete('pagar');
+          return current;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
@@ -651,6 +664,8 @@ export function BancosTarjetasPage() {
           accounts={accounts}
           createRequestId={cardCreateRequestId}
           onDataChange={handleCardData}
+          payCurrency={searchParams.get('pagar')}
+          onPayRequestHandled={clearPayRequest}
         />
       )}
 

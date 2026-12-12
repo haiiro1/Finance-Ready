@@ -1,5 +1,6 @@
 import type { CardBillingCycle } from '@finance-ready/shared-types';
 import { isPositiveAmount, payableCycles, percentOf, subtractAmounts, sumAmounts } from './cardReadings';
+import { todayIn } from '../settings/financialToday';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -26,4 +27,9 @@ export function checkCardReadings() {
     cycle(4, 'closed', '2026-09-25'),
   ]).map((item) => item.id);
   assert(order.join(',') === '4,2,3', 'billed oldest first, then open; paid excluded');
+
+  // 02:30 UTC on Dec 1 is still Nov 30 in Santiago: "vencido" must follow the financial timezone.
+  const instant = new Date('2026-12-01T02:30:00Z');
+  assert(todayIn('America/Santiago', instant) === '2026-11-30', 'today in financial timezone');
+  assert(todayIn('UTC', instant) === '2026-12-01', 'today in UTC');
 }
