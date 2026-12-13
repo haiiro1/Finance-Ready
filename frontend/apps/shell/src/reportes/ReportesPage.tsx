@@ -1,38 +1,26 @@
-import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type {
   CurrencyCode,
   FinancialCategory,
   FinancialSummaryGroup,
   ObservedReport,
-  ReportInstallmentStatus,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
-import { ExpenseCategories, MonthlyEvolution } from '../finanzas/AnalysisCards';
+import { ExpenseCategories } from '../finanzas/AnalysisCards';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { formatMoney } from '../transactions/money';
 import type { TransactionsApiError } from '../transactions/transactionsApi';
 import { ProjectionsPanel } from './ProjectionsPanel';
 import { getObservedReport } from './reportsApi';
 import { formatDay, localToday, presetPeriod } from './reportPeriods';
-import type { Period, PeriodPreset } from './reportPeriods';
+import type { PeriodPreset } from './reportPeriods';
 
-type TabId = 'overview' | 'flow' | 'obligations' | 'projections';
-
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'overview', label: 'Resumen' },
-  { id: 'flow', label: 'Flujo mensual' },
-  { id: 'obligations', label: 'Obligaciones' },
-  { id: 'projections', label: 'Proyecciones' },
-];
-
-const PRESETS: Array<{ id: PeriodPreset; label: string }> = [
+const PRESETS: Array<{ id: Exclude<PeriodPreset, 'custom'>; label: string }> = [
   { id: 'month', label: 'Este mes' },
   { id: 'previous', label: 'Mes anterior' },
-  { id: 'quarter', label: 'Últimos 3 meses' },
   { id: 'year', label: 'Este año' },
-  { id: 'custom', label: 'Personalizado' },
 ];
 
 type ReportState = { key: string; report: ObservedReport | null; error: string | null };
@@ -68,22 +56,21 @@ function currenciesOf(report: ObservedReport): CurrencyCode[] {
 export function ReportesPage() {
   const { token, logout } = useAuth();
   const [today] = useState(localToday);
-  const [preset, setPreset] = useState<PeriodPreset>('month');
-  const [period, setPeriod] = useState<Period>(() => presetPeriod('month', localToday()));
-  const [draft, setDraft] = useState<Period>(period);
-  const [currency, setCurrency] = useState<CurrencyCode | 'all'>('all');
-  const [tab, setTab] = useState<TabId>('overview');
+  const [preset, setPreset] = useState<Exclude<PeriodPreset, 'custom'>>('month');
+  const period = presetPeriod(preset, today);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<ReportState | null>(null);
   const [categories, setCategories] = useState<FinancialCategory[]>([]);
+  const [showProjections, setShowProjections] = useState(false);
   const requestKey = `${period.from}:${period.to}:${attempt}`;
   const loading = state?.key !== requestKey;
 
   useEffect(() => {
     if (!token) return;
     let active = true;
-    const key = `${period.from}:${period.to}:${attempt}`;
-    getObservedReport(token, period)
+    const range = presetPeriod(preset, today);
+    const key = `${range.from}:${range.to}:${attempt}`;
+    getObservedReport(token, range)
       .then((report) => {
         if (active) setState({ key, report, error: null });
       })
@@ -96,7 +83,7 @@ export function ReportesPage() {
     return () => {
       active = false;
     };
-  }, [token, period, attempt, logout]);
+  }, [token, preset, today, attempt, logout]);
 
   useEffect(() => {
     if (!token) return;
@@ -113,102 +100,35 @@ export function ReportesPage() {
 
   const report = loading ? null : (state?.report ?? null);
   const currencies = report ? currenciesOf(report) : [];
-  const visible = currency === 'all' ? currencies : currencies.filter((code) => code === currency);
   const retry = () => setAttempt((value) => value + 1);
-
-  const choosePreset = (value: PeriodPreset) => {
-    setPreset(value);
-    if (value === 'custom') return;
-    const next = presetPeriod(value, today);
-    setDraft(next);
-    setPeriod(next);
-  };
 
   return (
     <div className="flex flex-col gap-6" aria-busy={loading}>
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="max-w-xl">
+      <header className="flex flex-col gap-4">
+        <div>
           <h2 className="text-2xl font-bold text-foreground">Reportes</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Cuánto entró, cuánto gastaste y lo que tienes comprometido.
+            Cómo te fue con la plata y cuánto debes hoy.
           </p>
         </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1 text-xs font-bold text-foreground">
-            Período
-            <select
-              value={preset}
-              onChange={(event) => choosePreset(event.target.value as PeriodPreset)}
-              className="h-9 rounded-lg border bg-secondary px-2.5 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        <div role="group" aria-label="Período" className="flex flex-wrap gap-2">
+          {PRESETS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={preset === item.id}
+              onClick={() => setPreset(item.id)}
+              className={`min-h-9 rounded-full border px-4 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                preset === item.id
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
+              }`}
             >
-              {PRESETS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {preset === 'custom' && (
-            <form
-              className="flex items-end gap-1.5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setPeriod(draft);
-              }}
-            >
-              <label className="flex flex-col gap-1 text-xs font-bold text-foreground">
-                Desde
-                <input
-                  type="date"
-                  required
-                  value={draft.from}
-                  max={today}
-                  onChange={(event) => setDraft({ ...draft, from: event.target.value })}
-                  className="h-9 rounded-lg border bg-secondary px-2.5 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs font-bold text-foreground">
-                Hasta
-                <input
-                  type="date"
-                  required
-                  value={draft.to}
-                  min={draft.from}
-                  onChange={(event) => setDraft({ ...draft, to: event.target.value })}
-                  className="h-9 rounded-lg border bg-secondary px-2.5 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </label>
-              <button
-                type="submit"
-                className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                Ver
-              </button>
-            </form>
-          )}
-          {currencies.length > 1 && (
-            <label className="flex flex-col gap-1 text-xs font-bold text-foreground">
-              Moneda
-              <select
-                value={currency}
-                onChange={(event) => setCurrency(event.target.value as CurrencyCode | 'all')}
-                className="h-9 rounded-lg border bg-secondary px-2.5 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="all">Todas, por separado</option>
-                {currencies.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+              {item.label}
+            </button>
+          ))}
         </div>
       </header>
-
-      {report && <PeriodNote report={report} />}
-
-      <TabList active={tab} onChange={setTab} />
 
       {loading ? (
         <Card className="p-6 text-center text-sm text-muted-foreground" role="status">
@@ -227,96 +147,34 @@ export function ReportesPage() {
         </Card>
       ) : (
         <>
-          <TabPanel id="overview" active={tab}>
-            <OverviewPanel
-              report={report}
-              currencies={visible}
-              categories={categories}
-              retry={retry}
-            />
-          </TabPanel>
-          <TabPanel id="flow" active={tab}>
-            <BlockGuard error={report.errors.activity} retry={retry}>
-              <MonthlyEvolution
-                items={(report.activity?.monthly ?? []).filter((item) =>
-                  visible.includes(item.currency),
-                )}
-              />
-            </BlockGuard>
-          </TabPanel>
-          <TabPanel id="obligations" active={tab}>
-            <ObligationsPanel report={report} currencies={visible} retry={retry} />
-          </TabPanel>
+          <OverviewPanel
+            report={report}
+            currencies={currencies}
+            categories={categories}
+            retry={retry}
+          />
+          <section aria-labelledby="debts-title" className="flex flex-col gap-3">
+            <h3 id="debts-title" className="text-lg font-bold text-foreground">
+              Tu plata hoy
+            </h3>
+            <ObligationsPanel report={report} currencies={currencies} retry={retry} />
+          </section>
         </>
       )}
-      <TabPanel id="projections" active={tab}>
-        {tab === 'projections' && token && (
-          <ProjectionsPanel token={token} currency={currency} onUnauthorized={logout} />
+
+      <details
+        className="rounded-xl border border-border bg-card p-4 sm:p-5"
+        onToggle={(event) => setShowProjections(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer text-base font-bold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Cómo vienen los próximos meses
+        </summary>
+        {showProjections && token && (
+          <div className="mt-4">
+            <ProjectionsPanel token={token} currency="all" onUnauthorized={logout} />
+          </div>
         )}
-      </TabPanel>
-    </div>
-  );
-}
-
-function PeriodNote({ report }: { report: ObservedReport }) {
-  return (
-    <p className="text-sm text-muted-foreground">
-      Del {formatDay(report.from_date)} al {formatDay(report.to_date)}.{' '}
-      {report.is_partial
-        ? `El período sigue en curso: los datos llegan hasta el ${formatDay(report.cutoff_on)} y se comparan con el mismo tramo del período anterior, del ${formatDay(report.comparison_from)} al ${formatDay(report.comparison_to)}.`
-        : `Se compara con el período anterior, del ${formatDay(report.comparison_from)} al ${formatDay(report.comparison_to)}.`}{' '}
-      Cada moneda va por separado, sin conversión.
-    </p>
-  );
-}
-
-function TabList({ active, onChange }: { active: TabId; onChange: (id: TabId) => void }) {
-  const refs = useRef<Array<HTMLButtonElement | null>>([]);
-  const onKeyDown = (event: ReactKeyboardEvent, index: number) => {
-    const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (!offset) return;
-    event.preventDefault();
-    const next = (index + offset + TABS.length) % TABS.length;
-    onChange(TABS[next].id);
-    refs.current[next]?.focus();
-  };
-  return (
-    <div
-      role="tablist"
-      aria-label="Secciones del reporte"
-      className="flex gap-1 overflow-x-auto overflow-y-hidden border-b"
-    >
-      {TABS.map((item, index) => (
-        <button
-          key={item.id}
-          ref={(element) => {
-            refs.current[index] = element;
-          }}
-          id={`tab-${item.id}`}
-          type="button"
-          role="tab"
-          aria-selected={active === item.id}
-          aria-controls={`panel-${item.id}`}
-          tabIndex={active === item.id ? 0 : -1}
-          onClick={() => onChange(item.id)}
-          onKeyDown={(event) => onKeyDown(event, index)}
-          className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-            active === item.id
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function TabPanel({ id, active, children }: { id: TabId; active: TabId; children: ReactNode }) {
-  return (
-    <div id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} hidden={active !== id}>
-      {children}
+      </details>
     </div>
   );
 }
@@ -428,16 +286,10 @@ function PeriodCard({
 
   return (
     <Card className="p-5">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-sm text-muted-foreground">En {currency}</h3>
-        <span className="text-xs text-muted-foreground">
-          {group.event_count === 1 ? '1 movimiento' : `${group.event_count} movimientos`}
-        </span>
-      </div>
+      <h3 className="text-sm text-muted-foreground">En {currency}</h3>
       {group.event_count === 0 ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          Sin movimientos registrados en este período. Que no haya registros no significa que no
-          hubo actividad.
+          No registraste ingresos ni gastos en este período.
         </p>
       ) : (
         <>
@@ -452,11 +304,7 @@ function PeriodCard({
                   <dd className="tabular-nums">
                     <span className="font-semibold text-foreground">{money(group[row.field])}</span>
                     <span className="ml-2 text-xs text-muted-foreground">
-                      {comparisonError
-                        ? 'antes: no disponible'
-                        : before
-                          ? `antes: ${money(before[row.field])}`
-                          : 'antes: sin registros'}
+                      {before && !comparisonError ? `antes ${money(before[row.field])}` : ''}
                     </span>
                   </dd>
                 </div>
@@ -475,29 +323,6 @@ function PeriodCard({
               </div>
             ))}
           </dl>
-          <details className="mt-4 border-t border-border pt-3 text-sm">
-            <summary className="cursor-pointer font-semibold text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              Movimiento en tus cuentas
-            </summary>
-            <dl className="mt-2 flex flex-col gap-1.5">
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted-foreground">Entró a tus cuentas</dt>
-                <dd className="font-semibold tabular-nums text-foreground">
-                  {money(group.cash_inflow)}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted-foreground">Salió de tus cuentas</dt>
-                <dd className="font-semibold tabular-nums text-foreground">
-                  {money(group.cash_outflow)}
-                </dd>
-              </div>
-            </dl>
-            <p className="mt-2 text-xs text-muted-foreground">
-              No siempre coincide con lo gastado: una compra con tarjeta es gasto el día que la
-              haces, pero sale de tu cuenta cuando pagas la tarjeta.
-            </p>
-          </details>
         </>
       )}
     </Card>
@@ -513,133 +338,93 @@ function ObligationsPanel({
   currencies: CurrencyCode[];
   retry: () => void;
 }) {
-  const positions = (report.positions ?? []).filter((item) => currencies.includes(item.currency));
-  const cards = (report.cards ?? []).filter((item) => currencies.includes(item.currency));
-  const loans = (report.loans ?? []).filter((item) => currencies.includes(item.currency));
-  const installments = (report.installments ?? []).filter((item) =>
-    currencies.includes(item.currency),
-  );
-  const cutoff = formatDay(report.cutoff_on);
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <BlockGuard error={report.errors.positions} retry={retry}>
-        <ListCard title="Saldo en cuentas" subtitle={`Posición al ${cutoff}.`}>
-          {positions.length === 0 ? (
-            <EmptyLine>No tienes cuentas activas.</EmptyLine>
-          ) : (
-            positions.map((item) => (
-              <Line
-                key={item.currency}
-                label={`${item.currency}, ${item.account_count === 1 ? '1 cuenta' : `${item.account_count} cuentas`}`}
-                value={formatMoney(item.position, item.currency)}
-              />
-            ))
-          )}
-        </ListCard>
-      </BlockGuard>
-      <BlockGuard error={report.errors.cards} retry={retry}>
-        <ListCard title="Deuda de tarjetas" subtitle={`Lo que debes al ${cutoff}.`}>
-          {cards.length === 0 ? (
-            <EmptyLine>No tienes tarjetas de crédito activas.</EmptyLine>
-          ) : (
-            cards.map((item) => (
-              <div key={item.currency}>
-                <Line
-                  label={`${item.currency}, ${item.book_count === 1 ? '1 tarjeta' : `${item.book_count} tarjetas`}`}
-                  value={formatMoney(item.obligation, item.currency)}
-                />
-                {item.next_due_on && item.next_due_obligation && (
-                  <p className="text-xs text-muted-foreground">
-                    Próximo vencimiento el {formatDay(item.next_due_on)}:{' '}
-                    {formatMoney(item.next_due_obligation, item.currency)}
-                  </p>
-                )}
-                {/[1-9]/.test(item.credit_balance) && (
-                  <p className="text-xs text-muted-foreground">
-                    Saldo a favor: {formatMoney(item.credit_balance, item.currency)}
-                  </p>
-                )}
-              </div>
-            ))
-          )}
-        </ListCard>
-      </BlockGuard>
-      <BlockGuard error={report.errors.loans} retry={retry}>
-        <ListCard title="Capital de préstamos" subtitle={`Capital pendiente al ${cutoff}.`}>
-          {loans.length === 0 ? (
-            <EmptyLine>No tienes préstamos activos.</EmptyLine>
-          ) : (
-            loans.map((item) => (
-              <div key={item.currency} className="space-y-1">
-                <Line
-                  label={`Debes en ${item.currency}`}
-                  value={formatMoney(item.payable_principal, item.currency)}
-                />
-                <Line
-                  label={`Te deben en ${item.currency}`}
-                  value={formatMoney(item.receivable_principal, item.currency)}
-                />
-              </div>
-            ))
-          )}
-        </ListCard>
-      </BlockGuard>
-      <BlockGuard error={report.errors.installments} retry={retry}>
-        <ListCard
-          title="Cuotas de préstamos"
-          subtitle={`Vencidas al ${cutoff} y las de los 30 días siguientes.`}
-        >
-          {installments.length === 0 ? (
-            <EmptyLine>No hay cuotas vencidas ni por vencer en los próximos 30 días.</EmptyLine>
-          ) : (
-            installments.map((item) => (
-              <InstallmentLines key={`${item.currency}-${item.direction}`} item={item} />
-            ))
-          )}
-        </ListCard>
-      </BlockGuard>
-    </div>
-  );
-}
-
-function InstallmentLines({ item }: { item: ReportInstallmentStatus }) {
-  const who = item.direction === 'borrowed' ? 'Que debes pagar' : 'Que te deben pagar';
-  return (
-    <div className="space-y-1">
-      <p className="text-xs font-bold text-foreground">
-        {who}, {item.currency}
-      </p>
-      {item.overdue_count > 0 && (
-        <Line
-          label={`${item.overdue_count === 1 ? '1 vencida' : `${item.overdue_count} vencidas`}`}
-          value={formatMoney(item.overdue_amount, item.currency)}
-          tone="text-amber-700 dark:text-amber-400"
-        />
-      )}
-      {item.upcoming_count > 0 && (
-        <Line
-          label={`${item.upcoming_count === 1 ? '1 por vencer' : `${item.upcoming_count} por vencer`}`}
-          value={formatMoney(item.upcoming_amount, item.currency)}
-        />
-      )}
-    </div>
-  );
-}
-
-function ListCard({
-  title,
-  subtitle,
-  children,
-}: {
-  title: string;
-  subtitle: string;
-  children: ReactNode;
-}) {
+  const nonZero = (value: string) => /[1-9]/.test(value);
+  const failed = [
+    report.errors.positions,
+    report.errors.cards,
+    report.errors.loans,
+    report.errors.installments,
+  ].find(Boolean);
+  const lines: Array<{ key: string; label: string; value: string; note?: string; warn?: boolean }> =
+    [];
+  for (const currency of currencies) {
+    const money = (value: string) => formatMoney(value, currency);
+    // Label the other currencies so two "Tienes en tus cuentas" lines don't look duplicated.
+    const tag = currency === 'CLP' ? '' : ` en ${currency === 'USD' ? 'dólares' : currency}`;
+    const position = report.positions?.find((item) => item.currency === currency);
+    if (position)
+      lines.push({
+        key: `p${currency}`,
+        label: `Tienes en tus cuentas${tag}`,
+        value: money(position.position),
+      });
+    const card = report.cards?.find((item) => item.currency === currency);
+    if (card && nonZero(card.obligation))
+      lines.push({
+        key: `c${currency}`,
+        label: `Debes en tarjetas${tag}`,
+        value: money(card.obligation),
+        note:
+          card.next_due_on && card.next_due_obligation
+            ? `Próximo pago el ${formatDay(card.next_due_on)}: ${money(card.next_due_obligation)}`
+            : undefined,
+      });
+    const loan = report.loans?.find((item) => item.currency === currency);
+    if (loan && nonZero(loan.payable_principal))
+      lines.push({
+        key: `l${currency}`,
+        label: `Debes en préstamos${tag}`,
+        value: money(loan.payable_principal),
+      });
+    if (loan && nonZero(loan.receivable_principal))
+      lines.push({
+        key: `r${currency}`,
+        label: `Te deben por préstamos${tag}`,
+        value: money(loan.receivable_principal),
+      });
+    const late = (report.installments ?? []).find(
+      (item) =>
+        item.currency === currency && item.direction === 'borrowed' && item.overdue_count > 0,
+    );
+    if (late)
+      lines.push({
+        key: `o${currency}`,
+        label:
+          late.overdue_count === 1 ? '1 cuota atrasada' : `${late.overdue_count} cuotas atrasadas`,
+        value: money(late.overdue_amount),
+        warn: true,
+      });
+  }
   return (
     <Card className="p-4 sm:p-5">
-      <h3 className="text-sm font-bold text-foreground">{title}</h3>
-      <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>
-      <div className="mt-4 space-y-3">{children}</div>
+      {lines.length === 0 && !failed ? (
+        <EmptyLine>No tienes cuentas, tarjetas ni préstamos registrados.</EmptyLine>
+      ) : (
+        <ul className="divide-y divide-border">
+          {lines.map((line) => (
+            <li key={line.key} className="py-3 first:pt-0 last:pb-0">
+              <Line
+                label={line.label}
+                value={line.value}
+                tone={line.warn ? 'text-amber-700 dark:text-amber-400' : undefined}
+              />
+              {line.note && <p className="mt-0.5 text-xs text-muted-foreground">{line.note}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {failed && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-foreground">{failed}</p>
+          <button
+            type="button"
+            onClick={retry}
+            className="rounded-lg border px-3 py-1.5 text-sm font-semibold text-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
     </Card>
   );
 }
