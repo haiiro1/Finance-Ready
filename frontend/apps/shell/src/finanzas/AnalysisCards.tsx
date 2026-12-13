@@ -77,9 +77,7 @@ export function ExpenseCategories({
   return (
     <Card className="p-4 sm:p-5">
       <h3 className="text-sm font-bold text-foreground">Gastos por categoría</h3>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Gasto adquirido neto, separado por moneda.
-      </p>
+      <p className="mt-1 text-xs text-muted-foreground">En qué se fue tu plata en este período.</p>
       {currencies.length === 0 ? (
         <p className="mt-5 rounded-lg bg-muted/40 p-4 text-center text-sm text-muted-foreground">
           No hay gastos por categoría para esta selección.

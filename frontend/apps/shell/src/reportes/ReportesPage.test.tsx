@@ -5,7 +5,7 @@ import type {
   ObservedReport,
   ProjectionReport,
 } from '@finance-ready/shared-types';
-import { button, change, click, flush, render } from '../test/dom';
+import { button, click, flush, render } from '../test/dom';
 import { ReportesPage } from './ReportesPage';
 import { getObservedReport, getProjections } from './reportsApi';
 import { presetPeriod } from './reportPeriods';
@@ -155,28 +155,29 @@ test('shows observed totals per currency, comparison and obligations without dem
   expect(text).toContain('EnUSD');
   expect(text).toContain('$123.456');
   expect(text).toContain('$99.000'); // previous period
-  expect(text).toContain('sigueencurso');
   expect(text).toContain('Comida');
+  expect(container.querySelector('[role="tablist"]')).toBeNull();
 
-  await click(button(container, 'Obligaciones'));
-  const panel = container.querySelector('#panel-obligations')!;
-  expect(plain(panel.textContent)).toContain('$1.500.000');
+  const panel = container.querySelector('[aria-labelledby="debts-title"]')!;
+  expect(plain(panel.textContent)).toContain('Tienesentuscuentas$1.500.000');
   expect(plain(panel.textContent)).toContain('$900.000');
-  expect(plain(panel.textContent)).toContain('$50.000');
-  expect(panel.textContent).toContain('1 vencida');
+  expect(panel.textContent).toContain('1 cuota atrasada');
   // A failing block says so; the others still show their data.
   expect(panel.querySelector('[role="alert"]')?.textContent).toContain('No se pudo cargar');
 
   vi.mocked(getProjections).mockResolvedValue(projection);
-  await click(button(container, 'Proyecciones'));
+  expect(getProjections).not.toHaveBeenCalled();
+  const details = container.querySelector('details')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
   await flush();
-  const projections = container.querySelector('#panel-projections')!;
-  expect(projections.textContent).toContain('no gastos ocurridos');
+  const projections = details;
+  expect(projections.textContent).toContain('Solo cuenta lo que registraste');
   expect(plain(projections.textContent)).toContain('$9.990');
   expect(getProjections).toHaveBeenCalledWith('token', 3);
 });
 
-test('currency filter keeps one currency and a load error can be retried', async () => {
+test('a load error can be retried', async () => {
   vi.mocked(getObservedReport)
     .mockRejectedValueOnce({ status: 500, code: 'x', message: 'x', field: null })
     .mockResolvedValue(report);
@@ -187,17 +188,14 @@ test('currency filter keeps one currency and a load error can be retried', async
   );
   await click(button(container, 'Reintentar'));
   await flush();
-  const currency = [...container.querySelectorAll('select')][1];
-  await change(currency, 'USD');
   expect(plain(container.textContent)).toContain('EnUSD');
-  expect(plain(container.textContent)).not.toContain('EnCLP');
 });
 
 test('presets request whole calendar periods', async () => {
   vi.mocked(getObservedReport).mockResolvedValue(report);
   const { container } = await render(<ReportesPage />);
   await flush();
-  await change(container.querySelector('select')!, 'previous');
+  await click(button(container, 'Mes anterior'));
   await flush();
   const last = vi.mocked(getObservedReport).mock.calls.at(-1)![1];
   expect(last.from.endsWith('-01')).toBe(true);

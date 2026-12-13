@@ -84,18 +84,14 @@ export function ProjectionsPanel({
       <Card className="border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-800/50 dark:bg-indigo-950/20">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="max-w-prose">
-            <h3 className="text-sm font-bold text-indigo-800 dark:text-indigo-300">
-              Compromisos conocidos, no gastos ocurridos
-            </h3>
-            <p className="mt-1 text-sm text-indigo-900/80 dark:text-indigo-200/80">
-              Lo que ya tienes registrado por pagar o por cobrar. No es una estimación ni tu saldo
-              futuro.
-              {report &&
-                ` Desde hoy, ${formatDay(report.cutoff_on)}, hasta el ${formatDay(report.horizon_end)}.`}
+            <p className="text-sm text-indigo-900/80 dark:text-indigo-200/80">
+              Lo que ya sabes que tendrás que pagar o cobrar
+              {report && ` hasta el ${formatDay(report.horizon_end)}`}. Solo cuenta lo que
+              registraste.
             </p>
           </div>
           <label className="flex flex-col gap-1 text-xs font-bold text-foreground">
-            Horizonte
+            Mostrar
             <select
               value={horizon}
               onChange={(event) => setHorizon(Number(event.target.value))}
