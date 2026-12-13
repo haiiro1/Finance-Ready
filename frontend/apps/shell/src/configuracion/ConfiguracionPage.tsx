@@ -4,16 +4,19 @@
 
 import { useRef } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { AccountDeletionPolicy } from '@finance-ready/shared-types';
+import type { AccountDeletionPolicy, AuthUser } from '@finance-ready/shared-types';
 import { useNavigate } from 'react-router-dom';
 import { Card } from '@finance-ready/ui-kit';
 import {
+  avatarSrc,
   changePassword,
   closeAccount,
+  deleteAvatar,
   downloadPersonalData,
   getAccountDeletionPolicy,
   revokeOtherSessions,
   updateProfile,
+  uploadAvatar,
 } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { FinancialCategoriesPanel } from './FinancialCategoriesPanel';
@@ -172,6 +175,7 @@ function CuentaPanel() {
   const [profileSubmitting, setProfileSubmitting] = React.useState(false);
   const [profileError, setProfileError] = React.useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = React.useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = React.useState(false);
   const [showExportForm, setShowExportForm] = React.useState(false);
   const [exportConfirmation, setExportConfirmation] = React.useState('');
   const [exportSubmitting, setExportSubmitting] = React.useState(false);
@@ -203,6 +207,35 @@ function CuentaPanel() {
     } finally {
       setProfileSubmitting(false);
     }
+  }
+
+  async function runAvatar(call: () => Promise<AuthUser>, message: string) {
+    setProfileError(null);
+    setProfileSuccess(null);
+    setAvatarBusy(true);
+    try {
+      updateUser(await call());
+      setProfileSuccess(message);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : 'No se pudo cambiar la foto.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  function handleAvatarChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = ''; // lets the same file be chosen again
+    if (!file || !token) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileError('La imagen pesa más de 5 MB.');
+      return;
+    }
+    void runAvatar(() => uploadAvatar(token, file), 'Foto de perfil actualizada.');
+  }
+
+  function handleAvatarRemove() {
+    if (token) void runAvatar(() => deleteAvatar(token), 'Quitaste tu foto de perfil.');
   }
 
   async function handlePersonalDataExport(event: FormEvent<HTMLFormElement>) {
@@ -254,8 +287,37 @@ function CuentaPanel() {
 
         {/* Avatar + name */}
         <div className="mb-5 flex items-center gap-4">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-primary text-2xl font-black text-primary-foreground">
-            {initials || '?'}
+          <div className="flex shrink-0 flex-col items-center gap-1.5">
+            {avatarSrc(user) ? (
+              <img
+                src={avatarSrc(user)!}
+                alt="Tu foto de perfil"
+                className="h-16 w-16 rounded-2xl object-cover"
+              />
+            ) : (
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary text-2xl font-black text-primary-foreground">
+                {initials || '?'}
+              </div>
+            )}
+            <label className="cursor-pointer text-xs font-bold text-teal-700 hover:underline focus-within:underline dark:text-teal-400">
+              {avatarBusy ? 'Subiendo...' : user?.avatar_url ? 'Cambiar foto' : 'Subir foto'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                disabled={avatarBusy}
+                onChange={handleAvatarChange}
+                className="sr-only"
+              />
+            </label>
+            {user?.avatar_url && !avatarBusy && (
+              <button
+                type="button"
+                onClick={handleAvatarRemove}
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                Quitar
+              </button>
+            )}
           </div>
           <div>
             <p className="text-base font-bold text-foreground">{displayName}</p>

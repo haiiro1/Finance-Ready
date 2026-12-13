@@ -123,6 +123,39 @@ export async function updateProfile(
   return response.json() as Promise<AuthUser>;
 }
 
+/** Absolute URL of the user's picture, or null to fall back to initials. */
+export function avatarSrc(user: AuthUser | null | undefined): string | null {
+  return user?.avatar_url ? `${appConfig.apiUrl}${user.avatar_url}` : null;
+}
+
+export async function uploadAvatar(token: string, file: File): Promise<AuthUser> {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await fetch(`${appConfig.apiUrl}/auth/me/avatar`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}` },
+    body,
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    const detail = (await response.json().catch(() => null))?.detail;
+    throw new Error(detail?.message ?? 'No se pudo subir la foto');
+  }
+  return response.json() as Promise<AuthUser>;
+}
+
+export async function deleteAvatar(token: string): Promise<AuthUser> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/me/avatar`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudo quitar la foto');
+  }
+  return response.json() as Promise<AuthUser>;
+}
+
 export async function downloadPersonalData(
   token: string,
   request: PersonalDataExportRequest,

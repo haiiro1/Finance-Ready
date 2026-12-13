@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     email_from_name: str = "Finance Ready"
     frontend_url: str = "http://localhost:5173"
     admin_setup_token: str = ""
+    # S3-compatible storage for profile pictures; empty endpoint means AWS S3.
+    s3_endpoint_url: str = ""
+    s3_region: str = "us-east-1"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_bucket: str = "finance-ready"
     account_deletion_enabled: bool = False
 
     @model_validator(mode="after")

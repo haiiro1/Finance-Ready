@@ -15,6 +15,9 @@ dependencies = [
     "email-validator",
     "httpx",
     "resend>=2.32.2",
+    "boto3>=1.44.23",
+    "pillow>=13.0.0",
+    "python-multipart>=0.0.34",
 ]
 requires-python = ">=3.12"
 

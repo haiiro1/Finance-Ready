@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
+import { avatarSrc } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { LogoChip } from '../auth/AuthLayout';
 
@@ -107,12 +108,20 @@ function UserMenu() {
         title={user?.email}
         className="flex items-center gap-2 rounded-full border bg-card px-2.5 py-1.5 transition-colors hover:bg-muted"
       >
-        <span
-          className="grid h-6 w-6 flex-none place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
-          aria-hidden="true"
-        >
-          {initial}
-        </span>
+        {avatarSrc(user) ? (
+          <img
+            src={avatarSrc(user)!}
+            alt=""
+            className="h-6 w-6 flex-none rounded-full object-cover"
+          />
+        ) : (
+          <span
+            className="grid h-6 w-6 flex-none place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
+            aria-hidden="true"
+          >
+            {initial}
+          </span>
+        )}
         <span className="hidden max-w-27.5 truncate text-xs font-medium text-card-foreground sm:block">
           {displayName}
         </span>
