@@ -152,17 +152,28 @@ function SidebarContent({
       <div
         className={`flex h-16 flex-none items-center gap-3 border-b ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}
       >
-        <div className="flex items-center gap-3">
-          <LogoChip />
-          {!collapsed && (
+        {!collapsed && (
+          <div className="flex items-center gap-3">
+            <LogoChip />
             <div className="leading-tight">
               <strong className="block text-sm font-bold text-card-foreground">
                 Finance Ready
               </strong>
               <span className="block text-xs text-muted-foreground">Finanzas personales</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
+        {onToggleCollapsed && (
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-label={collapsed ? 'Expandir menú' : 'Contraer menú'}
+            title={collapsed ? 'Expandir menú' : 'Contraer menú'}
+            className="grid h-8 w-8 flex-none place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronsIcon collapsed={collapsed} className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         {onClose && (
           <button
             type="button"
@@ -212,27 +223,6 @@ function SidebarContent({
           </div>
         ))}
       </nav>
-
-      {onToggleCollapsed && (
-        <div className={`flex-none border-t py-3 ${collapsed ? 'px-2' : 'px-3'}`}>
-          <button
-            type="button"
-            onClick={onToggleCollapsed}
-            aria-pressed={collapsed}
-            title={collapsed ? 'Expandir menú' : undefined}
-            className={`flex w-full items-center gap-3 rounded-lg py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground ${collapsed ? 'justify-center px-0' : 'px-3'}`}
-          >
-            <PanelIcon
-              collapsed={collapsed}
-              className="h-[18px] w-[18px] shrink-0"
-              aria-hidden="true"
-            />
-            <span className={collapsed ? 'sr-only' : undefined}>
-              {collapsed ? 'Expandir menú' : 'Contraer menú'}
-            </span>
-          </button>
-        </div>
-      )}
     </>
   );
 }
@@ -557,12 +547,20 @@ function ChartIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-function PanelIcon({ collapsed, ...props }: SVGProps<SVGSVGElement> & { collapsed: boolean }) {
+function ChevronsIcon({ collapsed, ...props }: SVGProps<SVGSVGElement> & { collapsed: boolean }) {
   return (
     <NavSvg {...props}>
-      <rect width="18" height="18" x="3" y="3" rx="2" />
-      <path d="M9 3v18" />
-      <path d={collapsed ? 'm14 9 3 3-3 3' : 'm16 15-3-3 3-3'} />
+      {collapsed ? (
+        <>
+          <path d="m6 17 5-5-5-5" />
+          <path d="m13 17 5-5-5-5" />
+        </>
+      ) : (
+        <>
+          <path d="m11 17-5-5 5-5" />
+          <path d="m18 17-5-5 5-5" />
+        </>
+      )}
     </NavSvg>
   );
 }
