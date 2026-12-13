@@ -112,13 +112,14 @@ class SessionTokens:
     persistent: bool = True
 
 
-def _user_response(user: User) -> UserResponse:
+def user_response(user: User) -> UserResponse:
     return UserResponse(
         id=user.id,
         email=user.email,
         full_name=user.full_name,
         is_active=user.is_active,
         email_verified=user.email_verified,
+        avatar_url=f"/auth/avatars/{user.avatar_key}" if user.avatar_key else None,
     )
 
 
@@ -142,7 +143,7 @@ def update_profile(
         raise
 
     logger.info("auth.profile_updated user_id=%s", locked_user.id)
-    return _user_response(locked_user)
+    return user_response(locked_user)
 
 
 def _idle_expiration(now: datetime, absolute_expires_at: datetime, persistent: bool) -> datetime:
@@ -213,7 +214,7 @@ def _auth_response(user: User, tokens: SessionTokens) -> AuthResponse:
         expires_at=tokens.access_expires_at,
         session_expires_at=tokens.session_expires_at,
         absolute_expires_at=tokens.absolute_expires_at,
-        user=_user_response(user),
+        user=user_response(user),
     )
 
 
@@ -276,7 +277,7 @@ def register_user(
         expires_at=tokens.access_expires_at,
         session_expires_at=tokens.session_expires_at,
         absolute_expires_at=tokens.absolute_expires_at,
-        user=_user_response(user),
+        user=user_response(user),
         verification_code=verification_code_in_response,
         email_sent=email_sent,
     )

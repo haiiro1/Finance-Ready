@@ -86,6 +86,7 @@ class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     email: str = Field(index=True, unique=True, nullable=False)
     full_name: str | None = Field(default=None)
+    avatar_key: str | None = Field(default=None, max_length=32)
     hashed_password: str | None = Field(default=None, nullable=True)
     is_active: bool = Field(default=True, nullable=False)
     email_verified: bool = Field(default=False, nullable=False)

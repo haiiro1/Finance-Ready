@@ -685,6 +685,8 @@ export type AuthUser = {
   full_name: string | null;
   is_active: boolean;
   email_verified: boolean;
+  /** Relative to the API root ("/auth/avatars/<key>"); null without a picture. */
+  avatar_url?: string | null;
 };
 
 export type ProfileUpdateRequest = {

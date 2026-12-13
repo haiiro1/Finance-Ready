@@ -60,6 +60,8 @@ class UserResponse(SQLModel):
     full_name: str | None
     is_active: bool
     email_verified: bool
+    # Relative to the API root, e.g. "/auth/avatars/<key>"; null without a picture.
+    avatar_url: str | None = None
 
 
 class ProfileUpdateRequest(SQLModel):

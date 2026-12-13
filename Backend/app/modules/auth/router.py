@@ -9,13 +9,16 @@ from fastapi import (
     HTTPException,
     Request,
     Response,
+    UploadFile,
     status,
 )
 from sqlmodel import Session
 
+from app.core import storage
 from app.core.config import settings
 from app.database.models import AuthSession, User
 from app.database.session import get_session
+from app.modules.auth import avatars
 from app.modules.auth.account_deletion import ACCOUNT_DELETION_GRACE_DAYS
 from app.modules.auth.data_export import (
     InvalidExportConfirmationError,
@@ -70,6 +73,7 @@ from app.modules.auth.service import (
     revoke_auth_session,
     revoke_other_auth_sessions,
     update_profile,
+    user_response,
 )
 
 router = APIRouter()
@@ -189,12 +193,45 @@ def login(
 
 @router.get("/me", response_model=UserResponse)
 def me(current_user: User = Depends(get_current_user)) -> UserResponse:
-    return UserResponse(
-        id=current_user.id,
-        email=current_user.email,
-        full_name=current_user.full_name,
-        is_active=current_user.is_active,
-        email_verified=current_user.email_verified,
+    return user_response(current_user)
+
+
+@router.put("/me/avatar", response_model=UserResponse)
+def upload_avatar(
+    file: UploadFile,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> UserResponse:
+    data = file.file.read(avatars.MAX_UPLOAD_BYTES + 1)
+    try:
+        avatars.set_avatar(current_user, data, session)
+    except avatars.InvalidAvatarError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "invalid_avatar", "message": str(exc), "field": "file"},
+        ) from exc
+    return user_response(current_user)
+
+
+@router.delete("/me/avatar", response_model=UserResponse)
+def delete_avatar(
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> UserResponse:
+    avatars.remove_avatar(current_user, session)
+    return user_response(current_user)
+
+
+@router.get("/avatars/{avatar_key}")
+def read_avatar(avatar_key: str) -> Response:
+    # Public on purpose so <img> can load it; the key is a random 128-bit id.
+    data = avatars.is_valid_key(avatar_key) and storage.get_object(avatars.object_key(avatar_key))
+    if not data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return Response(
+        content=data,
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
 
 
