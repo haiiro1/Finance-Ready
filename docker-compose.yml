@@ -64,6 +64,7 @@ services:
       FRONTEND_URL: "${FRONTEND_URL:-http://localhost:5173}"
       ADMIN_SETUP_TOKEN: "${ADMIN_SETUP_TOKEN:-}"
       ACCOUNT_DELETION_ENABLED: "${ACCOUNT_DELETION_ENABLED:-false}"
+      ALLOWED_EMAILS: "${ALLOWED_EMAILS:-}"
       # Profile pictures. For AWS S3 leave the endpoint empty; for R2 use its endpoint.
       S3_ENDPOINT_URL: "${S3_ENDPOINT_URL:-http://minio:9000}"
       S3_REGION: "${S3_REGION:-us-east-1}"

@@ -67,6 +67,10 @@ class EmailNotVerifiedError(Exception):
     pass
 
 
+class EmailNotAllowedError(Exception):
+    pass
+
+
 class InvalidRecoveryCodeError(Exception):
     pass
 
@@ -246,6 +250,8 @@ def register_user(
     request: UserRegisterRequest, session: Session
 ) -> tuple[RegisterResponse, SessionTokens]:
     email = request.email.strip().lower()
+    if not settings.is_email_allowed(email):
+        raise EmailNotAllowedError("Email not allowed")
 
     existing = session.exec(select(User).where(User.email == email)).first()
     if existing:
@@ -299,6 +305,9 @@ def authenticate_user(
     ).first()
     if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
         raise CredentialsError("Invalid credentials")
+    # Se valida después de la contraseña para no revelar qué correos están en la lista blanca.
+    if not settings.is_email_allowed(user.email):
+        raise EmailNotAllowedError("Email not allowed")
     if user.deletion_scheduled_for is not None:
         scheduled_for = _as_utc(user.deletion_scheduled_for)
         if scheduled_for <= datetime.now(timezone.utc):
@@ -657,7 +666,7 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _can_recover_password(user: User | None) -> bool:
-    if user is None:
+    if user is None or not settings.is_email_allowed(user.email):
         return False
     if user.deletion_scheduled_for is not None:
         return _as_utc(user.deletion_scheduled_for) > datetime.now(timezone.utc)
@@ -704,7 +713,12 @@ def refresh_auth_session(
         raise InvalidSessionError("Invalid session")
 
     user = session.exec(select(User).where(User.id == auth_session.user_id)).first()
-    if not user or not user.is_active or not user.email_verified:
+    if (
+        not user
+        or not user.is_active
+        or not user.email_verified
+        or not settings.is_email_allowed(user.email)
+    ):
         auth_session.revoked_at = now
         session.add(auth_session)
         session.commit()
@@ -771,7 +785,12 @@ def resend_email_verification(
     email = request.email.strip().lower()
     user = session.exec(select(User).where(User.email == email)).first()
 
-    if not user or not user.is_active or user.email_verified:
+    if (
+        not user
+        or not user.is_active
+        or user.email_verified
+        or not settings.is_email_allowed(user.email)
+    ):
         return EmailVerificationResendResponse(message=_GENERIC_VERIFICATION_MESSAGE)
 
     plain_code = _create_verification_code_record(user, session)
