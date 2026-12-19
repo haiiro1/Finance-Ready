@@ -129,10 +129,7 @@ export function LandingPage() {
           </h2>
           <ul className="mx-auto grid max-w-3xl gap-4 sm:grid-cols-2">
             {CAPACITIES.map((c) => (
-              <li
-                key={c.label}
-                className="rounded-xl border border-border bg-card p-5"
-              >
+              <li key={c.label} className="rounded-xl border border-border bg-card p-5">
                 <p className="text-sm font-bold text-foreground">{c.label}</p>
                 <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                   {c.description}

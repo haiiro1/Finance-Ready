@@ -1,5 +1,6 @@
 import { fileURLToPath, URL } from 'node:url';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { loadEnv, type Plugin } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -72,5 +73,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     plugins: [react(), tailwindcss(), siteMeta(siteUrl)],
+    // Unit tests run in Node; component tests opt into jsdom with a per-file comment.
+    test: { include: ['src/**/*.test.{ts,tsx}'] },
   };
 });

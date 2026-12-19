@@ -27,24 +27,30 @@ No hace falta crear tablas: el contenedor ejecuta `alembic upgrade head` en cada
 
 Si el arranque falla con "Configuración insegura para producción", revisa que `CORS_ORIGINS` y `FRONTEND_URL` no tengan `localhost`.
 
-## 3. Configurar el envío de correos (necesario para iniciar sesión)
+## 3. Dominio de la API y cookies de sesión
 
-Con `APP_ENV=production` el backend ya no devuelve el código de verificación en la respuesta, y el login exige el correo verificado. Sin Gmail configurado, nadie podrá entrar. En Render, **Environment**, agrega:
+La sesión usa cookies (refresh + CSRF). Para que el navegador las envíe, la API tiene que estar en el mismo sitio que el frontend: `api.finance-ready.cl` junto a `www.finance-ready.cl`. Desde `*.onrender.com` el navegador trata las cookies como de terceros y no las envía, así que la sesión no se mantiene.
 
-- `GMAIL_SENDER_EMAIL`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`.
-- `GMAIL_REDIRECT_URI=https://<servicio>.onrender.com/api/v1/gmail/callback`, y la misma URL como "Authorized redirect URI" del cliente OAuth en Google Cloud.
-- Luego, una de dos: `GMAIL_REFRESH_TOKEN` si ya tienes uno, o conecta la cuenta con OAuth: pide la URL de autorización y ábrela en el navegador. El token queda guardado en Neon.
+1. `render.yaml` ya declara el dominio `api.finance-ready.cl`. En Render, **Settings → Custom Domains** muestra el registro DNS a crear.
+2. En el DNS de `finance-ready.cl`, crea un `CNAME` `api` → `finance-ready-api.onrender.com`. Espera a que Render marque el dominio como verificado y emita el certificado.
+3. En Render, **Environment**: `CSRF_COOKIE_DOMAIN=.finance-ready.cl` (permite que el frontend lea la cookie CSRF). `AUTH_COOKIE_SECURE=true` ya viene del Blueprint.
 
-  ```sh
-  curl -H "X-Admin-Setup-Token: <valor de ADMIN_SETUP_TOKEN en Render>" \
-    https://<servicio>.onrender.com/api/v1/gmail/auth
-  ```
+## Correos con Resend (necesario para iniciar sesión)
+
+Con `APP_ENV=production` el backend ya no devuelve el código de verificación en la respuesta, y el login exige el correo verificado. En Render, **Environment**:
+
+- `RESEND_API_KEY`: la API key de [resend.com](https://resend.com).
+- `EMAIL_FROM`: un remitente de un dominio verificado en Resend, p. ej. `no-reply@finance-ready.cl`.
+
+## Fotos de perfil (opcional)
+
+Sin S3 configurado, subir foto de perfil falla y el resto funciona. Para activarlo agrega `S3_ENDPOINT_URL` (vacío para AWS, o el de Cloudflare R2), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` y `S3_BUCKET`.
 
 ## 4. Conectar el frontend
 
 En Vercel, **Project Settings → Environment Variables**:
 
-- `VITE_API_URL=https://<servicio>.onrender.com/api/v1`
+- `VITE_API_URL=https://api.finance-ready.cl/api/v1`
 - `VITE_SITE_URL=https://<tu-dominio-vercel>`
 
 Luego haz **Redeploy**: las `VITE_*` se incrustan en el build.

@@ -9,10 +9,10 @@ qué debe, cuándo, a quién y cómo los compromisos futuros afectan su capacida
 
 ## Documentación
 
-- [Arquitectura](docs/architecture.md) — stack, dominios, infraestructura y reglas arquitectónicas.
-- [Setup local](docs/local-setup.md) — guía paso a paso para Docker, backend local y frontend local.
-- [Checklist pre-deploy](docs/pre-deploy-checklist.md) — estado de los 20 puntos previos al despliegue y variables a definir.
-- [Deploy en Render + Neon](docs/deploy-render-neon.md) — pasos para publicar el backend y la base de datos.
+La carpeta `docs/` se mantiene localmente y está excluida de Git por decisión del proyecto.
+Las copias locales incluyen arquitectura, setup, contratos financieros, planificación,
+exportación de datos y eliminación de cuentas. No se incluyen en nuevos clones.
+Excepciones versionadas: [Checklist pre-deploy](docs/pre-deploy-checklist.md) y [Deploy en Render + Neon](docs/deploy-render-neon.md).
 
 ## Estado actual
 
@@ -24,6 +24,11 @@ El proyecto tiene una base funcional con:
 - Backend FastAPI modular con healthcheck.
 - Frontend Vite React TypeScript en `apps/shell`.
 - Carpetas preparadas para microfrontends por dominio.
+- Persistencia financiera de instituciones, cuentas, tarjetas, ciclos, movimientos y préstamos.
+- Sesiones revocables, edición de nombre, cambio de contraseña y exportación JSON personal.
+- Cierre de cuenta con 14 días de gracia y purga periódica opcional; deshabilitado por defecto.
+- Dashboard con posición, resultado, flujo y obligaciones reales por moneda; suscripciones y
+  reportes mantienen datos de demostración.
 
 ## Estructura
 
@@ -43,6 +48,7 @@ Finance-Ready/
 │   │       ├── loans/
 │   │       ├── notifications/
 │   │       ├── reports/
+│   │       ├── settings/
 │   │       ├── subscriptions/
 │   │       └── transactions/
 │   ├── migrations/
@@ -66,7 +72,7 @@ Finance-Ready/
 │   ├── Dockerfile
 │   ├── package.json
 │   └── pnpm-workspace.yaml
-├── docs/
+├── docs/                       # Documentación local ignorada por Git
 │   ├── architecture.md
 │   └── local-setup.md
 └── docker-compose.yml
@@ -83,7 +89,7 @@ Finance-Ready/
 ## Setup rápido con Docker
 
 ```powershell
-cd F:\Code\Finance-Ready
+cd D:\Code\Finance-Ready
 copy .env.example .env
 docker compose up -d --build
 docker compose ps
@@ -99,7 +105,8 @@ Healthcheck:   http://localhost:8000/api/v1/health
 PostgreSQL:    localhost:5432
 ```
 
-Para setup backend local o frontend local, ver [docs/local-setup.md](docs/local-setup.md).
+Para setup backend local o frontend local, consultar la copia local de `docs/local-setup.md`,
+si está disponible.
 
 ## Comandos Make
 
@@ -123,11 +130,12 @@ make backend-fix             # Auto-fix con Ruff en Backend/
 make backend-test            # Pytest en Backend/
 make test-docker             # Pytest dentro del contenedor backend
 make frontend-lint           # ESLint en frontend/
+make frontend-test           # Vitest en frontend/ (pnpm test)
 make frontend-format         # Prettier en frontend/
 make frontend-format-check   # Verifica formato con Prettier
 make frontend-build          # Compila el workspace frontend
 make lint                    # lint backend + frontend
-make test                    # tests backend
+make test                    # tests backend + frontend
 make validate                # lint + tests + format check + build
 
 # Limpieza
@@ -151,7 +159,7 @@ docker compose logs -f postgres
 
 ```powershell
 # Backend
-cd F:\Code\Finance-Ready\Backend
+cd D:\Code\Finance-Ready\Backend
 uv run uvicorn app.main:app --reload
 uv run ruff check .
 uv run pytest
@@ -159,7 +167,7 @@ uv run pytest
 
 ```powershell
 # Frontend
-cd F:\Code\Finance-Ready\frontend
+cd D:\Code\Finance-Ready\frontend
 pnpm.cmd dev:shell
 pnpm.cmd lint
 pnpm.cmd format:check

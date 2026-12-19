@@ -14,6 +14,10 @@ dependencies = [
     "python-jose[cryptography]",
     "email-validator",
     "httpx",
+    "resend>=2.32.2",
+    "boto3>=1.44.23",
+    "pillow>=13.0.0",
+    "python-multipart>=0.0.34",
 ]
 requires-python = ">=3.12"
 
@@ -30,6 +34,7 @@ select = ["E", "F", "W", "I"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["postgresql: requires a live PostgreSQL database with current migrations"]
 
 [tool.uv.sources]
 finance-ready-backend = { path = "." }

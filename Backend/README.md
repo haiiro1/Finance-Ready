@@ -5,7 +5,7 @@ Backend modular con FastAPI, SQLModel, Alembic, Ruff y PostgreSQL.
 ## Comandos
 
 ```powershell
-cd F:\Code\Finance-Ready\Backend
+cd D:\Code\Finance-Ready\Backend
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"

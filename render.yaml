@@ -11,6 +11,9 @@ services:
     rootDir: Backend
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/v1/health
+    # La API debe compartir sitio con el frontend para que las cookies de sesión funcionen.
+    domains:
+      - api.finance-ready.cl
     autoDeployTrigger: commit
     envVars:
       - key: APP_ENV
@@ -28,7 +31,19 @@ services:
         sync: false
       - key: FRONTEND_URL
         sync: false
-      # Protege el endpoint que conecta la cuenta de Gmail (cabecera X-Admin-Setup-Token).
-      - key: ADMIN_SETUP_TOKEN
-        generateValue: true
-      # Las variables GMAIL_* se agregan después desde el dashboard (ver la guía).
+      # La sesión usa cookies: deben ir solo por HTTPS en producción.
+      - key: AUTH_COOKIE_SECURE
+        value: true
+      # Dominio padre para que el frontend (www.finance-ready.cl) pueda leer la cookie CSRF
+      # que pone la API (api.finance-ready.cl). Ver la guía.
+      - key: CSRF_COOKIE_DOMAIN
+        sync: false
+      # Correos (verificación y recuperación) con Resend.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_FROM_NAME
+        value: Finance Ready
+      # Fotos de perfil (S3 o compatible, p. ej. Cloudflare R2): S3_ENDPOINT_URL, S3_REGION,
+      # S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY y S3_BUCKET se agregan en el dashboard si se usan.

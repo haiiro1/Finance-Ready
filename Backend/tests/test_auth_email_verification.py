@@ -93,9 +93,7 @@ def test_confirm_with_valid_code_sets_email_verified(client, session):
     reg = client.post(_REGISTER_URL, json=_REGISTER_PAYLOAD)
     plain_code = reg.json()["verification_code"]
 
-    response = client.post(
-        _CONFIRM_URL, json={"email": "verify@example.com", "code": plain_code}
-    )
+    response = client.post(_CONFIRM_URL, json={"email": "verify@example.com", "code": plain_code})
     assert response.status_code == 200
 
     user = session.exec(select(User).where(User.email == "verify@example.com")).first()
@@ -115,9 +113,7 @@ def test_verified_user_can_login(client, session):
 
 def test_invalid_code_returns_400(client, session):
     client.post(_REGISTER_URL, json=_REGISTER_PAYLOAD)
-    response = client.post(
-        _CONFIRM_URL, json={"email": "verify@example.com", "code": "000000"}
-    )
+    response = client.post(_CONFIRM_URL, json={"email": "verify@example.com", "code": "000000"})
     assert response.status_code == 400
 
 
@@ -131,9 +127,7 @@ def test_expired_code_returns_400(client, session, unverified_user):
     session.add(record)
     session.commit()
 
-    response = client.post(
-        _CONFIRM_URL, json={"email": "verify@example.com", "code": "111111"}
-    )
+    response = client.post(_CONFIRM_URL, json={"email": "verify@example.com", "code": "111111"})
     assert response.status_code == 400
 
 
@@ -148,9 +142,7 @@ def test_used_code_cannot_be_reused(client, session, unverified_user):
     session.add(record)
     session.commit()
 
-    response = client.post(
-        _CONFIRM_URL, json={"email": "verify@example.com", "code": "222222"}
-    )
+    response = client.post(_CONFIRM_URL, json={"email": "verify@example.com", "code": "222222"})
     assert response.status_code == 400
 
 
@@ -159,9 +151,7 @@ def test_confirm_already_verified_returns_200(client, session):
     plain_code = reg.json()["verification_code"]
     client.post(_CONFIRM_URL, json={"email": "verify@example.com", "code": plain_code})
 
-    response = client.post(
-        _CONFIRM_URL, json={"email": "verify@example.com", "code": plain_code}
-    )
+    response = client.post(_CONFIRM_URL, json={"email": "verify@example.com", "code": plain_code})
     assert response.status_code in (200, 400)
 
 

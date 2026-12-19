@@ -14,7 +14,7 @@ export function ResetPasswordPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (isLoading) return null;
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (isAuthenticated) return <Navigate to="/dashboard" replace />;
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -27,7 +27,7 @@ export function ResetPasswordPage() {
     ).value;
 
     if (newPassword !== newPasswordConfirmation) {
-      setError('Las contrasenas no coinciden');
+      setError('Las Contraseñas no coinciden');
       return;
     }
 
@@ -42,7 +42,7 @@ export function ResetPasswordPage() {
       });
       setSuccess(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al restablecer la contrasena');
+      setError(err instanceof Error ? err.message : 'Error al restablecer la Contraseña');
     } finally {
       setSubmitting(false);
     }
@@ -59,10 +59,10 @@ export function ResetPasswordPage() {
         {success ? (
           <div>
             <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">
-              Contrasena restablecida
+              Contraseña restablecida
             </h2>
             <div className="mb-6 rounded-[10px] bg-emerald-50 p-3 text-sm font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-              <p className="m-0">Tu contrasena fue actualizada correctamente.</p>
+              <p className="m-0">Tu Contraseña fue actualizada correctamente.</p>
             </div>
             <Link
               to="/login"
@@ -73,9 +73,9 @@ export function ResetPasswordPage() {
           </div>
         ) : (
           <form onSubmit={handleSubmit}>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Nueva contrasena</h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Nueva Contraseña</h2>
             <p className="m-0 mb-6 leading-relaxed text-muted-foreground">
-              Ingresa el codigo de recuperacion y define tu nueva contrasena.
+              Ingresa el codigo de recuperacion y define tu nueva Contraseña.
             </p>
 
             {error && (
@@ -115,7 +115,7 @@ export function ResetPasswordPage() {
 
             <div className="mb-3.75">
               <label htmlFor="new_password" className="mb-1.75 block text-xs font-bold">
-                Nueva contrasena
+                Nueva Contraseña
               </label>
               <Input
                 id="new_password"
@@ -136,7 +136,7 @@ export function ResetPasswordPage() {
                 htmlFor="new_password_confirmation"
                 className="mb-1.75 block text-xs font-bold"
               >
-                Confirmar nueva contrasena
+                Confirmar nueva Contraseña
               </label>
               <Input
                 id="new_password_confirmation"
@@ -144,7 +144,7 @@ export function ResetPasswordPage() {
                 type="password"
                 required
                 autoComplete="new-password"
-                placeholder="Repite tu nueva contrasena"
+                placeholder="Repite tu nueva Contraseña"
               />
             </div>
 
@@ -153,7 +153,7 @@ export function ResetPasswordPage() {
               disabled={submitting}
               className="h-11 w-full rounded-[10px] active:translate-y-px"
             >
-              {submitting ? 'Guardando...' : 'Restablecer contrasena'}
+              {submitting ? 'Guardando...' : 'Restablecer Contraseña'}
             </Button>
 
             <p className="mt-5 text-center text-xs text-muted-foreground">

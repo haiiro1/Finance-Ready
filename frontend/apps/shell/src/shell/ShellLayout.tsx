@@ -1,37 +1,40 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
-import type { SVGProps } from 'react';
+import type { ReactNode, SVGProps } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
+import { avatarSrc } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { LogoChip } from '../auth/AuthLayout';
 
-type NavItem = { label: string; path: string };
+type NavItem = { label: string; path: string; icon: (props: SVGProps<SVGSVGElement>) => ReactNode };
 type NavGroup = { label: string; items: NavItem[] };
+
+const COLLAPSED_KEY = 'finance-ready.sidebar-collapsed';
 
 const navGroups: NavGroup[] = [
   {
     label: 'General',
     items: [
-      { label: 'Dashboard', path: '/dashboard' },
-      { label: 'Finanzas', path: '/finanzas' },
+      { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
+      { label: 'Finanzas', path: '/finanzas', icon: WalletIcon },
     ],
   },
   {
     label: 'Cuentas',
-    items: [{ label: 'Bancos y tarjetas', path: '/bancos-tarjetas' }],
+    items: [{ label: 'Bancos y tarjetas', path: '/bancos-tarjetas', icon: CardIcon }],
   },
   {
     label: 'Compromisos',
     items: [
-      { label: 'Prestamos y deudas', path: '/prestamos-deudas' },
-      { label: 'Suscripciones', path: '/suscripciones' },
+      { label: 'Prestamos y deudas', path: '/prestamos-deudas', icon: LoanIcon },
+      { label: 'Suscripciones', path: '/suscripciones', icon: RepeatIcon },
     ],
   },
   {
     label: 'Analisis',
     items: [
-      { label: 'Reportes', path: '/reportes' },
-      { label: 'Configuracion', path: '/configuracion' },
+      { label: 'Reportes', path: '/reportes', icon: ChartIcon },
+      { label: 'Configuracion', path: '/configuracion', icon: SettingsIcon },
     ],
   },
 ];
@@ -69,6 +72,7 @@ function UserMenu() {
   function handleLogout() {
     setOpen(false);
     logout();
+    navigate('/login', { replace: true });
   }
 
   return (
@@ -106,12 +110,20 @@ function UserMenu() {
         title={user?.email}
         className="flex items-center gap-2 rounded-full border bg-card px-2.5 py-1.5 transition-colors hover:bg-muted"
       >
-        <span
-          className="grid h-6 w-6 flex-none place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
-          aria-hidden="true"
-        >
-          {initial}
-        </span>
+        {avatarSrc(user) ? (
+          <img
+            src={avatarSrc(user)!}
+            alt=""
+            className="h-6 w-6 flex-none rounded-full object-cover"
+          />
+        ) : (
+          <span
+            className="grid h-6 w-6 flex-none place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
+            aria-hidden="true"
+          >
+            {initial}
+          </span>
+        )}
         <span className="hidden max-w-27.5 truncate text-xs font-medium text-card-foreground sm:block">
           {displayName}
         </span>
@@ -126,21 +138,42 @@ function UserMenu() {
 function SidebarContent({
   onClose,
   onNavClick,
+  collapsed = false,
+  onToggleCollapsed,
 }: {
   onClose?: () => void;
   onNavClick?: () => void;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }) {
   return (
     <>
       {/* Brand */}
-      <div className="flex h-16 flex-none items-center justify-between gap-3 border-b px-4">
-        <div className="flex items-center gap-3">
-          <LogoChip />
-          <div className="leading-tight">
-            <strong className="block text-sm font-bold text-card-foreground">Finance Ready</strong>
-            <span className="block text-xs text-muted-foreground">Finanzas personales</span>
+      <div
+        className={`flex h-16 flex-none items-center gap-3 border-b ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}
+      >
+        {!collapsed && (
+          <div className="flex items-center gap-3">
+            <LogoChip />
+            <div className="leading-tight">
+              <strong className="block text-sm font-bold text-card-foreground">
+                Finance Ready
+              </strong>
+              <span className="block text-xs text-muted-foreground">Finanzas personales</span>
+            </div>
           </div>
-        </div>
+        )}
+        {onToggleCollapsed && (
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-label={collapsed ? 'Expandir menú' : 'Contraer menú'}
+            title={collapsed ? 'Expandir menú' : 'Contraer menú'}
+            className="grid h-8 w-8 flex-none place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronsIcon collapsed={collapsed} className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         {onClose && (
           <button
             type="button"
@@ -154,27 +187,37 @@ function SidebarContent({
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Navegacion principal">
-        {navGroups.map((group) => (
+      <nav
+        className={`flex-1 overflow-y-auto py-4 ${collapsed ? 'px-2' : 'px-3'}`}
+        aria-label="Navegacion principal"
+      >
+        {navGroups.map((group, index) => (
           <div key={group.label} className="mb-3">
-            <p className="mb-1 px-3 text-[11px] font-extrabold uppercase tracking-[.08em] text-muted-foreground/60">
-              {group.label}
-            </p>
+            {collapsed ? (
+              index > 0 && <hr className="mx-2 mb-3 border-border" aria-hidden="true" />
+            ) : (
+              <p className="mb-1 px-3 text-[11px] font-extrabold uppercase tracking-[.08em] text-muted-foreground/60">
+                {group.label}
+              </p>
+            )}
             {group.items.map((item) => (
               <NavLink
                 key={item.path}
                 to={item.path}
                 onClick={onNavClick}
+                title={collapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   [
-                    'flex items-center rounded-lg px-3 py-2.5 text-sm font-semibold no-underline transition-colors',
+                    'flex items-center gap-3 rounded-lg py-2.5 text-sm font-semibold no-underline transition-colors',
+                    collapsed ? 'justify-center px-0' : 'px-3',
                     isActive
                       ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300'
                       : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                   ].join(' ')
                 }
               >
-                {item.label}
+                <item.icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                <span className={collapsed ? 'sr-only' : undefined}>{item.label}</span>
               </NavLink>
             ))}
           </div>
@@ -186,6 +229,12 @@ function SidebarContent({
 
 export function ShellLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
+  const toggleCollapsed = () =>
+    setCollapsed((value) => {
+      localStorage.setItem(COLLAPSED_KEY, value ? '0' : '1');
+      return !value;
+    });
 
   const closeMobile = () => setMobileOpen(false);
 
@@ -215,8 +264,10 @@ export function ShellLayout() {
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       {/* ── Desktop sidebar — sticky flex item ── */}
-      <aside className="sticky top-0 hidden h-screen w-67 flex-none flex-col overflow-y-auto border-r bg-card lg:flex">
-        <SidebarContent />
+      <aside
+        className={`sticky top-0 hidden h-screen flex-none flex-col overflow-y-auto border-r bg-card transition-[width] duration-200 motion-reduce:transition-none lg:flex ${collapsed ? 'w-16' : 'w-67'}`}
+      >
+        <SidebarContent collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
       </aside>
 
       {/* ── Mobile overlay + drawer ── */}
@@ -300,7 +351,15 @@ export function ShellLayout() {
 
 function MenuIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <line x1="3" y1="6" x2="21" y2="6" />
       <line x1="3" y1="12" x2="21" y2="12" />
       <line x1="3" y1="18" x2="21" y2="18" />
@@ -310,23 +369,49 @@ function MenuIcon(props: SVGProps<SVGSVGElement>) {
 
 function XIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
     </svg>
   );
 }
 
 function SearchIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.35-4.35" />
     </svg>
   );
 }
 
 function BellIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
       <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
     </svg>
@@ -335,7 +420,15 @@ function BellIcon(props: SVGProps<SVGSVGElement>) {
 
 function SettingsIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
@@ -344,7 +437,15 @@ function SettingsIcon(props: SVGProps<SVGSVGElement>) {
 
 function LogOutIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
       <polyline points="16 17 21 12 16 7" />
       <line x1="21" y1="12" x2="9" y2="12" />
@@ -354,8 +455,114 @@ function LogOutIcon(props: SVGProps<SVGSVGElement>) {
 
 function ChevronDownIcon(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <polyline points="6 9 12 15 18 9" />
     </svg>
+  );
+}
+
+function NavSvg({ children, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+function DashboardIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <rect width="7" height="9" x="3" y="3" rx="1" />
+      <rect width="7" height="5" x="14" y="3" rx="1" />
+      <rect width="7" height="9" x="14" y="12" rx="1" />
+      <rect width="7" height="5" x="3" y="16" rx="1" />
+    </NavSvg>
+  );
+}
+
+function WalletIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+      <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+    </NavSvg>
+  );
+}
+
+function CardIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <rect width="20" height="14" x="2" y="5" rx="2" />
+      <line x1="2" x2="22" y1="10" y2="10" />
+    </NavSvg>
+  );
+}
+
+function LoanIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <line x1="3" x2="21" y1="22" y2="22" />
+      <line x1="6" x2="6" y1="18" y2="11" />
+      <line x1="10" x2="10" y1="18" y2="11" />
+      <line x1="14" x2="14" y1="18" y2="11" />
+      <line x1="18" x2="18" y1="18" y2="11" />
+      <polygon points="12 2 20 7 4 7" />
+    </NavSvg>
+  );
+}
+
+function RepeatIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <path d="m17 2 4 4-4 4" />
+      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m7 22-4-4 4-4" />
+      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+    </NavSvg>
+  );
+}
+
+function ChartIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <path d="M3 3v18h18" />
+      <path d="M18 17V9" />
+      <path d="M13 17V5" />
+      <path d="M8 17v-3" />
+    </NavSvg>
+  );
+}
+
+function ChevronsIcon({ collapsed, ...props }: SVGProps<SVGSVGElement> & { collapsed: boolean }) {
+  return (
+    <NavSvg {...props}>
+      {collapsed ? (
+        <>
+          <path d="m6 17 5-5-5-5" />
+          <path d="m13 17 5-5-5-5" />
+        </>
+      ) : (
+        <>
+          <path d="m11 17-5-5 5-5" />
+          <path d="m18 17-5-5 5-5" />
+        </>
+      )}
+    </NavSvg>
   );
 }
