@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import settings
+from app.core.security_headers import add_security_middleware
 
 
 def create_app() -> FastAPI:
@@ -13,7 +14,13 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         description="Backend for Finance Ready personal finance platform.",
         version="0.1.0",
+        # La documentación interactiva solo se expone fuera de producción.
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
+        openapi_url=None if settings.is_production else "/openapi.json",
     )
+
+    add_security_middleware(app)
 
     # CORS Middleware
     app.add_middleware(

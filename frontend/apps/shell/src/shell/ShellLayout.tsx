@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
@@ -286,7 +286,9 @@ export function ShellLayout() {
         {/* Content */}
         <main className="min-w-0 flex-1 p-5 lg:p-8">
           <div className="mx-auto max-w-310">
-            <Outlet />
+            <Suspense fallback={<div className="h-40" aria-busy="true" />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

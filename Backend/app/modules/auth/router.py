@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
+from app.core.rate_limit import rate_limit
 from app.database.models import User
 from app.database.session import get_session
 from app.modules.auth.dependencies import get_current_user
@@ -41,7 +42,12 @@ def auth_status() -> dict[str, str]:
     return {"module": "auth", "status": "active"}
 
 
-@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=RegisterResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("register", limit=5, window_seconds=600))],
+)
 def register(
     request: UserRegisterRequest,
     session: Session = Depends(get_session),
@@ -52,7 +58,11 @@ def register(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post(
+    "/login",
+    response_model=AuthResponse,
+    dependencies=[Depends(rate_limit("login", limit=10, window_seconds=60))],
+)
 def login(
     request: UserLoginRequest,
     session: Session = Depends(get_session),
@@ -76,7 +86,11 @@ def me(current_user: User = Depends(get_current_user)) -> UserResponse:
     )
 
 
-@router.post("/password-recovery/request", response_model=PasswordRecoveryRequestResponse)
+@router.post(
+    "/password-recovery/request",
+    response_model=PasswordRecoveryRequestResponse,
+    dependencies=[Depends(rate_limit("password-recovery-request", limit=5, window_seconds=900))],
+)
 def password_recovery_request(
     request: PasswordRecoveryRequest,
     session: Session = Depends(get_session),
@@ -84,7 +98,11 @@ def password_recovery_request(
     return request_password_recovery(request, session)
 
 
-@router.post("/password-recovery/confirm", response_model=PasswordResetConfirmResponse)
+@router.post(
+    "/password-recovery/confirm",
+    response_model=PasswordResetConfirmResponse,
+    dependencies=[Depends(rate_limit("password-recovery-confirm", limit=10, window_seconds=900))],
+)
 def password_recovery_confirm(
     request: PasswordResetConfirmRequest,
     session: Session = Depends(get_session),
@@ -96,7 +114,9 @@ def password_recovery_confirm(
 
 
 @router.post(
-    "/email-verification/confirm", response_model=EmailVerificationConfirmResponse
+    "/email-verification/confirm",
+    response_model=EmailVerificationConfirmResponse,
+    dependencies=[Depends(rate_limit("email-verification-confirm", limit=10, window_seconds=900))],
 )
 def email_verification_confirm(
     request: EmailVerificationConfirmRequest,
@@ -109,7 +129,9 @@ def email_verification_confirm(
 
 
 @router.post(
-    "/email-verification/resend", response_model=EmailVerificationResendResponse
+    "/email-verification/resend",
+    response_model=EmailVerificationResendResponse,
+    dependencies=[Depends(rate_limit("email-verification-resend", limit=5, window_seconds=900))],
 )
 def email_verification_resend(
     request: EmailVerificationResendRequest,

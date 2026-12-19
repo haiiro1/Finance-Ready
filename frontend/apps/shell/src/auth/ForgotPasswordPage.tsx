@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { Button, Card, Input } from '@finance-ready/ui-kit';
@@ -6,6 +7,7 @@ import { useAuth } from './useAuth';
 import { AuthLayout, LogoChip } from './AuthLayout';
 
 export function ForgotPasswordPage() {
+  usePageTitle('Recuperar contraseña', { noindex: true });
   const { isAuthenticated, isLoading } = useAuth();
   const [success, setSuccess] = useState(false);
   const [devCode, setDevCode] = useState<string | null>(null);
@@ -43,9 +45,7 @@ export function ForgotPasswordPage() {
 
         {success ? (
           <div>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">
-              Solicitud enviada
-            </h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Solicitud enviada</h2>
             <p className="m-0 mb-4 leading-relaxed text-muted-foreground">
               Si existe una cuenta con ese email, recibiras las instrucciones de recuperacion.
             </p>

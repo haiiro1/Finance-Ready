@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 // Ubicacion temporal: frontend/apps/shell/src/prestamos-deudas/
 // Deuda arquitectonica: mover a frontend/apps/prestamos-deudas/ cuando exista scaffold real de microfrontend.
 
@@ -41,6 +42,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
 // ── Main page ──
 
 export function PrestamosDeudasPage() {
+  usePageTitle('Préstamos y deudas', { noindex: true });
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [modalOpen, setModalOpen] = useState(false);
   const navigate = useNavigate();

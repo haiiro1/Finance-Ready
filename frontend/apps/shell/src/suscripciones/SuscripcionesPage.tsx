@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -37,6 +38,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
 ];
 
 export function SuscripcionesPage() {
+  usePageTitle('Suscripciones', { noindex: true });
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [modalOpen, setModalOpen] = useState(false);
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
