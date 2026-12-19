@@ -1,4 +1,4 @@
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEFAULT_SECRET_KEY = "dev-secret-change-me-in-production"
@@ -30,6 +30,17 @@ class Settings(BaseSettings):
     admin_setup_token: str = ""
     rate_limit_enabled: bool = True
     force_https: bool = False
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg_driver(cls, value: str) -> str:
+        """Acepta URLs tal como las entregan Neon o Render (postgres:// o postgresql://)
+        y las fuerza al driver psycopg 3, que es el que instala el proyecto."""
+        value = value.strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value[len(prefix) :]
+        return value
 
     @property
     def is_production(self) -> bool:

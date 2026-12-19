@@ -1,0 +1,34 @@
+# Blueprint de Render para el backend (FastAPI + Docker).
+# La base de datos vive en Neon: pega su connection string en DATABASE_URL al crear el Blueprint.
+# Guía paso a paso: docs/deploy-render-neon.md
+services:
+  - type: web
+    name: finance-ready-api
+    runtime: docker
+    plan: free
+    # Debe quedar cerca de la región de Neon (virginia <-> AWS us-east-1). No se puede cambiar después.
+    region: virginia
+    rootDir: Backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      # Render genera un valor aleatorio de 256 bits la primera vez.
+      - key: SECRET_KEY
+        generateValue: true
+      # Connection string de Neon (postgresql://...?sslmode=require). Se pide al crear el Blueprint.
+      - key: DATABASE_URL
+        sync: false
+      # Dominio público del frontend en Vercel, p. ej. https://finance-ready.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      # Protege el endpoint que conecta la cuenta de Gmail (cabecera X-Admin-Setup-Token).
+      - key: ADMIN_SETUP_TOKEN
+        generateValue: true
+      # Las variables GMAIL_* se agregan después desde el dashboard (ver la guía).
