@@ -4,11 +4,11 @@ El frontend vive en Vercel. El backend (FastAPI, imagen Docker de `Backend/`) co
 
 ## 1. Crear la base de datos en Neon
 
-1. En [console.neon.tech](https://console.neon.tech) crea un proyecto con **Postgres 16** y región **AWS US East 1 (N. Virginia)**, para que quede cerca del servicio de Render (`region: virginia`).
+1. En [console.neon.tech](https://console.neon.tech) crea un proyecto con **Postgres 16** y región **AWS US East 2 (Ohio)**, para que quede cerca del servicio de Render (`region: ohio`).
 2. En **Connect**, copia la connection string. Usa la conexión **directa** (sin `-pooler` en el host): las migraciones de Alembic corren al arrancar y el tráfico es bajo, así que no hace falta el pooler.
 
    ```
-   postgresql://neondb_owner:XXXX@ep-algo-123456.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+   postgresql://neondb_owner:XXXX@ep-algo-123456.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require
    ```
 
    Se puede pegar tal cual: el backend convierte `postgresql://` y `postgres://` a `postgresql+psycopg://` automáticamente.

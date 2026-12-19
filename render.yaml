@@ -6,8 +6,8 @@ services:
     name: finance-ready-api
     runtime: docker
     plan: free
-    # Debe quedar cerca de la región de Neon (virginia <-> AWS us-east-1). No se puede cambiar después.
-    region: virginia
+    # Debe quedar cerca de la región de Neon (ohio <-> AWS us-east-2). No se puede cambiar después.
+    region: ohio
     rootDir: Backend
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/v1/health
