@@ -51,12 +51,12 @@ def normalize(data: bytes) -> bytes:
 def set_avatar(user: User, data: bytes, session: Session) -> None:
     image = normalize(data)
     new_key = uuid4().hex
-    storage.put_object(object_key(new_key), image, "image/webp")
+    storage.put_object(session, object_key(new_key), image, "image/webp")
     old_key, user.avatar_key = user.avatar_key, new_key
     session.add(user)
     session.commit()
     if old_key:
-        discard(old_key)
+        discard(old_key, session)
 
 
 def remove_avatar(user: User, session: Session) -> None:
@@ -64,12 +64,13 @@ def remove_avatar(user: User, session: Session) -> None:
     session.add(user)
     session.commit()
     if old_key:
-        discard(old_key)
+        discard(old_key, session)
 
 
-def discard(avatar_key: str) -> None:
+def discard(avatar_key: str, session: Session) -> None:
     """Best effort: an orphan file is harmless, a failed request is not."""
     try:
-        storage.delete_object(object_key(avatar_key))
+        storage.delete_object(session, object_key(avatar_key))
     except Exception:  # noqa: BLE001
+        session.rollback()
         logger.warning("auth.avatar_delete_failed", exc_info=True)

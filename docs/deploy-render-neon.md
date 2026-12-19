@@ -44,7 +44,7 @@ Con `APP_ENV=production` el backend ya no devuelve el código de verificación e
 
 ## Fotos de perfil (opcional)
 
-Sin S3 configurado, subir foto de perfil falla y el resto funciona. Para activarlo agrega `S3_ENDPOINT_URL` (vacío para AWS, o el de Cloudflare R2), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` y `S3_BUCKET`.
+Sin S3 configurado, las fotos de perfil se guardan en la base de datos (tabla `stored_objects`). Para usar un bucket agrega `S3_ENDPOINT_URL` (vacío para AWS, o el de Cloudflare R2), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` y `S3_BUCKET`.
 
 ## 4. Conectar el frontend
 

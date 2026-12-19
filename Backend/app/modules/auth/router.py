@@ -1,5 +1,6 @@
 import hmac
 import json
+import logging
 from datetime import datetime, timezone
 
 from fastapi import (
@@ -76,6 +77,8 @@ from app.modules.auth.service import (
     update_profile,
     user_response,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -220,6 +223,15 @@ def upload_avatar(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "invalid_avatar", "message": str(exc), "field": "file"},
         ) from exc
+    except storage.StorageUnavailableError as exc:
+        logger.warning("auth.avatar_storage_unavailable", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "storage_unavailable",
+                "message": "No se pudo guardar la foto en este momento. Inténtalo más tarde.",
+            },
+        ) from exc
     return user_response(current_user)
 
 
@@ -233,9 +245,17 @@ def delete_avatar(
 
 
 @router.get("/avatars/{avatar_key}")
-def read_avatar(avatar_key: str) -> Response:
+def read_avatar(avatar_key: str, session: Session = Depends(get_session)) -> Response:
     # Public on purpose so <img> can load it; the key is a random 128-bit id.
-    data = avatars.is_valid_key(avatar_key) and storage.get_object(avatars.object_key(avatar_key))
+    try:
+        data = avatars.is_valid_key(avatar_key) and storage.get_object(
+            session, avatars.object_key(avatar_key)
+        )
+    except storage.StorageUnavailableError:
+        logger.warning("auth.avatar_storage_unavailable", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Storage unavailable"
+        ) from None
     if not data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     return Response(
