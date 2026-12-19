@@ -3,9 +3,13 @@
 from functools import lru_cache
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import settings
+
+
+class StorageUnavailableError(RuntimeError):
+    """Object storage is not configured or cannot be reached."""
 
 
 @lru_cache
@@ -26,7 +30,12 @@ def _client():
 
 
 def put_object(key: str, data: bytes, content_type: str) -> None:
-    _client().put_object(Bucket=settings.s3_bucket, Key=key, Body=data, ContentType=content_type)
+    try:
+        _client().put_object(
+            Bucket=settings.s3_bucket, Key=key, Body=data, ContentType=content_type
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise StorageUnavailableError(str(exc)) from exc
 
 
 def get_object(key: str) -> bytes | None:
@@ -35,7 +44,9 @@ def get_object(key: str) -> bytes | None:
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
             return None
-        raise
+        raise StorageUnavailableError(str(exc)) from exc
+    except BotoCoreError as exc:
+        raise StorageUnavailableError(str(exc)) from exc
 
 
 def delete_object(key: str) -> None:

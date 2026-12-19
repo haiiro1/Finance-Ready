@@ -63,3 +63,31 @@ def test_rejects_files_that_are_not_images(client, session, bucket):
     assert response.json()["detail"]["code"] == "invalid_avatar"
     assert bucket == {}
     assert client.get("/api/v1/auth/avatars/..%2Fsecret").status_code == 404
+
+
+def test_upload_returns_503_when_storage_is_unavailable(client, session, monkeypatch):
+    def broken(*_args):
+        raise storage.StorageUnavailableError("Unable to locate credentials")
+
+    monkeypatch.setattr(storage, "put_object", broken)
+    monkeypatch.setattr(storage, "get_object", broken)
+    auth = _user(session, "no-storage@example.com")
+    response = client.put(
+        f"{_ME}/avatar", files={"file": ("me.png", _png(300, 300), "image/png")}, headers=auth
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "storage_unavailable"
+    assert client.get(_ME, headers=auth).json()["avatar_url"] is None
+    assert client.get(f"/api/v1/auth/avatars/{'a' * 32}").status_code == 503
+
+
+def test_put_object_wraps_missing_credentials(monkeypatch):
+    from botocore.exceptions import NoCredentialsError
+
+    class _Client:
+        def put_object(self, **_kwargs):
+            raise NoCredentialsError()
+
+    monkeypatch.setattr(storage, "_client", lambda: _Client())
+    with pytest.raises(storage.StorageUnavailableError):
+        storage.put_object("avatars/x.webp", b"x", "image/webp")
