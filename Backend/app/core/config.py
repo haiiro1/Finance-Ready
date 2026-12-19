@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = ""
     s3_bucket: str = "finance-ready"
     account_deletion_enabled: bool = False
+    # Lista blanca de acceso: correos completos o dominios con "@" inicial, separados por comas
+    # (p. ej. "ana@gmail.com, @empresa.cl"). Vacía = cualquiera puede registrarse.
+    allowed_emails: str = ""
 
     rate_limit_enabled: bool = True
     force_https: bool = False
@@ -57,6 +60,21 @@ class Settings(BaseSettings):
             if value.startswith(prefix):
                 return "postgresql+psycopg://" + value[len(prefix) :]
         return value
+
+    @property
+    def allowed_email_entries(self) -> frozenset[str]:
+        return frozenset(
+            entry.strip().lower() for entry in self.allowed_emails.split(",") if entry.strip()
+        )
+
+    def is_email_allowed(self, email: str) -> bool:
+        """True si la lista blanca está vacía o el correo (o su dominio) figura en ella."""
+        entries = self.allowed_email_entries
+        if not entries:
+            return True
+        email = email.strip().lower()
+        domain = email.rpartition("@")[2]
+        return email in entries or f"@{domain}" in entries
 
     @property
     def is_production(self) -> bool:

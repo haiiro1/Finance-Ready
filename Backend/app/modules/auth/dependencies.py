@@ -48,6 +48,14 @@ def _resolve_current_auth(
         raise _unauthorized()
 
     user, auth_session = result
+    if not settings.is_email_allowed(user.email):
+        auth_session.revoked_at = now
+        session.add(auth_session)
+        session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "email_not_allowed", "message": "Email not allowed"},
+        )
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive user")
     if not user.email_verified:

@@ -54,6 +54,7 @@ from app.modules.auth.service import (
     AccountDeletionGraceExpiredError,
     AccountPendingDeletionError,
     CredentialsError,
+    EmailNotAllowedError,
     EmailNotVerifiedError,
     InactiveUserError,
     InvalidCurrentPasswordError,
@@ -133,6 +134,16 @@ def _clear_auth_cookies(response: Response) -> None:
     )
 
 
+def _email_not_allowed() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "email_not_allowed",
+            "message": "This email is not allowed to use the application.",
+        },
+    )
+
+
 def _csrf_token(request: Request, header_token: str | None) -> str:
     cookie_token = request.cookies.get(settings.csrf_cookie_name)
     if not cookie_token or not header_token or not hmac.compare_digest(cookie_token, header_token):
@@ -163,6 +174,8 @@ def register(
         result, tokens = register_user(request, session)
         _set_auth_cookies(response, tokens)
         return result
+    except EmailNotAllowedError as e:
+        raise _email_not_allowed() from e
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
@@ -183,6 +196,8 @@ def login(
         return result
     except CredentialsError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
+    except EmailNotAllowedError as e:
+        raise _email_not_allowed() from e
     except AccountPendingDeletionError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
