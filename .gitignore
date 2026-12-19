@@ -191,6 +191,20 @@ dist/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
-/docs/HU-*.md
+# Documentation is maintained locally and is not published to Git.
+/docs/
 .env.dev
 /.agents
+/graphify-out/
+ai.ps1
+
+# Aider local files
+.aider.chat.history.md
+.aider.input.history
+
+# Local VS Code settings
+.vscode/
+
+# Aider local files
+.aider.chat.history.md
+.aider.input.history

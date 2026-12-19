@@ -71,5 +71,6 @@ def test_production_accepts_safe_config():
         secret_key="x" * 40,
         cors_origins="https://app.example.com",
         frontend_url="https://app.example.com",
+        auth_cookie_secure=True,
     )
     assert settings.is_production

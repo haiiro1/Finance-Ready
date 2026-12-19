@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import type {
+  FinancialAccount,
+  FinancialCategory,
+  LoanInstallment,
+  LoanObligation,
+} from '@finance-ready/shared-types';
+import { button, click, deferred, flush, render } from '../test/dom';
+import { LoansWorkspace } from './LoansWorkspace';
+import { listAllInstallments, listAllLoans, payLoan } from './loansApi';
+
+// Stable like the real AuthProvider: a new logout per render would re-run the load effects forever.
+const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
+vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
+vi.mock('../banks/banksApi', () => ({
+  listAllAccounts: vi.fn(async () => [account]),
+  listAllInstitutions: vi.fn(async () => [{ id: 1, name: 'Banco QA', archived_at: null }]),
+}));
+vi.mock('../transactions/categoriesApi', () => ({
+  listFinancialCategories: vi.fn(async () => ({
+    items: [category],
+    next_cursor: null,
+    has_more: false,
+  })),
+  createFinancialCategory: vi.fn(),
+}));
+vi.mock('../cards/cardsApi', () => ({
+  listAllCards: vi.fn(async () => []),
+  listCurrencyBooks: vi.fn(async () => ({ items: [] })),
+  listAllBillingCycles: vi.fn(async () => []),
+  getCardObligation: vi.fn(),
+  createCardCashAdvance: vi.fn(),
+}));
+vi.mock('./loansApi', async (original) => ({
+  ...(await original<typeof import('./loansApi')>()),
+  listAllLoans: vi.fn(),
+  listAllCounterparties: vi.fn(async () => []),
+  listAllInstallments: vi.fn(),
+  payLoan: vi.fn(),
+}));
+
+const stamp = '2026-12-01T00:00:00Z';
+const account = {
+  id: 4,
+  name: 'Cuenta corriente',
+  currency: 'CLP',
+  archived_at: null,
+} as FinancialAccount;
+const category = {
+  id: 9,
+  name: 'Intereses',
+  type: 'expense',
+  deleted_at: null,
+} as FinancialCategory;
+const loan = {
+  id: 12,
+  direction: 'borrowed',
+  counterparty_id: null,
+  institution_id: 1,
+  name: 'Crédito de consumo',
+  currency: 'CLP',
+  principal: '600000',
+  amortization_method: 'fixed_payment',
+  rate: '0',
+  rate_period: 'monthly',
+  cae: null,
+  installment_count: 2,
+  started_on: '2026-11-01',
+  first_due_on: '2026-12-01',
+  insurance_amount: '0',
+  fee_amount: '0',
+  other_cost_amount: '0',
+  day_count_convention: 'actual_365',
+  status: 'active',
+  outstanding_principal: '600000',
+  is_overdue: false,
+  paid_installment_count: 0,
+  next_installment: {
+    id: 31,
+    sequence: 1,
+    due_on: '2026-12-01',
+    remaining_amount: '300000',
+    status: 'scheduled',
+  },
+  created_at: stamp,
+  updated_at: stamp,
+  archived_at: null,
+} as LoanObligation;
+const installment = (id: number, sequence: number): LoanInstallment => ({
+  id,
+  sequence,
+  due_on: `2027-0${sequence}-01`,
+  principal_amount: '300000',
+  interest_amount: '0',
+  insurance_amount: '0',
+  fee_amount: '0',
+  other_cost_amount: '0',
+  total_amount: '300000',
+  status: 'scheduled',
+  paid_amount: '0',
+  created_at: stamp,
+  updated_at: stamp,
+});
+
+beforeEach(() => {
+  vi.mocked(listAllLoans).mockResolvedValue([loan]);
+  vi.mocked(listAllInstallments).mockResolvedValue([installment(31, 1), installment(32, 2)]);
+});
+afterEach(() => {
+  vi.clearAllMocks();
+  document.body.innerHTML = '';
+});
+
+test('loan payment: locks while sending, keeps the key on retry, confirms only after the response', async () => {
+  const { container } = await render(
+    <MemoryRouter>
+      <LoansWorkspace />
+    </MemoryRouter>,
+  );
+  await flush();
+  const row = [...container.querySelectorAll('[role=button]')].find((item) =>
+    item.textContent?.includes('Crédito de consumo'),
+  );
+  await click(row!);
+  await flush();
+  await click(button(container, 'Registrar pago'));
+  await flush(); // installment amounts are applied on the next frame
+
+  const first = deferred<unknown>();
+  vi.mocked(payLoan).mockReturnValueOnce(first.promise);
+  await click(button(container, 'Confirmar pago'));
+
+  expect(button(container, 'Confirmando…').disabled).toBe(true);
+  expect(container.textContent).not.toContain('Pago registrado');
+  const sent = vi.mocked(payLoan).mock.calls[0][2];
+  expect(sent).toMatchObject({ account_id: 4, installment_id: 31, principal_amount: '300000' });
+
+  first.reject({
+    status: null,
+    code: 'network_error',
+    message: 'No se pudo conectar con el servidor.',
+    field: null,
+  });
+  await flush();
+  expect(button(container, 'Confirmar pago').disabled).toBe(false);
+  expect(container.textContent).not.toContain('Pago registrado');
+
+  vi.mocked(payLoan).mockResolvedValueOnce({});
+  await click(button(container, 'Confirmar pago'));
+  await flush();
+  await flush();
+
+  expect(vi.mocked(payLoan).mock.calls[1][2].idempotency_key).toBe(sent.idempotency_key);
+  expect(container.textContent).toContain('Pago registrado junto con su movimiento financiero.');
+});

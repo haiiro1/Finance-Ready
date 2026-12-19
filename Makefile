@@ -7,14 +7,14 @@ S ?= backend
 	build up down restart \
 	up-service logs logs-service ps shell \
 	backend-lint backend-fix backend-test test-docker \
-	frontend-lint frontend-format frontend-format-check frontend-build \
+	frontend-lint frontend-test frontend-format frontend-format-check frontend-build \
 	lint test format validate \
 	clean nuke
 
 help:
-	@printf "\033[0;36m╔══════════════════════════════════════════════════════════╗\033[0m\n"
-	@printf "\033[0;36m║              Finance Ready - Developer CLI              ║\033[0m\n"
-	@printf "\033[0;36m╚══════════════════════════════════════════════════════════╝\033[0m\n\n"
+	@printf "\033[0;36m------------------------------------------------------------\033[0m\n"
+	@printf "\033[0;36m              Finance Ready - Developer CLI                 \033[0m\n"
+	@printf "\033[0;36m------------------------------------------------------------\033[0m\n\n"
 	@printf "\033[0;33mEntorno\033[0m\n"
 	@printf "  check-env              Verifica que exista el archivo .env en la raiz\n"
 	@printf "\n\033[0;33mDocker\033[0m\n"
@@ -33,30 +33,23 @@ help:
 	@printf "  backend-test           Ejecuta Pytest en Backend/\n"
 	@printf "  test-docker            Ejecuta Pytest dentro del contenedor backend\n"
 	@printf "  frontend-lint          Ejecuta ESLint en frontend/\n"
+	@printf "  frontend-test          Ejecuta los tests de frontend (Vitest)\n"
 	@printf "  frontend-format        Aplica Prettier en frontend/\n"
 	@printf "  frontend-format-check  Verifica formato con Prettier en frontend/\n"
 	@printf "  frontend-build         Compila el workspace frontend\n"
 	@printf "  lint                   Ejecuta lint backend + frontend\n"
-	@printf "  test                   Ejecuta tests backend localmente\n"
+	@printf "  test                   Ejecuta tests backend y frontend localmente\n"
 	@printf "  format                 Aplica formato frontend\n"
 	@printf "  validate               Ejecuta lint, tests, formato check y build\n"
 	@printf "\n\033[0;33mLimpieza\033[0m\n"
 	@printf "  clean                  Elimina contenedores detenidos e imagenes sin tag\n"
-	@printf "  nuke                   ⚠️  Elimina TODO (contenedores, imagenes, volumenes). Usar con precaucion.\n"
+	@printf "  nuke                   ADVERTENCIA: elimina TODO (contenedores, imagenes, volumenes).\n"
 	@printf "\n\033[0;33mOpciones:\033[0m\n"
 	@printf "  S=<servicio>           Nombre del servicio Docker (default: backend). Servicios: postgres backend frontend\n"
 
 # --- Entorno ---
 
-check-env:
-	@if [ ! -f .env ]; then \
-		printf "\033[0;31mError: falta el archivo .env en la raiz del proyecto.\033[0m\n"; \
-		printf "Copialo desde .env.example:\n"; \
-		printf "  cp .env.example .env\n"; \
-		exit 1; \
-	else \
-		printf "\033[0;32m.env encontrado.\033[0m\n"; \
-	fi
+check-env: ; @$(if $(wildcard .env),echo .env encontrado.,$(error Error: falta el archivo .env en la raiz del proyecto. Copialo desde .env.example))
 
 # --- Docker ---
 
@@ -107,6 +100,9 @@ test-docker:
 frontend-lint:
 	cd frontend && pnpm.cmd lint
 
+frontend-test:
+	cd frontend && pnpm.cmd test
+
 frontend-format:
 	cd frontend && pnpm.cmd format
 
@@ -120,11 +116,11 @@ frontend-build:
 
 lint: backend-lint frontend-lint
 
-test: backend-test
+test: backend-test frontend-test
 
 format: frontend-format
 
-validate: backend-lint backend-test frontend-lint frontend-format-check frontend-build
+validate: backend-lint backend-test frontend-lint frontend-test frontend-format-check frontend-build
 
 # --- Limpieza ---
 

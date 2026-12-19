@@ -1,4 +1,4 @@
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEFAULT_SECRET_KEY = "dev-secret-change-me-in-production"
@@ -8,7 +8,9 @@ _PRODUCTION_ENVS = ("production", "prod", "staging")
 class Settings(BaseSettings):
     """Application settings."""
 
-    model_config = SettingsConfigDict(env_file=".env.dev", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env.dev", env_file_encoding="utf-8", extra="ignore"
+    )
 
     app_name: str = "Finance Ready API"
     app_env: str = "local"
@@ -16,18 +18,32 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     database_url: str = "postgresql+psycopg://finance:finance@localhost:5432/finance_ready"
     secret_key: str = _DEFAULT_SECRET_KEY
-    access_token_expire_minutes: int = 30
+    access_token_expire_minutes: int = Field(default=30, gt=0)
+    session_idle_timeout_minutes: int = Field(default=30, gt=0)
+    session_absolute_timeout_hours: int = Field(default=8, gt=0)
+    # "Recordarme": the session lasts this long from login, without the short idle timeout.
+    remember_me_session_days: int = Field(default=7, gt=0)
+    session_refresh_reuse_grace_seconds: int = Field(default=30, ge=0)
+    refresh_cookie_name: str = "finance_ready_refresh"
+    csrf_cookie_name: str = "finance_ready_csrf"
+    csrf_cookie_domain: str | None = None
+    auth_cookie_secure: bool = False
     jwt_algorithm: str = "HS256"
     password_recovery_code_expire_minutes: int = 15
     email_verification_code_expire_minutes: int = 30
-    mail_provider: str = "none"
-    gmail_sender_email: str = ""
-    gmail_client_id: str = ""
-    gmail_client_secret: str = ""
-    gmail_refresh_token: str = ""
-    gmail_redirect_uri: str = "http://localhost:8000/api/v1/gmail/callback"
+    resend_api_key: str = ""
+    email_from: str = ""
+    email_from_name: str = "Finance Ready"
     frontend_url: str = "http://localhost:5173"
     admin_setup_token: str = ""
+    # S3-compatible storage for profile pictures; empty endpoint means AWS S3.
+    s3_endpoint_url: str = ""
+    s3_region: str = "us-east-1"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_bucket: str = "finance-ready"
+    account_deletion_enabled: bool = False
+
     rate_limit_enabled: bool = True
     force_https: bool = False
 
@@ -58,6 +74,8 @@ class Settings(BaseSettings):
             problems.append("CORS_ORIGINS debe listar solo los dominios públicos del frontend")
         if "localhost" in self.frontend_url:
             problems.append("FRONTEND_URL no puede apuntar a localhost")
+        if not self.auth_cookie_secure:
+            problems.append("AUTH_COOKIE_SECURE debe ser true en producción")
         if problems:
             raise ValueError("Configuración insegura para producción: " + "; ".join(problems))
         return self

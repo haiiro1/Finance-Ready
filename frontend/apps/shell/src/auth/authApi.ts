@@ -1,28 +1,75 @@
 import type {
+  AccountDeletionRequest,
+  AccountDeletionPolicy,
+  AccountDeletionResponse,
   AuthResponse,
   AuthUser,
   EmailVerificationConfirmRequest,
   EmailVerificationResendRequest,
   EmailVerificationResendResponse,
   LoginRequest,
+  PasswordChangeRequest,
+  PasswordChangeResponse,
   PasswordRecoveryRequest,
   PasswordRecoveryResponse,
   PasswordResetConfirmRequest,
   PasswordResetConfirmResponse,
+  PersonalDataExportRequest,
+  ProfileUpdateRequest,
   RegisterRequest,
   RegisterResponse,
+  RevokeOtherSessionsResponse,
 } from '@finance-ready/shared-types';
 import { appConfig } from '../config';
+
+export class AccountPendingDeletionError extends Error {
+  readonly deletionScheduledFor: string;
+
+  constructor(deletionScheduledFor: string) {
+    super('Tu cuenta esta cerrada y pendiente de eliminacion');
+    this.deletionScheduledFor = deletionScheduledFor;
+  }
+}
+
+function getCookie(name: string): string | null {
+  const prefix = `${encodeURIComponent(name)}=`;
+  const cookie = document.cookie
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
+  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : null;
+}
+
+function csrfHeaders(): Record<string, string> {
+  const token = getCookie(appConfig.csrfCookieName);
+  return token ? { 'X-CSRF-Token': token } : {};
+}
 
 export async function login(request: LoginRequest): Promise<AuthResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/login`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
   if (!response.ok) {
+    if (response.status === 409) {
+      const payload = (await response.json().catch(() => null)) as {
+        detail?: { code?: string; deletion_scheduled_for?: string };
+      } | null;
+      if (
+        payload?.detail?.code === 'account_pending_deletion' &&
+        payload.detail.deletion_scheduled_for
+      ) {
+        throw new AccountPendingDeletionError(payload.detail.deletion_scheduled_for);
+      }
+    }
+    if (response.status === 410) {
+      throw new Error('El periodo de gracia termino y la cuenta ya no puede reactivarse');
+    }
     if (response.status === 401) throw new Error('Credenciales invalidas');
-    if (response.status === 403) throw new Error('Debes verificar tu email antes de iniciar sesion');
+    if (response.status === 403)
+      throw new Error('Debes verificar tu email antes de iniciar sesion');
     throw new Error('Error al iniciar sesion');
   }
   return response.json() as Promise<AuthResponse>;
@@ -31,12 +78,14 @@ export async function login(request: LoginRequest): Promise<AuthResponse> {
 export async function register(request: RegisterRequest): Promise<RegisterResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/register`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
   if (!response.ok) {
     if (response.status === 409) throw new Error('El email ya está registrado');
-    if (response.status === 422) throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');
+    if (response.status === 422)
+      throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');
     throw new Error('Error al registrar');
   }
   return response.json() as Promise<RegisterResponse>;
@@ -50,6 +99,144 @@ export async function getMe(token: string): Promise<AuthUser> {
     throw new Error('Sesion invalida');
   }
   return response.json() as Promise<AuthUser>;
+}
+
+export async function updateProfile(
+  token: string,
+  request: ProfileUpdateRequest,
+): Promise<AuthUser> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/me`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    if (response.status === 422) {
+      throw new Error('El nombre debe tener como maximo 120 caracteres');
+    }
+    throw new Error('No se pudo actualizar el perfil');
+  }
+  return response.json() as Promise<AuthUser>;
+}
+
+/** Absolute URL of the user's picture, or null to fall back to initials. */
+export function avatarSrc(user: AuthUser | null | undefined): string | null {
+  return user?.avatar_url ? `${appConfig.apiUrl}${user.avatar_url}` : null;
+}
+
+export async function uploadAvatar(token: string, file: File): Promise<AuthUser> {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await fetch(`${appConfig.apiUrl}/auth/me/avatar`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}` },
+    body,
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    const detail = (await response.json().catch(() => null))?.detail;
+    throw new Error(detail?.message ?? 'No se pudo subir la foto');
+  }
+  return response.json() as Promise<AuthUser>;
+}
+
+export async function deleteAvatar(token: string): Promise<AuthUser> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/me/avatar`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudo quitar la foto');
+  }
+  return response.json() as Promise<AuthUser>;
+}
+
+export async function downloadPersonalData(
+  token: string,
+  request: PersonalDataExportRequest,
+): Promise<void> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/data-export`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    if (response.status === 400) throw new Error('El correo de confirmacion no coincide');
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudo generar la exportacion');
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `finance-ready-personal-data-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export async function getAccountDeletionPolicy(): Promise<AccountDeletionPolicy> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/account-deletion`, {
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('No se pudo consultar la disponibilidad del cierre');
+  return response.json() as Promise<AccountDeletionPolicy>;
+}
+
+export async function closeAccount(
+  token: string,
+  request: AccountDeletionRequest,
+): Promise<AccountDeletionResponse> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/account-deletion`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    if (response.status === 503) throw new Error('El cierre de cuentas no esta habilitado');
+    if (response.status === 400) {
+      throw new Error('La Contraseña o la frase de confirmacion no coinciden');
+    }
+    if (response.status === 409) {
+      throw new Error('Debes establecer una Contraseña local antes de cerrar la cuenta');
+    }
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudo cerrar la cuenta');
+  }
+  return response.json() as Promise<AccountDeletionResponse>;
+}
+
+export async function refreshSession(): Promise<AuthResponse> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: csrfHeaders(),
+  });
+  if (!response.ok) throw new Error('Sesion invalida');
+  return response.json() as Promise<AuthResponse>;
+}
+
+export async function logout(token: string): Promise<void> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Error al cerrar la sesion remota');
 }
 
 export async function requestPasswordRecovery(
@@ -74,10 +261,50 @@ export async function confirmPasswordReset(
   });
   if (!response.ok) {
     if (response.status === 400) throw new Error('Codigo invalido, expirado o ya utilizado');
-    if (response.status === 422) throw new Error('La contrasena no cumple los requisitos minimos');
-    throw new Error('Error al restablecer la contrasena');
+    if (response.status === 422) throw new Error('La Contraseña no cumple los requisitos minimos');
+    throw new Error('Error al restablecer la Contraseña');
   }
   return response.json() as Promise<PasswordResetConfirmResponse>;
+}
+
+export async function changePassword(
+  token: string,
+  request: PasswordChangeRequest,
+): Promise<PasswordChangeResponse> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/password/change`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    if (response.status === 400) throw new Error('La Contraseña actual es incorrecta');
+    if (response.status === 409) {
+      throw new Error('Esta cuenta no tiene una Contraseña local. Usa la recuperacion de acceso.');
+    }
+    if (response.status === 422) {
+      throw new Error(
+        'La nueva Contraseña debe tener al menos 8 caracteres, una letra y un numero',
+      );
+    }
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudo cambiar la Contraseña');
+  }
+  return response.json() as Promise<PasswordChangeResponse>;
+}
+
+export async function revokeOtherSessions(token: string): Promise<RevokeOtherSessionsResponse> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/sessions/revoke-others`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudieron cerrar las demas sesiones');
+  }
+  return response.json() as Promise<RevokeOtherSessionsResponse>;
 }
 
 export async function confirmEmailVerification(

@@ -69,7 +69,9 @@
   /* Force native form controls to match the active color scheme so
      browser-rendered parts (select dropdown list, input caret, etc.)
      render correctly in both light and dark modes. */
-  input, select, textarea {
+  input,
+  select,
+  textarea {
     color-scheme: light;
   }
 

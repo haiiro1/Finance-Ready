@@ -34,9 +34,8 @@ export function TermsPage() {
           role="note"
           className="mb-8 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800 dark:border-amber-700/40 dark:bg-amber-950/30 dark:text-amber-400"
         >
-          Borrador informativo — pendiente de revisión legal. Este texto no constituye un
-          contrato de servicio aprobado ni establece obligaciones jurídicas vinculantes entre las
-          partes.
+          Borrador informativo — pendiente de revisión legal. Este texto no constituye un contrato
+          de servicio aprobado ni establece obligaciones jurídicas vinculantes entre las partes.
         </div>
 
         <h1 className="text-3xl font-extrabold tracking-tight text-foreground">
@@ -47,18 +46,20 @@ export function TermsPage() {
           <section>
             <h2 className="mb-2 text-base font-bold text-foreground">1. Naturaleza del servicio</h2>
             <p>
-              Finance Ready es una herramienta de registro y observación de finanzas personales.
-              No ofrece asesoría financiera, contable ni legal. Las decisiones que tomes con la
+              Finance Ready es una herramienta de registro y observación de finanzas personales. No
+              ofrece asesoría financiera, contable ni legal. Las decisiones que tomes con la
               información registrada son de tu exclusiva responsabilidad.
             </p>
           </section>
 
           <section>
-            <h2 className="mb-2 text-base font-bold text-foreground">2. Tu cuenta y credenciales</h2>
+            <h2 className="mb-2 text-base font-bold text-foreground">
+              2. Tu cuenta y credenciales
+            </h2>
             <p>
-              Eres responsable de mantener la confidencialidad de tu contraseña y de las
-              actividades realizadas desde tu sesión. Si sospechas acceso no autorizado, debes
-              cambiar tu contraseña de inmediato.
+              Eres responsable de mantener la confidencialidad de tu contraseña y de las actividades
+              realizadas desde tu sesión. Si sospechas acceso no autorizado, debes cambiar tu
+              contraseña de inmediato.
             </p>
           </section>
 
@@ -92,16 +93,18 @@ export function TermsPage() {
           <section>
             <h2 className="mb-2 text-base font-bold text-foreground">6. Cambios futuros</h2>
             <p>
-              Estos términos pueden cambiar. La relación entre el uso del servicio y la
-              aceptación formal de términos, incluyendo versionado y registro de consentimiento,
-              será definida en una etapa posterior del producto.
+              Estos términos pueden cambiar. La relación entre el uso del servicio y la aceptación
+              formal de términos, incluyendo versionado y registro de consentimiento, será definida
+              en una etapa posterior del producto.
             </p>
           </section>
         </div>
       </main>
 
       <footer className="border-t border-border px-6 py-4 text-center text-xs text-muted-foreground">
-        <Link to="/" className="hover:text-foreground">Finance Ready</Link>
+        <Link to="/" className="hover:text-foreground">
+          Finance Ready
+        </Link>
         <span> · </span>
         <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
           Política de privacidad

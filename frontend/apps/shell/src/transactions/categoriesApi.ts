@@ -76,12 +76,12 @@ function parseDomainError(status: number, body: unknown): CategoriesApiError {
 
     // FastAPI 422 validation errors: [{ loc, msg, type }]
     if (Array.isArray(detail) && detail.length > 0) {
-      const first = detail[0] as { msg?: string };
+      const first = detail[0] as { loc?: unknown[]; msg?: string };
       return {
         status,
         code: 'validation_error',
         message: first.msg ?? statusFallbackMessage(status),
-        field: null,
+        field: Array.isArray(first.loc) ? String(first.loc.at(-1) ?? '') || null : null,
       };
     }
   }
@@ -197,4 +197,19 @@ export async function restoreFinancialCategory(
   const body = await safeJson(response);
   if (!response.ok) throw parseDomainError(response.status, body);
   return body as FinancialCategory;
+}
+
+export async function listAllCategories(token: string): Promise<FinancialCategory[]> {
+  const items: FinancialCategory[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await listFinancialCategories(token, {
+      limit: 100,
+      cursor,
+      include_deleted: true,
+    });
+    items.push(...page.items);
+    cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+  } while (cursor);
+  return items;
 }

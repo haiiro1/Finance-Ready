@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_SITE_URL?: string;
   readonly VITE_ANALYTICS_SCRIPT_URL?: string;
   readonly VITE_ANALYTICS_DOMAIN?: string;
+  readonly VITE_CSRF_COOKIE_NAME?: string;
 }
 
 interface ImportMeta {

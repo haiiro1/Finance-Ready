@@ -1,7 +1,8 @@
 import { usePageTitle } from '../seo/usePageTitle';
 import { type FormEvent, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Card, Input } from '@finance-ready/ui-kit';
+import { AccountPendingDeletionError } from './authApi';
 import { useAuth } from './useAuth';
 
 const _UNVERIFIED_MSG = 'Debes verificar tu email antes de iniciar sesion';
@@ -9,28 +10,38 @@ const _UNVERIFIED_MSG = 'Debes verificar tu email antes de iniciar sesion';
 export function LoginPage() {
   usePageTitle('Iniciar sesión');
   const { isAuthenticated, isLoading, login } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [googleClicked, setGoogleClicked] = useState(false);
+  const [pendingDeletion, setPendingDeletion] = useState<string | null>(null);
+  const accountDeletionScheduledFor = (
+    location.state as { accountDeletionScheduledFor?: string } | null
+  )?.accountDeletionScheduledFor;
 
   if (isLoading) return null;
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (isAuthenticated) return <Navigate to="/dashboard" replace />;
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const email = (form.elements.namedItem('email') as HTMLInputElement).value;
     const password = (form.elements.namedItem('password') as HTMLInputElement).value;
+    const rememberMe = (form.elements.namedItem('remember') as HTMLInputElement).checked;
+    const reactivateAccount = pendingDeletion !== null;
     setError(null);
     setUnverifiedEmail(null);
+    setPendingDeletion(null);
     setSubmitting(true);
     try {
-      await login(email, password);
-      navigate('/');
+      await login(email, password, reactivateAccount, rememberMe);
+      navigate('/dashboard', { replace: true });
     } catch (err) {
+      if (err instanceof AccountPendingDeletionError) {
+        setPendingDeletion(err.deletionScheduledFor);
+      }
       const msg = err instanceof Error ? err.message : 'Error al iniciar sesion';
       if (msg === _UNVERIFIED_MSG) setUnverifiedEmail(email);
       setError(msg);
@@ -58,9 +69,26 @@ export function LoginPage() {
               Accede a tu panel financiero personal.
             </p>
 
+            {accountDeletionScheduledFor && (
+              <div
+                role="status"
+                className="mb-4 rounded-[10px] bg-amber-50 p-3 text-sm font-semibold text-amber-800"
+              >
+                La cuenta quedo cerrada. Puedes reactivarla hasta el{' '}
+                {new Date(accountDeletionScheduledFor).toLocaleString('es-CL')} iniciando sesion y
+                confirmando la reactivacion.
+              </div>
+            )}
+
             {error && (
               <div className="mb-4 rounded-[10px] bg-destructive/10 p-3 text-sm font-semibold text-destructive">
                 <p className="m-0">{error}</p>
+                {pendingDeletion && (
+                  <p className="mt-1 font-medium">
+                    Vuelve a enviar el formulario para confirmar la reactivacion antes del{' '}
+                    {new Date(pendingDeletion).toLocaleString('es-CL')}.
+                  </p>
+                )}
                 {unverifiedEmail && (
                   <Link
                     to="/verify-email"
@@ -83,13 +111,14 @@ export function LoginPage() {
                 type="email"
                 required
                 autoComplete="email"
+                onChange={() => setPendingDeletion(null)}
                 placeholder="tu@correo.com"
               />
             </div>
 
             <div className="mb-3.75">
               <label htmlFor="password" className="mb-1.75 block text-xs font-bold">
-                Contrasena
+                Contraseña
               </label>
               <div className="relative">
                 <Input
@@ -98,6 +127,7 @@ export function LoginPage() {
                   type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
+                  onChange={() => setPendingDeletion(null)}
                   placeholder="••••••••"
                   className="pr-14"
                 />
@@ -113,14 +143,18 @@ export function LoginPage() {
 
             <div className="mb-4.5 mt-1.5 flex items-center justify-between gap-3 text-xs">
               <label className="flex cursor-pointer select-none items-center gap-2 text-muted-foreground">
-                <input type="checkbox" className="h-3.75 w-3.75 cursor-pointer accent-teal-600 dark:scheme-dark" />
+                <input
+                  type="checkbox"
+                  name="remember"
+                  className="h-3.75 w-3.75 cursor-pointer accent-teal-600 dark:scheme-dark"
+                />
                 Recordarme
               </label>
               <Link
                 to="/forgot-password"
                 className="font-bold text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300"
               >
-                Olvidaste tu contrasena?
+                Olvidaste tu Contraseña?
               </Link>
             </div>
 
@@ -129,29 +163,12 @@ export function LoginPage() {
               disabled={submitting}
               className="h-11 w-full rounded-[10px] active:translate-y-px"
             >
-              {submitting ? 'Validando...' : 'Iniciar sesion'}
+              {submitting
+                ? 'Validando...'
+                : pendingDeletion
+                  ? 'Reactivar e iniciar sesion'
+                  : 'Iniciar sesion'}
             </Button>
-
-            <div className="my-5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-widest text-muted-foreground">
-              <div className="h-px flex-1 bg-border/50" />
-              o continúa con
-              <div className="h-px flex-1 bg-border/50" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setGoogleClicked((v) => !v)}
-              className="flex h-11 w-full items-center justify-center gap-2.5 rounded-[10px] border border-border bg-card text-sm font-bold text-card-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-            >
-              <span className="text-base font-black text-[#4285F4] font-[Arial,sans-serif]">G</span>
-              Iniciar sesion con Google
-            </button>
-
-            {googleClicked && (
-              <p className="mt-3 rounded-[10px] bg-accent px-3 py-2.5 text-xs font-semibold text-accent-foreground">
-                Google OAuth todavia no esta conectado. Este boton queda listo para la integracion.
-              </p>
-            )}
 
             <p className="mt-5 text-center text-xs text-muted-foreground">
               No tienes cuenta?{' '}

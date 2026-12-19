@@ -30,9 +30,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("code_hash", name="uq_password_recovery_codes_code_hash"),
     )
-    op.create_index(
-        "ix_password_recovery_codes_user_id", "password_recovery_codes", ["user_id"]
-    )
+    op.create_index("ix_password_recovery_codes_user_id", "password_recovery_codes", ["user_id"])
     op.create_index(
         "ix_password_recovery_codes_expires_at",
         "password_recovery_codes",
@@ -41,10 +39,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_password_recovery_codes_expires_at", table_name="password_recovery_codes"
-    )
-    op.drop_index(
-        "ix_password_recovery_codes_user_id", table_name="password_recovery_codes"
-    )
+    op.drop_index("ix_password_recovery_codes_expires_at", table_name="password_recovery_codes")
+    op.drop_index("ix_password_recovery_codes_user_id", table_name="password_recovery_codes")
     op.drop_table("password_recovery_codes")
