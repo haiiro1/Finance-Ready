@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 // Ubicacion temporal: frontend/apps/shell/src/finanzas/
 // Deuda arquitectonica: mover a frontend/apps/finanzas/ cuando exista scaffold real de microfrontend.
 
@@ -13,6 +14,7 @@ const METRICS: Array<{ label: string; sublabel: string; valueClass: string }> = 
 ];
 
 export function FinanzasPage() {
+  usePageTitle('Finanzas', { noindex: true });
   const [modalOpen, setModalOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 

@@ -1,47 +1,79 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { ShellLayout } from './shell/ShellLayout';
-import { DashboardPage } from './dashboard/DashboardPage';
-import { ForgotPasswordPage } from './auth/ForgotPasswordPage';
-import { LoginPage } from './auth/LoginPage';
-import { RegisterPage } from './auth/RegisterPage';
-import { ResetPasswordPage } from './auth/ResetPasswordPage';
-import { VerifyEmailPage } from './auth/VerifyEmailPage';
+import { lazy, Suspense, type ComponentType } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './auth/ProtectedRoute';
-import { FinanzasPage } from './finanzas/FinanzasPage';
-import { BancosTarjetasPage } from './bancos-tarjetas/BancosTarjetasPage';
-import { PrestamosDeudasPage } from './prestamos-deudas/PrestamosDeudasPage';
-import { SuscripcionesPage } from './suscripciones/SuscripcionesPage';
-import { ReportesPage } from './reportes/ReportesPage';
-import { ConfiguracionPage } from './configuracion/ConfiguracionPage';
 import { LandingPage } from './landing/LandingPage';
-import { PrivacyPage } from './landing/PrivacyPage';
-import { TermsPage } from './landing/TermsPage';
+import { NotFoundPage } from './landing/NotFoundPage';
+import { CookieNotice } from './consent/CookieNotice';
+
+// Carga diferida: la landing se sirve sin descargar el código del resto de la app.
+const named = <T extends string>(loader: () => Promise<Record<T, ComponentType>>, name: T) =>
+  lazy(() => loader().then((m) => ({ default: m[name] })));
+
+const PrivacyPage = named(() => import('./landing/PrivacyPage'), 'PrivacyPage');
+const TermsPage = named(() => import('./landing/TermsPage'), 'TermsPage');
+const LoginPage = named(() => import('./auth/LoginPage'), 'LoginPage');
+const RegisterPage = named(() => import('./auth/RegisterPage'), 'RegisterPage');
+const VerifyEmailPage = named(() => import('./auth/VerifyEmailPage'), 'VerifyEmailPage');
+const ForgotPasswordPage = named(() => import('./auth/ForgotPasswordPage'), 'ForgotPasswordPage');
+const ResetPasswordPage = named(() => import('./auth/ResetPasswordPage'), 'ResetPasswordPage');
+const ShellLayout = named(() => import('./shell/ShellLayout'), 'ShellLayout');
+const DashboardPage = named(() => import('./dashboard/DashboardPage'), 'DashboardPage');
+const FinanzasPage = named(() => import('./finanzas/FinanzasPage'), 'FinanzasPage');
+const BancosTarjetasPage = named(
+  () => import('./bancos-tarjetas/BancosTarjetasPage'),
+  'BancosTarjetasPage',
+);
+const PrestamosDeudasPage = named(
+  () => import('./prestamos-deudas/PrestamosDeudasPage'),
+  'PrestamosDeudasPage',
+);
+const SuscripcionesPage = named(
+  () => import('./suscripciones/SuscripcionesPage'),
+  'SuscripcionesPage',
+);
+const ReportesPage = named(() => import('./reportes/ReportesPage'), 'ReportesPage');
+const ConfiguracionPage = named(
+  () => import('./configuracion/ConfiguracionPage'),
+  'ConfiguracionPage',
+);
+
+function PageFallback() {
+  return (
+    <div className="grid min-h-screen place-items-center bg-background" aria-busy="true">
+      <span className="sr-only">Cargando…</span>
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-primary" />
+    </div>
+  );
+}
 
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/privacy" element={<PrivacyPage />} />
-        <Route path="/terms" element={<TermsPage />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route element={<ProtectedRoute />}>
-          <Route element={<ShellLayout />}>
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/finanzas" element={<FinanzasPage />} />
-            <Route path="/bancos-tarjetas" element={<BancosTarjetasPage />} />
-            <Route path="/prestamos-deudas" element={<PrestamosDeudasPage />} />
-            <Route path="/suscripciones" element={<SuscripcionesPage />} />
-            <Route path="/reportes" element={<ReportesPage />} />
-            <Route path="/configuracion" element={<ConfiguracionPage />} />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      <Suspense fallback={<PageFallback />}>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route element={<ProtectedRoute />}>
+            <Route element={<ShellLayout />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/finanzas" element={<FinanzasPage />} />
+              <Route path="/bancos-tarjetas" element={<BancosTarjetasPage />} />
+              <Route path="/prestamos-deudas" element={<PrestamosDeudasPage />} />
+              <Route path="/suscripciones" element={<SuscripcionesPage />} />
+              <Route path="/reportes" element={<ReportesPage />} />
+              <Route path="/configuracion" element={<ConfiguracionPage />} />
+            </Route>
           </Route>
-        </Route>
-      </Routes>
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
+      <CookieNotice />
     </BrowserRouter>
   );
 }

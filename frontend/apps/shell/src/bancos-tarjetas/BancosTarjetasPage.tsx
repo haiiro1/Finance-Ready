@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 // Ubicacion temporal: frontend/apps/shell/src/bancos-tarjetas/
 // Deuda arquitectonica: mover a frontend/apps/bancos-tarjetas/ cuando exista scaffold real de microfrontend.
 
@@ -41,6 +42,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
 // ── Main page ──
 
 export function BancosTarjetasPage() {
+  usePageTitle('Bancos y tarjetas', { noindex: true });
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [modalType, setModalType] = useState<ModalType>('bank');
   const [modalOpen, setModalOpen] = useState(false);

@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import type { SVGProps } from 'react';
 import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
@@ -12,6 +13,7 @@ import {
 } from './dashboardDemoData';
 
 export function DashboardPage() {
+  usePageTitle('Dashboard', { noindex: true });
   const { user } = useAuth();
   const displayName = user?.full_name ?? user?.email?.split('@')[0] ?? 'usuario';
 

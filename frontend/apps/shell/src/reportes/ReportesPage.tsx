@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 // Ubicacion temporal: frontend/apps/shell/src/reportes/
 // Deuda arquitectonica: mover a frontend/apps/reportes/ cuando exista scaffold real de microfrontend.
 
@@ -39,6 +40,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
 // ── Main page ──
 
 export function ReportesPage() {
+  usePageTitle('Reportes', { noindex: true });
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const navigate = useNavigate();
 

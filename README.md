@@ -11,6 +11,7 @@ qué debe, cuándo, a quién y cómo los compromisos futuros afectan su capacida
 
 - [Arquitectura](docs/architecture.md) — stack, dominios, infraestructura y reglas arquitectónicas.
 - [Setup local](docs/local-setup.md) — guía paso a paso para Docker, backend local y frontend local.
+- [Checklist pre-deploy](docs/pre-deploy-checklist.md) — estado de los 20 puntos previos al despliegue y variables a definir.
 
 ## Estado actual
 

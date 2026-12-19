@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Button, Card, Input } from '@finance-ready/ui-kit';
@@ -6,6 +7,7 @@ import { useAuth } from './useAuth';
 const _UNVERIFIED_MSG = 'Debes verificar tu email antes de iniciar sesion';
 
 export function LoginPage() {
+  usePageTitle('Iniciar sesión');
   const { isAuthenticated, isLoading, login } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -130,7 +132,7 @@ export function LoginPage() {
               {submitting ? 'Validando...' : 'Iniciar sesion'}
             </Button>
 
-            <div className="my-5 flex items-center gap-3 text-[10px] font-medium uppercase tracking-widest text-muted-foreground/50">
+            <div className="my-5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-widest text-muted-foreground">
               <div className="h-px flex-1 bg-border/50" />
               o continúa con
               <div className="h-px flex-1 bg-border/50" />
@@ -172,7 +174,14 @@ function LogoChip({ large = false }: { large?: boolean }) {
     <span
       className={`block shrink-0 overflow-hidden bg-teal-600 shadow-[0_10px_22px_rgba(13,148,136,.18)] ${large ? 'h-18 w-18 rounded-2xl' : 'h-9.5 w-9.5 rounded-xl'}`}
     >
-      <img src="/fr-icon.svg" alt="Finance Ready" className="h-full w-full object-cover" />
+      <img
+        src="/logo.webp"
+        width={128}
+        height={128}
+        alt=""
+        aria-hidden="true"
+        className="h-full w-full object-cover"
+      />
     </span>
   );
 }
@@ -208,7 +217,7 @@ function BrandPanel() {
             label="Riesgo mensual"
             value="Capacidad comprometida 68%"
             pill="Atencion"
-            pillClass="bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400"
+            pillClass="bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"
           />
           <div className="border-t border-border/50" />
           <ProofRow
