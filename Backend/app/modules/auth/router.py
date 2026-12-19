@@ -245,11 +245,11 @@ def delete_avatar(
 
 
 @router.get("/avatars/{avatar_key}")
-def read_avatar(avatar_key: str) -> Response:
+def read_avatar(avatar_key: str, session: Session = Depends(get_session)) -> Response:
     # Public on purpose so <img> can load it; the key is a random 128-bit id.
     try:
         data = avatars.is_valid_key(avatar_key) and storage.get_object(
-            avatars.object_key(avatar_key)
+            session, avatars.object_key(avatar_key)
         )
     except storage.StorageUnavailableError:
         logger.warning("auth.avatar_storage_unavailable", exc_info=True)

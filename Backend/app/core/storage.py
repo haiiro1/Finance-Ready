@@ -1,15 +1,26 @@
-"""S3-compatible object storage (MinIO locally; AWS S3, Cloudflare R2… in production)."""
+"""Object storage for small files such as profile pictures.
+
+With S3 credentials configured it uses any S3-compatible service (MinIO locally;
+AWS S3, Cloudflare R2… in production). Without them the files are kept in the
+``stored_objects`` table, so a deploy works with nothing but Postgres.
+"""
 
 from functools import lru_cache
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
+from sqlmodel import Session
 
 from app.core.config import settings
+from app.database.models import StoredObject
 
 
 class StorageUnavailableError(RuntimeError):
     """Object storage is not configured or cannot be reached."""
+
+
+def uses_s3() -> bool:
+    return bool(settings.s3_access_key_id and settings.s3_secret_access_key)
 
 
 @lru_cache
@@ -29,7 +40,13 @@ def _client():
     return client
 
 
-def put_object(key: str, data: bytes, content_type: str) -> None:
+def put_object(session: Session, key: str, data: bytes, content_type: str) -> None:
+    if not uses_s3():
+        stored = session.get(StoredObject, key) or StoredObject(key=key, content_type=content_type)
+        stored.data, stored.content_type = data, content_type
+        session.add(stored)
+        session.commit()
+        return
     try:
         _client().put_object(
             Bucket=settings.s3_bucket, Key=key, Body=data, ContentType=content_type
@@ -38,7 +55,10 @@ def put_object(key: str, data: bytes, content_type: str) -> None:
         raise StorageUnavailableError(str(exc)) from exc
 
 
-def get_object(key: str) -> bytes | None:
+def get_object(session: Session, key: str) -> bytes | None:
+    if not uses_s3():
+        stored = session.get(StoredObject, key)
+        return stored.data if stored else None
     try:
         return _client().get_object(Bucket=settings.s3_bucket, Key=key)["Body"].read()
     except ClientError as exc:
@@ -49,5 +69,11 @@ def get_object(key: str) -> bytes | None:
         raise StorageUnavailableError(str(exc)) from exc
 
 
-def delete_object(key: str) -> None:
+def delete_object(session: Session, key: str) -> None:
+    if not uses_s3():
+        stored = session.get(StoredObject, key)
+        if stored:
+            session.delete(stored)
+            session.commit()
+        return
     _client().delete_object(Bucket=settings.s3_bucket, Key=key)
