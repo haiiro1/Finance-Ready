@@ -1,5 +1,4 @@
-
-import { useCallback, useEffect, useRef, useState,Suspense } from 'react';
+import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import type { ReactNode, SVGProps } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
@@ -7,7 +6,6 @@ import { avatarSrc, completeOnboarding } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { LogoChip } from '../auth/AuthLayout';
 import { OnboardingGuide } from '../onboarding/OnboardingGuide';
-import type { FirstProduct } from '../onboarding/OnboardingGuide';
 
 type NavItem = { label: string; path: string; icon: (props: SVGProps<SVGSVGElement>) => ReactNode };
 type NavGroup = { label: string; items: NavItem[] };
@@ -58,9 +56,9 @@ function FirstLoginGuide() {
   }, [token, updateUser]);
 
   const finish = useCallback(
-    (product: FirstProduct | null) => {
+    (startSetup: boolean) => {
       complete();
-      if (product) navigate(`/bancos-tarjetas?agregar=${product}`);
+      if (startSetup) navigate('/bancos-tarjetas?configurar=banco');
     },
     [complete, navigate],
   );

@@ -16,6 +16,7 @@ import type {
   ManualFinancialEventUpdateRequest,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards, listCurrencyBooks } from '../cards/cardsApi';
@@ -265,13 +266,34 @@ export function FinanzasPage() {
 
   const filterKey = JSON.stringify(filters);
 
+  // The setup guide links here with ?registrar=1 to open the movement form once
+  // the references load; the parameter leaves the URL right away.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const createRequest = useRef(searchParams.has('registrar'));
+  useEffect(() => {
+    if (!searchParams.has('registrar')) return;
+    setSearchParams(
+      (current) => {
+        current.delete('registrar');
+        return current;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
   const [referencesAttempt, setReferencesAttempt] = useState(0);
   useEffect(() => {
     if (!token) return;
     let active = true;
     loadReferences(token)
       .then((loaded) => {
-        if (active) setReferences(loaded);
+        if (!active) return;
+        setReferences(loaded);
+        const requested = createRequest.current;
+        createRequest.current = false;
+        if (requested && loaded.accounts.some((account) => account.archived_at === null)) {
+          setEditor('create');
+        }
       })
       .catch((caught: unknown) => {
         if (!active) return;
