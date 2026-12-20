@@ -8,7 +8,7 @@ import type {
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import type { BanksApiError } from '../banks/banksApi';
 import {
@@ -27,6 +27,9 @@ import {
 import { CardsPanel } from '../cards/CardsPanel';
 import { sumAmounts } from '../cards/cardReadings';
 import { DialogShell } from '../shell/DialogShell';
+import { SetupSteps } from '../onboarding/SetupSteps';
+import { nextSetupStep, parseSetupStep } from '../onboarding/setupSteps';
+import type { SetupStep } from '../onboarding/setupSteps';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
@@ -253,19 +256,23 @@ export function BancosTarjetasPage() {
       ),
     [setSearchParams],
   );
-  // The first-login guide links here with ?agregar=banco|cuenta|tarjeta to open that form
-  // once the first load ends; the parameter leaves the URL right away.
-  const addRequest = useRef(searchParams.get('agregar'));
-  useEffect(() => {
-    if (!searchParams.has('agregar')) return;
-    setSearchParams(
-      (current) => {
-        current.delete('agregar');
-        return current;
-      },
-      { replace: true },
-    );
-  }, [searchParams, setSearchParams]);
+  const navigate = useNavigate();
+  // Guided setup from the welcome guide (?configurar=banco|cuenta|tarjeta|movimiento).
+  const setupStep = parseSetupStep(searchParams.get('configurar'));
+  const goToSetupStep = useCallback(
+    (step: SetupStep | null) =>
+      setSearchParams(
+        (current) => {
+          if (step) current.set('configurar', step);
+          else current.delete('configurar');
+          return current;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+  // The form of the step the page opens with appears once the first load ends.
+  const initialSetupStep = useRef(setupStep);
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
@@ -306,7 +313,21 @@ export function BancosTarjetasPage() {
     [institutions],
   );
   const activeCards = useMemo(() => cards.filter((item) => item.archived_at === null), [cards]);
-  const handleCardData = useCallback((nextCards: FinancialCard[]) => setCards(nextCards), []);
+  const cardsLoaded = useRef(false);
+  const handleCardData = useCallback((nextCards: FinancialCard[]) => {
+    cardsLoaded.current = true;
+    setCards(nextCards);
+  }, []);
+  // A card created during the card step moves the guided setup on to the first movement.
+  const loadedCardCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!cardsLoaded.current) return;
+    const previous = loadedCardCount.current;
+    loadedCardCount.current = activeCards.length;
+    if (setupStep === 'tarjeta' && previous !== null && activeCards.length > previous) {
+      goToSetupStep('movimiento');
+    }
+  }, [activeCards.length, setupStep, goToSetupStep]);
 
   const reload = useCallback(
     async (showLoading = true) => {
@@ -344,8 +365,8 @@ export function BancosTarjetasPage() {
         setAccounts(nextAccounts);
         setLoadError(null);
         setPhase('loaded');
-        const requested = addRequest.current;
-        addRequest.current = null;
+        const requested = initialSetupStep.current;
+        initialSetupStep.current = null;
         // A card needs its issuing bank, so without one the bank form comes first.
         const hasBank = nextInstitutions.some((item) => item.archived_at === null);
         if (requested === 'banco' || (requested === 'tarjeta' && !hasBank)) {
@@ -450,6 +471,17 @@ export function BancosTarjetasPage() {
     setCardCreateRequestId((current) => current + 1);
   }
 
+  function runSetupStep(step: SetupStep) {
+    if (step === 'banco') openCreateInstitution();
+    else if (step === 'cuenta') openCreateAccount();
+    else if (step === 'tarjeta') {
+      if (activeInstitutions.length === 0) openCreateInstitution();
+      else openCreateCard();
+    } else {
+      navigate('/finanzas?registrar=1');
+    }
+  }
+
   function openEditAccount(account: FinancialAccount) {
     resetTransientState();
     setInstitutionForm(EMPTY_INSTITUTION_FORM);
@@ -480,8 +512,20 @@ export function BancosTarjetasPage() {
     try {
       const payload = { name, alias: institutionForm.alias.trim() || null };
       if (institutionForm.mode === 'create') {
-        await createInstitution(token, payload);
+        const created = await createInstitution(token, payload);
         setSuccessMessage('Institución creada correctamente.');
+        if (setupStep === 'banco') {
+          setInstitutionForm(EMPTY_INSTITUTION_FORM);
+          await reload(false);
+          goToSetupStep('cuenta');
+          setAccountForm({
+            ...EMPTY_ACCOUNT_FORM,
+            mode: 'create',
+            institutionId: String(created.id),
+            openingOn: localToday(),
+          });
+          return;
+        }
       } else if (institutionForm.id !== null) {
         await updateInstitution(token, institutionForm.id, payload);
         setSuccessMessage('Institución actualizada correctamente.');
@@ -540,6 +584,13 @@ export function BancosTarjetasPage() {
       if (accountForm.mode === 'create') {
         await createAccount(token, payload);
         setSuccessMessage('Cuenta creada correctamente.');
+        if (setupStep === 'cuenta') {
+          setAccountForm(EMPTY_ACCOUNT_FORM);
+          await reload(false);
+          goToSetupStep('tarjeta');
+          setCardCreateRequestId((current) => current + 1);
+          return;
+        }
       } else if (accountForm.id !== null) {
         await updateAccount(token, accountForm.id, payload);
         setSuccessMessage('Cuenta actualizada correctamente.');
@@ -659,6 +710,16 @@ export function BancosTarjetasPage() {
           />
         </div>
       </header>
+
+      {setupStep && (
+        <SetupSteps
+          step={setupStep}
+          disabled={isSubmitting}
+          onAction={() => runSetupStep(setupStep)}
+          onSkip={() => goToSetupStep(nextSetupStep(setupStep))}
+          onExit={() => goToSetupStep(null)}
+        />
+      )}
 
       {!archiveTarget && <StatusMessages success={successMessage} error={mutationError} />}
 

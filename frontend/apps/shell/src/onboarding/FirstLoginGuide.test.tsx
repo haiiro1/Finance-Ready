@@ -97,14 +97,16 @@ test('Escape skips, but a click on the backdrop does not', async () => {
   expect(completeOnboarding).toHaveBeenCalledTimes(1);
 });
 
-test('choosing a first product opens its form in Bancos y tarjetas', async () => {
+test('the last step starts the guided setup in Bancos y tarjetas', async () => {
   await renderShell();
   await click(button(document, 'Empezar'));
   await click(button(document, 'Siguiente'));
-  await click(button(document, /Una cuenta/));
+  expect(guide()?.textContent).toContain('Configura lo básico');
+  expect(guide()?.textContent).toContain('Registra tu primer movimiento');
+  await click(button(document, 'Empezar configuración'));
   await flush();
   expect(guide()).toBeNull();
-  expect(where()).toBe('/bancos-tarjetas?agregar=cuenta');
+  expect(where()).toBe('/bancos-tarjetas?configurar=banco');
   expect(completeOnboarding).toHaveBeenCalledTimes(1);
 });
 

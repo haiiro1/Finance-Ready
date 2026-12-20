@@ -1,14 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
+import { SETUP_STEPS } from './setupSteps';
 
 export type OnboardingSection = {
   label: string;
   path: string;
   icon: (props: SVGProps<SVGSVGElement>) => ReactNode;
 };
-
-/** What the last step can open in Bancos y tarjetas (`/bancos-tarjetas?agregar=<value>`). */
-export type FirstProduct = 'banco' | 'cuenta' | 'tarjeta';
 
 const SECTION_HINTS: Record<string, string> = {
   '/dashboard': 'Tu resumen del mes: saldos, próximos pagos y alertas.',
@@ -20,28 +18,11 @@ const SECTION_HINTS: Record<string, string> = {
   '/configuracion': 'Tu perfil, moneda, categorías y la seguridad de tu cuenta.',
 };
 
-const FIRST_PRODUCTS: { value: FirstProduct; title: string; hint: string }[] = [
-  {
-    value: 'banco',
-    title: 'Un banco',
-    hint: 'El banco o emisor donde tienes tus productos. Solo pedimos el nombre.',
-  },
-  {
-    value: 'cuenta',
-    title: 'Una cuenta',
-    hint: 'Cuenta corriente, vista, ahorro o efectivo, con su saldo inicial.',
-  },
-  {
-    value: 'tarjeta',
-    title: 'Una tarjeta de crédito',
-    hint: 'Necesita su banco emisor: si aún no tienes uno, partimos por ahí.',
-  },
-];
-
 const STEP_COUNT = 3;
 
 /**
  * First-login guide. `onSkip` and `onFinish` both end it for good; the parent persists that.
+ * Its last step offers the guided setup (bank, account, card and first movement).
  * Escape counts as skipping. A click on the backdrop does nothing, so it cannot end by accident.
  */
 export function OnboardingGuide({
@@ -53,7 +34,7 @@ export function OnboardingGuide({
   userName: string;
   sections: OnboardingSection[];
   onSkip: () => void;
-  onFinish: (product: FirstProduct | null) => void;
+  onFinish: (startSetup: boolean) => void;
 }) {
   const [step, setStep] = useState(0);
   const titleId = useId();
@@ -153,30 +134,29 @@ export function OnboardingGuide({
             <div className="flex flex-col gap-4">
               <div>
                 <h2 id={titleId} className="text-xl font-bold text-popover-foreground">
-                  Registra tu primer producto
+                  Configura lo básico
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Con al menos una cuenta o tarjeta, el dashboard y los reportes empiezan a mostrar
-                  tus números. Elige por dónde partir.
+                  Te llevamos paso a paso. Cada paso se puede saltar y toma menos de un minuto.
                 </p>
               </div>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {FIRST_PRODUCTS.map((product) => (
-                  <button
-                    key={product.value}
-                    type="button"
-                    onClick={() => onFinish(product.value)}
-                    className="flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors hover:border-teal-600 hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-teal-950/40"
-                  >
-                    <strong className="text-sm font-semibold text-popover-foreground">
-                      {product.title}
-                    </strong>
-                    <span className="text-xs leading-relaxed text-muted-foreground">
-                      {product.hint}
+              <ol className="flex flex-col gap-2">
+                {SETUP_STEPS.map((item, index) => (
+                  <li key={item.value} className="flex gap-3 rounded-lg border p-3">
+                    <span className="grid h-6 w-6 flex-none place-items-center rounded-full bg-teal-50 text-xs font-bold text-teal-700 dark:bg-teal-950/40 dark:text-teal-300">
+                      {index + 1}
                     </span>
-                  </button>
+                    <span>
+                      <strong className="block text-sm font-semibold text-popover-foreground">
+                        {item.title}
+                      </strong>
+                      <span className="block text-xs leading-relaxed text-muted-foreground">
+                        {item.hint}
+                      </span>
+                    </span>
+                  </li>
                 ))}
-              </div>
+              </ol>
             </div>
           )}
         </div>
@@ -195,7 +175,12 @@ export function OnboardingGuide({
               <GuideButton onClick={() => setStep((current) => current - 1)}>Atrás</GuideButton>
             )}
             {isLast ? (
-              <GuideButton onClick={() => onFinish(null)}>Lo haré después</GuideButton>
+              <>
+                <GuideButton onClick={() => onFinish(false)}>Lo haré después</GuideButton>
+                <GuideButton primary onClick={() => onFinish(true)}>
+                  Empezar configuración
+                </GuideButton>
+              </>
             ) : (
               <GuideButton primary onClick={() => setStep((current) => current + 1)}>
                 {step === 0 ? 'Empezar' : 'Siguiente'}
