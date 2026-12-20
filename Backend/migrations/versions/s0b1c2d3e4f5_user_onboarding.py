@@ -1,15 +1,15 @@
 """user onboarding completion
 
-Revision ID: r9a0b1c2d3e4
-Revises: q8f9a0b1c2d3
+Revision ID: s0b1c2d3e4f5
+Revises: r9a0b1c2d3e4
 Create Date: 2026-12-20
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "r9a0b1c2d3e4"
-down_revision = "q8f9a0b1c2d3"
+revision = "s0b1c2d3e4f5"
+down_revision = "r9a0b1c2d3e4"
 branch_labels = None
 depends_on = None
 
