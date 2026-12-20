@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
-import { avatarSrc } from '../auth/authApi';
+import { avatarSrc, completeOnboarding } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
 import { LogoChip } from '../auth/AuthLayout';
+import { OnboardingGuide } from '../onboarding/OnboardingGuide';
+import type { FirstProduct } from '../onboarding/OnboardingGuide';
 
 type NavItem = { label: string; path: string; icon: (props: SVGProps<SVGSVGElement>) => ReactNode };
 type NavGroup = { label: string; items: NavItem[] };
@@ -38,6 +40,41 @@ const navGroups: NavGroup[] = [
     ],
   },
 ];
+
+const navSections = navGroups.flatMap((group) => group.items);
+
+/** Shows the first-login guide until the user finishes or skips it, and saves that. */
+function FirstLoginGuide() {
+  const { user, token, updateUser } = useAuth();
+  const navigate = useNavigate();
+  // Hides the guide right away, even if saving fails or a session refresh brings a stale user.
+  const [dismissed, setDismissed] = useState(false);
+
+  const complete = useCallback(() => {
+    setDismissed(true);
+    if (!token) return;
+    completeOnboarding(token).then(updateUser, () => undefined);
+  }, [token, updateUser]);
+
+  const finish = useCallback(
+    (product: FirstProduct | null) => {
+      complete();
+      if (product) navigate(`/bancos-tarjetas?agregar=${product}`);
+    },
+    [complete, navigate],
+  );
+
+  if (!user || user.onboarding_completed !== false || dismissed) return null;
+  const firstName = (user.full_name ?? '').trim().split(/\s+/)[0] ?? '';
+  return (
+    <OnboardingGuide
+      userName={firstName}
+      sections={navSections}
+      onSkip={complete}
+      onFinish={finish}
+    />
+  );
+}
 
 function UserMenu() {
   const { user, logout } = useAuth();
@@ -341,6 +378,8 @@ export function ShellLayout() {
           </div>
         </main>
       </div>
+
+      <FirstLoginGuide />
     </div>
   );
 }
