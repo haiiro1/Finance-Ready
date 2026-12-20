@@ -687,6 +687,8 @@ export type AuthUser = {
   email_verified: boolean;
   /** Relative to the API root ("/auth/avatars/<key>"); null without a picture. */
   avatar_url?: string | null;
+  /** False until the user finishes or skips the first-login guide. */
+  onboarding_completed?: boolean;
 };
 
 export type ProfileUpdateRequest = {

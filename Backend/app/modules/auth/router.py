@@ -65,6 +65,7 @@ from app.modules.auth.service import (
     LocalPasswordUnavailableError,
     SessionTokens,
     change_password,
+    complete_onboarding,
     confirm_email_verification,
     confirm_password_reset,
     login_user,
@@ -287,6 +288,14 @@ def update_me(
     session: Session = Depends(get_session),
 ) -> UserResponse:
     return update_profile(request, current_user, session)
+
+
+@router.post("/me/onboarding", response_model=UserResponse)
+def finish_onboarding(
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> UserResponse:
+    return complete_onboarding(current_user, session)
 
 
 @router.post("/data-export", response_class=Response)

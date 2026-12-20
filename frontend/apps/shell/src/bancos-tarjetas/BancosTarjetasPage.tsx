@@ -253,6 +253,19 @@ export function BancosTarjetasPage() {
       ),
     [setSearchParams],
   );
+  // The first-login guide links here with ?agregar=banco|cuenta|tarjeta to open that form
+  // once the first load ends; the parameter leaves the URL right away.
+  const addRequest = useRef(searchParams.get('agregar'));
+  useEffect(() => {
+    if (!searchParams.has('agregar')) return;
+    setSearchParams(
+      (current) => {
+        current.delete('agregar');
+        return current;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
@@ -331,6 +344,17 @@ export function BancosTarjetasPage() {
         setAccounts(nextAccounts);
         setLoadError(null);
         setPhase('loaded');
+        const requested = addRequest.current;
+        addRequest.current = null;
+        // A card needs its issuing bank, so without one the bank form comes first.
+        const hasBank = nextInstitutions.some((item) => item.archived_at === null);
+        if (requested === 'banco' || (requested === 'tarjeta' && !hasBank)) {
+          setInstitutionForm({ ...EMPTY_INSTITUTION_FORM, mode: 'create' });
+        } else if (requested === 'cuenta') {
+          setAccountForm({ ...EMPTY_ACCOUNT_FORM, mode: 'create', openingOn: localToday() });
+        } else if (requested === 'tarjeta') {
+          setCardCreateRequestId((current) => current + 1);
+        }
       })
       .catch((error: BanksApiError) => {
         if (cancelled) return;

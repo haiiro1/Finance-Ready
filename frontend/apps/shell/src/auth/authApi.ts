@@ -140,6 +140,19 @@ export async function updateProfile(
   return response.json() as Promise<AuthUser>;
 }
 
+/** Marks the first-login guide as done, whether the user finished or skipped it. */
+export async function completeOnboarding(token: string): Promise<AuthUser> {
+  const response = await fetch(`${appConfig.apiUrl}/auth/me/onboarding`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('La sesion ya no es valida');
+    throw new Error('No se pudo guardar el avance de la guia');
+  }
+  return response.json() as Promise<AuthUser>;
+}
+
 /** Absolute URL of the user's picture, or null to fall back to initials. */
 export function avatarSrc(user: AuthUser | null | undefined): string | null {
   return user?.avatar_url ? `${appConfig.apiUrl}${user.avatar_url}` : null;

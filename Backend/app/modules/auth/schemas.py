@@ -62,6 +62,8 @@ class UserResponse(SQLModel):
     email_verified: bool
     # Relative to the API root, e.g. "/auth/avatars/<key>"; null without a picture.
     avatar_url: str | None = None
+    # False until the user finishes or skips the first-login guide.
+    onboarding_completed: bool = False
 
 
 class ProfileUpdateRequest(SQLModel):
