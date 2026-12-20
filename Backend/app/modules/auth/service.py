@@ -120,7 +120,31 @@ def user_response(user: User) -> UserResponse:
         is_active=user.is_active,
         email_verified=user.email_verified,
         avatar_url=f"/auth/avatars/{user.avatar_key}" if user.avatar_key else None,
+        onboarding_completed=user.onboarding_completed_at is not None,
     )
+
+
+def complete_onboarding(user: User, session: Session) -> UserResponse:
+    """Marks the first-login guide as done. Idempotent: the first timestamp is kept."""
+    locked_user = session.exec(select(User).where(User.id == user.id).with_for_update()).first()
+    if locked_user is None:
+        raise InvalidSessionError("Invalid session")
+    if locked_user.onboarding_completed_at is not None:
+        return user_response(locked_user)
+
+    try:
+        now = datetime.now(timezone.utc)
+        locked_user.onboarding_completed_at = now
+        locked_user.updated_at = now
+        session.add(locked_user)
+        session.commit()
+        session.refresh(locked_user)
+    except Exception:
+        session.rollback()
+        raise
+
+    logger.info("auth.onboarding_completed user_id=%s", locked_user.id)
+    return user_response(locked_user)
 
 
 def update_profile(
