@@ -31,6 +31,18 @@ export class AccountPendingDeletionError extends Error {
   }
 }
 
+const EMAIL_NOT_ALLOWED_MESSAGE = 'Este correo no tiene acceso a Finance Ready';
+
+async function isEmailNotAllowed(response: Response): Promise<boolean> {
+  const payload = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    detail?: { code?: string };
+  } | null;
+  return payload?.detail?.code === 'email_not_allowed';
+}
+
 function getCookie(name: string): string | null {
   const prefix = `${encodeURIComponent(name)}=`;
   const cookie = document.cookie
@@ -68,8 +80,10 @@ export async function login(request: LoginRequest): Promise<AuthResponse> {
       throw new Error('El periodo de gracia termino y la cuenta ya no puede reactivarse');
     }
     if (response.status === 401) throw new Error('Credenciales invalidas');
-    if (response.status === 403)
+    if (response.status === 403) {
+      if (await isEmailNotAllowed(response)) throw new Error(EMAIL_NOT_ALLOWED_MESSAGE);
       throw new Error('Debes verificar tu email antes de iniciar sesion');
+    }
     throw new Error('Error al iniciar sesion');
   }
   return response.json() as Promise<AuthResponse>;
@@ -83,6 +97,9 @@ export async function register(request: RegisterRequest): Promise<RegisterRespon
     body: JSON.stringify(request),
   });
   if (!response.ok) {
+    if (response.status === 403 && (await isEmailNotAllowed(response))) {
+      throw new Error(EMAIL_NOT_ALLOWED_MESSAGE);
+    }
     if (response.status === 409) throw new Error('El email ya está registrado');
     if (response.status === 422)
       throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');

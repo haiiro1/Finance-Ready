@@ -1,18 +1,21 @@
 import { Link } from 'react-router-dom';
-import { usePageTitle } from './usePageTitle';
+import { usePageTitle } from '../seo/usePageTitle';
 
 export function PrivacyPage() {
-  usePageTitle('Privacidad · Finance Ready');
+  usePageTitle('Política de privacidad');
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <header className="flex items-center justify-between border-b border-border px-6 py-4">
-        <Link
-          to="/"
-          className="flex items-center gap-2 hover:opacity-80"
-          aria-label="Finance Ready — inicio"
-        >
-          <img src="/Logo.svg" alt="" aria-hidden="true" className="h-7 w-auto" />
+        <Link to="/" className="flex items-center gap-2 hover:opacity-80" aria-label="Finance Ready — inicio">
+          <img
+            src="/logo.webp"
+            width={28}
+            height={28}
+            alt=""
+            aria-hidden="true"
+            className="h-7 w-auto"
+          />
           <span className="text-base font-bold tracking-tight">Finance Ready</span>
         </Link>
         <nav aria-label="Navegación secundaria">
@@ -80,8 +83,29 @@ export function PrivacyPage() {
             </p>
           </section>
 
+          <section id="cookies">
+            <h2 className="mb-2 text-base font-bold text-foreground">
+              5. Cookies y almacenamiento local
+            </h2>
+            <p>
+              Finance Ready guarda en tu navegador (localStorage) solo lo necesario para funcionar:
+              el token de sesión y los datos básicos de tu cuenta mientras tienes la sesión abierta,
+              tu preferencia de tema (claro u oscuro) y tu elección sobre el aviso de cookies. No
+              usamos cookies de publicidad ni compartimos estos datos con terceros con fines
+              comerciales.
+            </p>
+            <p className="mt-2">
+              Si en el futuro se habilita analítica de uso, solo se activará después de que la
+              aceptes en el aviso de cookies, y podrás rechazarla sin perder acceso al servicio.
+              Puedes borrar estos datos en cualquier momento cerrando sesión o limpiando el
+              almacenamiento del sitio desde tu navegador.
+            </p>
+          </section>
+
           <section>
-            <h2 className="mb-2 text-base font-bold text-foreground">5. Derechos y canales</h2>
+            <h2 className="mb-2 text-base font-bold text-foreground">
+              6. Derechos y canales
+            </h2>
             <p>
               Los derechos aplicables sobre los datos tratados por el servicio y los canales
               formales para ejercerlos están pendientes de definición y publicación. Se establecerán
@@ -91,7 +115,9 @@ export function PrivacyPage() {
           </section>
 
           <section>
-            <h2 className="mb-2 text-base font-bold text-foreground">6. Cambios a esta política</h2>
+            <h2 className="mb-2 text-base font-bold text-foreground">
+              7. Cambios a esta política
+            </h2>
             <p>
               Esta política puede cambiar. Cuando exista una versión aprobada, se publicará con
               fecha de vigencia y, si el cambio es significativo, se notificará por los canales

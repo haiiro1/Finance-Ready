@@ -1,18 +1,21 @@
 import { Link } from 'react-router-dom';
-import { usePageTitle } from './usePageTitle';
+import { usePageTitle } from '../seo/usePageTitle';
 
 export function TermsPage() {
-  usePageTitle('Términos · Finance Ready');
+  usePageTitle('Términos de servicio');
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <header className="flex items-center justify-between border-b border-border px-6 py-4">
-        <Link
-          to="/"
-          className="flex items-center gap-2 hover:opacity-80"
-          aria-label="Finance Ready — inicio"
-        >
-          <img src="/Logo.svg" alt="" aria-hidden="true" className="h-7 w-auto" />
+        <Link to="/" className="flex items-center gap-2 hover:opacity-80" aria-label="Finance Ready — inicio">
+          <img
+            src="/logo.webp"
+            width={28}
+            height={28}
+            alt=""
+            aria-hidden="true"
+            className="h-7 w-auto"
+          />
           <span className="text-base font-bold tracking-tight">Finance Ready</span>
         </Link>
         <nav aria-label="Navegación secundaria">

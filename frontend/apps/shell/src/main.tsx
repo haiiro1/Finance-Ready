@@ -4,6 +4,9 @@ import './index.css';
 import App from './App.tsx';
 import { AuthProvider } from './auth/AuthProvider';
 import { ThemeProvider } from './ThemeProvider';
+import { initAnalytics } from './consent/analytics';
+
+initAnalytics();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

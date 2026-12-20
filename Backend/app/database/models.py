@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, true
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, LargeBinary, true
 from sqlmodel import Field, SQLModel
 
 
@@ -102,3 +102,17 @@ class User(SQLModel, table=True):
     )
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class StoredObject(SQLModel, table=True):
+    """Small binary files kept in Postgres when no S3 bucket is configured."""
+
+    __tablename__ = "stored_objects"
+
+    key: str = Field(primary_key=True, max_length=255)
+    content_type: str = Field(max_length=100, nullable=False)
+    data: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )

@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 // Ubicacion temporal: frontend/apps/shell/src/configuracion/
 // Deuda arquitectonica: mover a frontend/apps/configuracion/ cuando exista scaffold real de microfrontend.
 // Cuenta, seguridad, categorias y preferencias consumen sus contratos persistentes.
@@ -37,6 +38,7 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
 // ── Main page ──
 
 export function ConfiguracionPage() {
+  usePageTitle('Configuración', { noindex: true });
   const [activeSection, setActiveSection] = React.useState<SectionId>('cuenta');
 
   return (

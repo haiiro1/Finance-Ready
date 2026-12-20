@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { Button, Card, Input } from '@finance-ready/ui-kit';
@@ -6,6 +7,7 @@ import { useAuth } from './useAuth';
 import { AuthLayout, LogoChip } from './AuthLayout';
 
 export function ResetPasswordPage() {
+  usePageTitle('Nueva contraseña', { noindex: true });
   const { isAuthenticated, isLoading } = useAuth();
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +124,10 @@ export function ResetPasswordPage() {
                 required
                 autoComplete="new-password"
                 placeholder="Minimo 8 caracteres, letra y numero"
+                minLength={8}
+                maxLength={128}
+                pattern="(?=.*\p{L})(?=.*\d).{8,}"
+                title="Usa al menos 8 caracteres, con al menos una letra y un número"
               />
             </div>
 

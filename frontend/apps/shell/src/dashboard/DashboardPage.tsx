@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type {
@@ -7,14 +8,13 @@ import type {
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
-import { usePageTitle } from '../landing/usePageTitle';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { formatMoney } from '../transactions/money';
 import { DashboardApiError, getDashboard } from './dashboardApi';
 
 export function DashboardPage() {
+  usePageTitle('Dashboard', { noindex: true });
   const { user, token } = useAuth();
-  usePageTitle('Dashboard • Finance Ready');
   if (!user || !token) return <p role="alert">Inicia sesión para consultar tu resumen.</p>;
   return (
     <DashboardWorkspace

@@ -5,6 +5,9 @@ interface ImportMetaEnv {
   readonly PROD: boolean;
   readonly SSR: boolean;
   readonly VITE_API_URL?: string;
+  readonly VITE_SITE_URL?: string;
+  readonly VITE_ANALYTICS_SCRIPT_URL?: string;
+  readonly VITE_ANALYTICS_DOMAIN?: string;
   readonly VITE_CSRF_COOKIE_NAME?: string;
 }
 

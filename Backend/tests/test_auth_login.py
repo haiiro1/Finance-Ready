@@ -80,7 +80,13 @@ def test_production_requires_secure_auth_cookies():
 
 
 def test_production_accepts_secure_auth_cookies():
-    assert Settings(app_env="production", auth_cookie_secure=True).auth_cookie_secure
+    assert Settings(
+        app_env="production",
+        auth_cookie_secure=True,
+        secret_key="x" * 40,
+        cors_origins="https://app.example.com",
+        frontend_url="https://app.example.com",
+    ).auth_cookie_secure
 
 
 def test_login_returns_200(client, registered_user):

@@ -5,7 +5,14 @@ export function LogoChip({ large = false }: { large?: boolean }) {
     <span
       className={`block shrink-0 overflow-hidden bg-teal-600 shadow-[0_10px_22px_rgba(13,148,136,.18)] ${large ? 'h-18 w-18 rounded-2xl' : 'h-9.5 w-9.5 rounded-xl'}`}
     >
-      <img src="/fr-icon.svg" alt="Finance Ready" className="h-full w-full object-cover" />
+      <img
+        src="/logo.webp"
+        width={128}
+        height={128}
+        alt=""
+        aria-hidden="true"
+        className="h-full w-full object-cover"
+      />
     </span>
   );
 }

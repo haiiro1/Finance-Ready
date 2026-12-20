@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Button, Card, Input } from '@finance-ready/ui-kit';
@@ -5,6 +6,7 @@ import { register as apiRegister } from './authApi';
 import { useAuth } from './useAuth';
 
 export function RegisterPage() {
+  usePageTitle('Crear cuenta');
   const { isAuthenticated, isLoading } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -22,6 +24,13 @@ export function RegisterPage() {
       form.elements.namedItem('password_confirmation') as HTMLInputElement
     ).value;
     const fullName = (form.elements.namedItem('full_name') as HTMLInputElement).value.trim();
+    const honeypot = (form.elements.namedItem('website') as HTMLInputElement).value;
+
+    // Antispam: los bots suelen rellenar todos los campos, incluido este oculto.
+    if (honeypot) {
+      navigate('/verify-email', { state: { email } });
+      return;
+    }
 
     if (password !== passwordConfirmation) {
       setError('Las contraseñas no coinciden');
@@ -96,6 +105,7 @@ export function RegisterPage() {
                 type="email"
                 required
                 autoComplete="email"
+                maxLength={254}
                 placeholder="tu@correo.com"
               />
             </div>
@@ -111,6 +121,10 @@ export function RegisterPage() {
                 required
                 autoComplete="new-password"
                 placeholder="Minimo 8 caracteres, letra y numero"
+                minLength={8}
+                maxLength={128}
+                pattern="(?=.*\p{L})(?=.*\d).{8,}"
+                title="Usa al menos 8 caracteres, con al menos una letra y un número"
               />
             </div>
 
@@ -126,6 +140,12 @@ export function RegisterPage() {
                 autoComplete="new-password"
                 placeholder="Repite tu Contraseña"
               />
+            </div>
+
+            {/* Honeypot antispam: invisible para personas y lectores de pantalla */}
+            <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+              <label htmlFor="website">No completar este campo</label>
+              <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
             </div>
 
             <Button
@@ -157,7 +177,14 @@ function LogoChip({ large = false }: { large?: boolean }) {
     <span
       className={`block shrink-0 overflow-hidden bg-teal-600 shadow-[0_10px_22px_rgba(13,148,136,.18)] ${large ? 'h-18 w-18 rounded-2xl' : 'h-9.5 w-9.5 rounded-xl'}`}
     >
-      <img src="/fr-icon.svg" alt="Finance Ready" className="h-full w-full object-cover" />
+      <img
+        src="/logo.webp"
+        width={128}
+        height={128}
+        alt=""
+        aria-hidden="true"
+        className="h-full w-full object-cover"
+      />
     </span>
   );
 }

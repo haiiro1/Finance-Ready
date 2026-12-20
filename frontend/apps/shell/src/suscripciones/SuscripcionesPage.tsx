@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode, SVGProps } from 'react';
 import type {
@@ -98,6 +99,7 @@ function instrumentLabel(subscription: Subscription, references: References | nu
 }
 
 export function SuscripcionesPage() {
+  usePageTitle('Suscripciones', { noindex: true });
   const { token, logout } = useAuth();
   const [filter, setFilter] = useState<Filter>('active');
   const [reload, setReload] = useState(0);

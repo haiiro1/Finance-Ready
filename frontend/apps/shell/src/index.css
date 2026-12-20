@@ -11,19 +11,19 @@
     --card-foreground: 222 14% 20%;
     --popover: 0 0% 100%;
     --popover-foreground: 222 14% 20%;
-    --primary: 175 84% 32%; /* teal-600 */
+    --primary: 175 77% 26%; /* teal-700: contraste AA (5.5:1) con texto blanco */
     --primary-foreground: 0 0% 100%;
     --secondary: 220 13% 91%; /* slate-200 */
     --secondary-foreground: 222 14% 20%;
     --muted: 220 9% 85%; /* slate-300 */
-    --muted-foreground: 220 9% 45%; /* slate-500 */
+    --muted-foreground: 220 9% 40%; /* slate-500 oscurecido para contraste AA */
     --accent: 175 74% 94%; /* teal-50 */
     --accent-foreground: 174 70% 25%; /* teal-900 */
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
     --border: 220 13% 88%; /* slate-200 adjusted */
     --input: 220 13% 88%;
-    --ring: 175 84% 32%;
+    --ring: 175 77% 26%;
     --radius: 0.5rem;
   }
 
@@ -34,7 +34,7 @@
     --card-foreground: 220 13% 90%;
     --popover: 222 14% 10%;
     --popover-foreground: 220 13% 90%;
-    --primary: 175 84% 32%; /* teal-600 */
+    --primary: 175 77% 26%; /* teal-700: contraste AA con texto blanco */
     --primary-foreground: 0 0% 100%;
     --secondary: 222 14% 20%; /* slate-800 */
     --secondary-foreground: 220 13% 90%;

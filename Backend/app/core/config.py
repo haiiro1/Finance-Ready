@@ -1,5 +1,8 @@
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_SECRET_KEY = "dev-secret-change-me-in-production"
+_PRODUCTION_ENVS = ("production", "prod", "staging")
 
 
 class Settings(BaseSettings):
@@ -14,7 +17,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     cors_origins: str = "http://localhost:5173"
     database_url: str = "postgresql+psycopg://finance:finance@localhost:5432/finance_ready"
-    secret_key: str = "dev-secret-change-me-in-production"
+    secret_key: str = _DEFAULT_SECRET_KEY
     access_token_expire_minutes: int = Field(default=30, gt=0)
     session_idle_timeout_minutes: int = Field(default=30, gt=0)
     session_absolute_timeout_hours: int = Field(default=8, gt=0)
@@ -40,11 +43,59 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = ""
     s3_bucket: str = "finance-ready"
     account_deletion_enabled: bool = False
+    # Lista blanca de acceso: correos completos o dominios con "@" inicial, separados por comas
+    # (p. ej. "ana@gmail.com, @empresa.cl"). Vacía = cualquiera puede registrarse.
+    allowed_emails: str = ""
+
+    rate_limit_enabled: bool = True
+    force_https: bool = False
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg_driver(cls, value: str) -> str:
+        """Acepta URLs tal como las entregan Neon o Render (postgres:// o postgresql://)
+        y las fuerza al driver psycopg 3, que es el que instala el proyecto."""
+        value = value.strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value[len(prefix) :]
+        return value
+
+    @property
+    def allowed_email_entries(self) -> frozenset[str]:
+        return frozenset(
+            entry.strip().lower() for entry in self.allowed_emails.split(",") if entry.strip()
+        )
+
+    def is_email_allowed(self, email: str) -> bool:
+        """True si la lista blanca está vacía o el correo (o su dominio) figura en ella."""
+        entries = self.allowed_email_entries
+        if not entries:
+            return True
+        email = email.strip().lower()
+        domain = email.rpartition("@")[2]
+        return email in entries or f"@{domain}" in entries
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower() in _PRODUCTION_ENVS
 
     @model_validator(mode="after")
-    def production_auth_cookie_must_be_secure(self) -> "Settings":
-        if self.app_env.lower() in {"prod", "production"} and not self.auth_cookie_secure:
-            raise ValueError("AUTH_COOKIE_SECURE must be true in production")
+    def check_production_safety(self) -> "Settings":
+        if not self.is_production:
+            return self
+        problems = []
+        if self.secret_key == _DEFAULT_SECRET_KEY or len(self.secret_key) < 32:
+            problems.append("SECRET_KEY debe ser propio y tener al menos 32 caracteres")
+        origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        if not origins or any(o == "*" or "localhost" in o for o in origins):
+            problems.append("CORS_ORIGINS debe listar solo los dominios públicos del frontend")
+        if "localhost" in self.frontend_url:
+            problems.append("FRONTEND_URL no puede apuntar a localhost")
+        if not self.auth_cookie_secure:
+            problems.append("AUTH_COOKIE_SECURE debe ser true en producción")
+        if problems:
+            raise ValueError("Configuración insegura para producción: " + "; ".join(problems))
         return self
 
 

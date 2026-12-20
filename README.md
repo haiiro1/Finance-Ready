@@ -12,6 +12,7 @@ qué debe, cuándo, a quién y cómo los compromisos futuros afectan su capacida
 La carpeta `docs/` se mantiene localmente y está excluida de Git por decisión del proyecto.
 Las copias locales incluyen arquitectura, setup, contratos financieros, planificación,
 exportación de datos y eliminación de cuentas. No se incluyen en nuevos clones.
+Excepciones versionadas: [Checklist pre-deploy](docs/pre-deploy-checklist.md) y [Deploy en Render + Neon](docs/deploy-render-neon.md).
 
 ## Estado actual
 

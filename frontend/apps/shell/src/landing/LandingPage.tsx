@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
-import { usePageTitle } from './usePageTitle';
+import { usePageTitle } from '../seo/usePageTitle';
 
 const CAPACITIES = [
   {
@@ -26,7 +26,7 @@ const CAPACITIES = [
 ];
 
 export function LandingPage() {
-  usePageTitle('Finance Ready');
+  usePageTitle();
   const { isAuthenticated, isLoading } = useAuth();
 
   return (
@@ -34,8 +34,15 @@ export function LandingPage() {
       {/* Header */}
       <header className="flex items-center justify-between border-b border-border px-6 py-4">
         <Link to="/" aria-label="Finance Ready — inicio" className="flex items-center gap-2">
-          <img src="/Logo.svg" alt="" aria-hidden="true" className="h-7 w-auto" />
-          <span className="text-base font-bold tracking-tight">Finance Ready</span>
+          <img
+            src="/logo.webp"
+            width={28}
+            height={28}
+            alt=""
+            aria-hidden="true"
+            className="h-7 w-auto"
+          />
+          <span className="whitespace-nowrap text-base font-bold tracking-tight">Finance Ready</span>
         </Link>
 
         <nav aria-label="Navegación principal">
@@ -51,15 +58,16 @@ export function LandingPage() {
             </Link>
           ) : (
             <div className="flex items-center gap-4">
+              {/* En móvil el hero ya muestra "Iniciar sesión": se oculta aquí para no apretar el header */}
               <Link
                 to="/login"
-                className="text-sm font-semibold text-muted-foreground hover:text-foreground"
+                className="hidden whitespace-nowrap text-sm font-semibold text-muted-foreground hover:text-foreground sm:inline"
               >
                 Iniciar sesión
               </Link>
               <Link
                 to="/register"
-                className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:opacity-90"
+                className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:opacity-90"
               >
                 Crear cuenta
               </Link>

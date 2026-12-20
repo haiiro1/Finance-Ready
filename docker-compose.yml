@@ -64,6 +64,7 @@ services:
       FRONTEND_URL: "${FRONTEND_URL:-http://localhost:5173}"
       ADMIN_SETUP_TOKEN: "${ADMIN_SETUP_TOKEN:-}"
       ACCOUNT_DELETION_ENABLED: "${ACCOUNT_DELETION_ENABLED:-false}"
+      ALLOWED_EMAILS: "${ALLOWED_EMAILS:-}"
       # Profile pictures. For AWS S3 leave the endpoint empty; for R2 use its endpoint.
       S3_ENDPOINT_URL: "${S3_ENDPOINT_URL:-http://minio:9000}"
       S3_REGION: "${S3_REGION:-us-east-1}"
@@ -114,15 +115,18 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_API_URL: "${VITE_API_URL:-http://localhost:8000/api/v1}"
+        VITE_SITE_URL: "${VITE_SITE_URL:-http://localhost:5173}"
+        VITE_ANALYTICS_SCRIPT_URL: "${VITE_ANALYTICS_SCRIPT_URL:-}"
+        VITE_ANALYTICS_DOMAIN: "${VITE_ANALYTICS_DOMAIN:-}"
+        VITE_CSRF_COOKIE_NAME: "${CSRF_COOKIE_NAME:-finance_ready_csrf}"
     container_name: finance_ready_frontend
     depends_on:
       backend:
         condition: service_healthy
     ports:
       - "${FRONTEND_PORT:-5173}:5173"
-    environment:
-      VITE_API_URL: "http://localhost:${BACKEND_PORT:-8000}/api/v1"
-      VITE_CSRF_COOKIE_NAME: "${CSRF_COOKIE_NAME:-finance_ready_csrf}"
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:5173 || exit 1"]
       interval: 5s

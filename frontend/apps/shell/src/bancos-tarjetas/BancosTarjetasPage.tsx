@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CurrencyCode,
@@ -238,6 +239,7 @@ function mutationMessage(error: BanksApiError): string {
 }
 
 export function BancosTarjetasPage() {
+  usePageTitle('Bancos y tarjetas', { noindex: true });
   const { token, logout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const clearPayRequest = useCallback(

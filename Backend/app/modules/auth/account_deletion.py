@@ -87,7 +87,7 @@ def _purge_user(user: User, session: Session) -> None:
         return
     account_reference = _account_reference(user.id)
     if user.avatar_key:
-        avatars.discard(user.avatar_key)
+        avatars.discard(user.avatar_key, session)
     for model in _USER_OWNED_DELETE_ORDER:
         session.exec(delete(model).where(model.user_id == user.id))
     session.delete(user)

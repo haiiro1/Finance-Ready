@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Button, Card, Input } from '@finance-ready/ui-kit';
@@ -8,6 +9,7 @@ import { AuthLayout, LogoChip } from './AuthLayout';
 type LocationState = { email?: string; verification_code?: string; email_sent?: boolean } | null;
 
 export function VerifyEmailPage() {
+  usePageTitle('Verifica tu email', { noindex: true });
   const { isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
   const state = (location.state as LocationState) ?? null;

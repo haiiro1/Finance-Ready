@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode, SVGProps } from 'react';
 import type {
@@ -230,6 +231,7 @@ function createRequestKey(): string {
 }
 
 export function FinanzasPage() {
+  usePageTitle('Finanzas', { noindex: true });
   const { token, logout } = useAuth();
   const [references, setReferences] = useState<References>(EMPTY_REFERENCES);
   const [referencesLoading, setReferencesLoading] = useState(true);

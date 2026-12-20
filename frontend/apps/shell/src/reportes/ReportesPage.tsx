@@ -1,3 +1,4 @@
+import { usePageTitle } from '../seo/usePageTitle';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
@@ -54,6 +55,7 @@ function currenciesOf(report: ObservedReport): CurrencyCode[] {
 }
 
 export function ReportesPage() {
+  usePageTitle('Reportes', { noindex: true });
   const { token, logout } = useAuth();
   const [today] = useState(localToday);
   const [preset, setPreset] = useState<Exclude<PeriodPreset, 'custom'>>('month');
