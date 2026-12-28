@@ -5,6 +5,7 @@ import {
   login as apiLogin,
   logout as apiLogout,
   refreshSession as apiRefreshSession,
+  SessionInvalidError,
 } from './authApi';
 import { authStorage } from './authStorage';
 
@@ -99,6 +100,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return refreshPromise;
   }, [applyAuthResponse]);
 
+  // A network or server hiccup must not throw the user out and lose a half-filled form;
+  // the expiration timer still closes a session that can no longer be renewed.
+  const handleRefreshError = useCallback(
+    (error: unknown) => {
+      if (error instanceof SessionInvalidError) return clearSession();
+      lastRefreshAtRef.current = Date.now(); // wait before retrying
+    },
+    [clearSession],
+  );
+
   useEffect(() => {
     authStorage.clear();
     if (authStorage.wasLoggedOut()) return cancelSessionTimers;
@@ -123,7 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const handleActivity = () => {
       if (Date.now() - lastRefreshAtRef.current < ACTIVITY_REFRESH_INTERVAL_MS) return;
-      void refreshCurrentSession().catch(clearSession);
+      void refreshCurrentSession().catch(handleRefreshError);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') handleActivity();
@@ -139,7 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('scroll', handleActivity);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [clearSession, refreshCurrentSession, user]);
+  }, [handleRefreshError, refreshCurrentSession, user]);
 
   const login = useCallback(
     async (email: string, password: string, reactivateAccount = false, rememberMe = false) => {
@@ -166,8 +177,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const continueSession = useCallback(() => {
-    void refreshCurrentSession().catch(clearSession);
-  }, [clearSession, refreshCurrentSession]);
+    void refreshCurrentSession().catch(handleRefreshError);
+  }, [handleRefreshError, refreshCurrentSession]);
 
   return (
     <AuthContext.Provider
