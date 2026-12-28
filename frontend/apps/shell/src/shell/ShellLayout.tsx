@@ -323,7 +323,7 @@ export function ShellLayout() {
       {/* ── Main ── */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Header */}
-        <header className="sticky top-0 z-30 flex h-16 flex-none items-center gap-3 border-b bg-card/90 px-4 backdrop-blur-sm lg:px-6">
+        <header className="sticky top-0 z-40 flex h-16 flex-none items-center gap-3 border-b bg-card px-4 lg:px-6">
           {/* Hamburger — mobile only */}
           <button
             type="button"
