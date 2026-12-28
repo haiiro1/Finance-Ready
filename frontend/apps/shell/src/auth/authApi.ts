@@ -250,13 +250,21 @@ export async function closeAccount(
   return response.json() as Promise<AccountDeletionResponse>;
 }
 
+/** The server rejected the session, as opposed to a network or server failure. */
+export class SessionInvalidError extends Error {
+  constructor() {
+    super('Sesion invalida');
+  }
+}
+
 export async function refreshSession(): Promise<AuthResponse> {
   const response = await fetch(`${appConfig.apiUrl}/auth/refresh`, {
     method: 'POST',
     credentials: 'include',
     headers: csrfHeaders(),
   });
-  if (!response.ok) throw new Error('Sesion invalida');
+  if (response.status === 401 || response.status === 403) throw new SessionInvalidError();
+  if (!response.ok) throw new Error('No se pudo renovar la sesion');
   return response.json() as Promise<AuthResponse>;
 }
 

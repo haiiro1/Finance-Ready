@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, test, vi } from 'vitest';
+import type {
+  CardBillingCycle,
+  CardCurrencyBook,
+  FinancialAccount,
+  FinancialCard,
+} from '@finance-ready/shared-types';
+import { change, flush } from '../test/dom';
+import { CardPaymentDialog } from './CardPaymentDialog';
+import { getCardObligation } from './cardsApi';
+
+vi.mock('./cardsApi', async (original) => ({
+  ...(await original<typeof import('./cardsApi')>()),
+  getCardObligation: vi.fn(),
+}));
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+test('a session refresh (new token) keeps the amount being typed', async () => {
+  vi.mocked(getCardObligation).mockResolvedValue({ obligation: '1000' } as never);
+  const cycles = [{ id: 1, status: 'closed', closing_on: '2026-12-01', due_on: '2026-12-10' }];
+  const noop = () => undefined;
+  const dialog = (token: string) => (
+    <CardPaymentDialog
+      token={token}
+      card={{ id: 3, alias: 'Visa' } as FinancialCard}
+      book={{ id: 7, currency: 'CLP' } as CardCurrencyBook}
+      cycles={cycles as CardBillingCycle[]}
+      accounts={[{ id: 2, currency: 'CLP', archived_at: null } as FinancialAccount]}
+      today="2026-12-28"
+      onClose={noop}
+      onPaid={noop}
+      onUnauthorized={noop}
+    />
+  );
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  await act(async () => root.render(dialog('a')));
+  await flush();
+  const amount = container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+  await change(amount, '250');
+
+  await act(async () => root.render(dialog('b')));
+  await flush();
+  expect(amount.value).toBe('250');
+});

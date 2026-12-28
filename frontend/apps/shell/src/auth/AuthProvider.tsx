@@ -5,8 +5,10 @@ import {
   login as apiLogin,
   logout as apiLogout,
   refreshSession as apiRefreshSession,
+  SessionInvalidError,
 } from './authApi';
 import { authStorage } from './authStorage';
+import { SessionExpiredDialog } from './SessionExpiredDialog';
 
 const WARNING_LEAD_MS = 5 * 60 * 1000;
 const ACTIVITY_REFRESH_INTERVAL_MS = 60 * 1000;
@@ -17,6 +19,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // After an explicit logout there is no session to restore, so there is nothing to load.
   const [isLoading, setIsLoading] = useState(() => !authStorage.wasLoggedOut());
   const [showExpirationWarning, setShowExpirationWarning] = useState(false);
+  // Expired: the session is over, but the screen stays mounted until the person signs in or out.
+  const [isExpired, setIsExpired] = useState(false);
   const warningTimerRef = useRef<number | null>(null);
   const expirationTimerRef = useRef<number | null>(null);
   const lastRefreshAtRef = useRef(0);
@@ -38,8 +42,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     sessionGenerationRef.current += 1;
     cancelSessionTimers();
     setShowExpirationWarning(false);
+    setIsExpired(false);
     setToken(null);
     setUser(null);
+  }, [cancelSessionTimers]);
+
+  const expireSession = useCallback(() => {
+    sessionGenerationRef.current += 1;
+    authStorage.markLoggedOut();
+    cancelSessionTimers();
+    setShowExpirationWarning(false);
+    setIsExpired(true);
   }, [cancelSessionTimers]);
 
   const scheduleSessionTimers = useCallback(
@@ -59,13 +72,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         warningDelay,
       );
       expirationTimerRef.current = window.setTimeout(() => {
-        authStorage.markLoggedOut();
-        clearSession();
+        expireSession();
         void apiLogout(accessToken).catch(() => undefined);
       }, remaining);
       return true;
     },
-    [cancelSessionTimers, clearSession],
+    [cancelSessionTimers, clearSession, expireSession],
   );
 
   const applyAuthResponse = useCallback(
@@ -75,6 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       lastRefreshAtRef.current = Date.now();
       authStorage.clearLogoutMarker();
+      setIsExpired(false);
       setToken(response.access_token);
       setUser(response.user);
     },
@@ -99,6 +112,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return refreshPromise;
   }, [applyAuthResponse]);
 
+  // A network or server hiccup must not throw the user out and lose a half-filled form;
+  // the expiration timer still closes a session that can no longer be renewed.
+  const handleRefreshError = useCallback(
+    (error: unknown) => {
+      if (error instanceof SessionInvalidError) return expireSession();
+      lastRefreshAtRef.current = Date.now(); // wait before retrying
+    },
+    [expireSession],
+  );
+
   useEffect(() => {
     authStorage.clear();
     if (authStorage.wasLoggedOut()) return cancelSessionTimers;
@@ -119,11 +142,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [cancelSessionTimers, clearSession, refreshCurrentSession]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || isExpired) return;
 
     const handleActivity = () => {
       if (Date.now() - lastRefreshAtRef.current < ACTIVITY_REFRESH_INTERVAL_MS) return;
-      void refreshCurrentSession().catch(clearSession);
+      void refreshCurrentSession().catch(handleRefreshError);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') handleActivity();
@@ -139,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('scroll', handleActivity);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [clearSession, refreshCurrentSession, user]);
+  }, [handleRefreshError, isExpired, refreshCurrentSession, user]);
 
   const login = useCallback(
     async (email: string, password: string, reactivateAccount = false, rememberMe = false) => {
@@ -166,8 +189,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const continueSession = useCallback(() => {
-    void refreshCurrentSession().catch(clearSession);
-  }, [clearSession, refreshCurrentSession]);
+    void refreshCurrentSession().catch(handleRefreshError);
+  }, [handleRefreshError, refreshCurrentSession]);
 
   return (
     <AuthContext.Provider
@@ -181,7 +204,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updateUser,
       }}
     >
-      {children}
+      <div className="contents" inert={isExpired}>
+        {children}
+      </div>
+      {isExpired && user ? (
+        <SessionExpiredDialog
+          email={user.email}
+          onLogin={(password) => login(user.email, password)}
+          onLogout={logout}
+        />
+      ) : null}
       {showExpirationWarning && user ? (
         <div
           aria-labelledby="session-expiration-title"

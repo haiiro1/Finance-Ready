@@ -66,6 +66,8 @@ export function CardPaymentDialog({
   const [submitting, setSubmitting] = useState(false);
   // One key per distinct payload: a retry of the same payment is idempotent, a changed one is new.
   const attempt = useRef<{ payload: string; key: string } | null>(null);
+  // The token rotates while the user types; a reload must not overwrite their choices.
+  const prefilled = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -80,7 +82,8 @@ export function CardPaymentDialog({
         const withDebt = loaded.filter((item) => isPositiveAmount(item.pending));
         setOptions(withDebt);
         const first = withDebt[0];
-        if (first) {
+        if (first && !prefilled.current) {
+          prefilled.current = true;
           setCycleId(first.cycle.id);
           setAmount(formatCanonicalMoneyInput(first.pending, currency));
         }

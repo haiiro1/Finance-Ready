@@ -473,9 +473,9 @@ function PreferenciasPanel() {
 // ── Categorias panel ──
 
 function CategoriasPanel() {
-  const { token } = useAuth();
-  // key resets all internal state when the session changes
-  return <FinancialCategoriesPanel key={token ?? ''} />;
+  const { user } = useAuth();
+  // key resets all internal state when the user changes; the token rotates during a session
+  return <FinancialCategoriesPanel key={user?.id} />;
 }
 
 // ── Seguridad panel ──
