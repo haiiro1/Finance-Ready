@@ -53,7 +53,7 @@ services:
       # Borra a diario las cuentas cuyo plazo de cierre venció. Encender antes que la siguiente.
       # Los pasos están en docs/deploy-render-neon.md.
       - key: ACCOUNT_PURGE_ENABLED
-        value: "false"
+        value: "true"
       # Muestra en la app las opciones de suspender y eliminar la cuenta.
       - key: ACCOUNT_DELETION_ENABLED
         value: "false"
