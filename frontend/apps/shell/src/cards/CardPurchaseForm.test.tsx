@@ -15,6 +15,7 @@ import { createCardPurchase, listAllBillingCycles } from './cardsApi';
 // Stable like the real AuthProvider: a new logout per render would re-run the load effects forever.
 const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
+vi.mock('../loans/loansApi', () => ({ listAllCounterparties: vi.fn(async () => []) }));
 vi.mock('./cardsApi', async (original) => ({
   ...(await original<typeof import('./cardsApi')>()),
   listAllBillingCycles: vi.fn(),
@@ -122,4 +123,37 @@ test('editing the purchase after a failure sends it as a new operation', async (
   const [first, second] = vi.mocked(createCardPurchase).mock.calls.map((call) => call[2]);
   expect(second.billed_amount).toBe('12');
   expect(second.idempotency_key).not.toBe(first.idempotency_key);
+});
+
+test('a purchase for someone else sends what they owe, up to the whole amount', async () => {
+  vi.mocked(createCardPurchase).mockResolvedValue({ id: 1 } as FinancialEvent);
+  const { container } = await render(
+    <CardPurchaseForm
+      books={books}
+      selectedKey="3:7"
+      categories={[category]}
+      onSaved={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  await change(byLabel(container, 'Monto'), '60');
+  await change(byLabel(container, 'Descripción'), 'Zapatillas');
+  await click(container.querySelector('input[type=checkbox]')!);
+  await click(button(container, 'Registrar compra'));
+  expect(container.querySelector('[role=alert]')?.textContent).toBe(
+    'Escribe de quién es la otra parte.',
+  );
+  await change(byLabel(container, '¿De quién?'), 'Cami');
+  await change(byLabel(container, '¿Cuánto te debe?'), '60,01');
+  await click(button(container, 'Registrar compra'));
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('no puede ser más');
+  await click(button(container, 'Todo'));
+  await click(button(container, 'Registrar compra'));
+  await flush();
+  expect(createCardPurchase).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(createCardPurchase).mock.calls[0][2].shared).toEqual({
+    person: 'Cami',
+    amount: '60',
+  });
 });

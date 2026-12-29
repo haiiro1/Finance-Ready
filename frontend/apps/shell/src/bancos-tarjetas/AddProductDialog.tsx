@@ -25,7 +25,7 @@ import {
   normalizeBankName,
 } from '../banks/bankBrands';
 import { BankLogo } from '../banks/BankLogo';
-import { createCard, createCurrencyBook } from '../cards/cardsApi';
+import { createCard, createCardOpeningDebt, createCurrencyBook } from '../cards/cardsApi';
 import { ChoicePills } from '../shell/ChoicePills';
 import { BUTTON_PRIMARY, INPUT, INPUT_AMOUNT } from '../shell/classes';
 import { DialogActions, DialogShell } from '../shell/DialogShell';
@@ -134,6 +134,7 @@ export function AddProductDialog({
   const [amount, setAmount] = useState('');
   const [openingOn, setOpeningOn] = useState(localToday);
   const [limit, setLimit] = useState('');
+  const [debt, setDebt] = useState('');
   const [closingDay, setClosingDay] = useState('');
   const [dueDay, setDueDay] = useState('');
   const [linkedAccountId, setLinkedAccountId] = useState('');
@@ -145,6 +146,8 @@ export function AddProductDialog({
   // What a failed attempt already saved, so trying again does not repeat it.
   const savedBankIds = useRef(new Map<string, number>());
   const [savedCard, setSavedCard] = useState<{ id: number; institutionId: number } | null>(null);
+  const [savedBookId, setSavedBookId] = useState<number | null>(null);
+  const debtKey = useRef(crypto.randomUUID());
   const changed = useRef(false);
 
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
@@ -215,6 +218,7 @@ export function AddProductDialog({
     edit(() => {
       setAmount((value) => reformatMoneyInput(value, currency, next, true));
       setLimit((value) => reformatMoneyInput(value, currency, next));
+      setDebt((value) => reformatMoneyInput(value, currency, next, true));
       setCurrency(next);
     });
   }
@@ -260,6 +264,8 @@ export function AddProductDialog({
     if (!limit.trim()) return 'Escribe cuánto cupo tiene.';
     const limitError = canonicalMoney(limit, currency).error;
     if (limitError) return limitError;
+    const debtError = debt.trim() ? canonicalMoney(debt, currency, true).error : null;
+    if (debtError) return debtError;
     return isDay(closingDay) && isDay(dueDay)
       ? null
       : 'Escribe el día en que cierra y el día en que se paga, entre 1 y 31.';
@@ -309,12 +315,25 @@ export function AddProductDialog({
     }
     if (cardType !== 'debit') {
       const credit = cardType === 'credit';
-      await createCurrencyBook(token, card.id, {
-        currency,
-        credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
-        closing_day: credit ? Number(closingDay) : null,
-        due_day: credit ? Number(dueDay) : null,
-      });
+      let bookId = savedBookId;
+      if (bookId === null) {
+        const book = await createCurrencyBook(token, card.id, {
+          currency,
+          credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
+          closing_day: credit ? Number(closingDay) : null,
+          due_day: credit ? Number(dueDay) : null,
+        });
+        bookId = book.id;
+        setSavedBookId(bookId);
+      }
+      const owed = credit ? canonicalMoney(debt, currency).value : null;
+      if (owed) {
+        await createCardOpeningDebt(token, card.id, {
+          card_currency_book_id: bookId,
+          amount: owed,
+          idempotency_key: debtKey.current,
+        });
+      }
     }
     return { kind: 'card', institutionId: card.institutionId };
   }
@@ -340,6 +359,7 @@ export function AddProductDialog({
   }
 
   const locked = submitting || savedCard !== null;
+  const termsLocked = submitting || savedBookId !== null;
   const { title, description } = STEP_COPY[step];
   return (
     <DialogShell
@@ -452,27 +472,50 @@ export function AddProductDialog({
 
           {step === 'card' && cardType === 'credit' && (
             <>
-              <FormField label="¿Cuánto cupo tiene?" htmlFor="add-limit">
-                <input
-                  id="add-limit"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  value={limit}
-                  disabled={submitting}
-                  onChange={(event) =>
-                    edit(() => setLimit(formatMoneyInput(event.target.value, currency)))
-                  }
-                  onBlur={() => setLimit((value) => normalizeMoneyInput(value, currency))}
-                  className={INPUT}
-                  placeholder={currency === 'CLP' ? '800.000' : '2.500,00'}
-                />
-              </FormField>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:gap-x-4">
+                <FormField label="¿Cuánto cupo tiene?" htmlFor="add-limit">
+                  <input
+                    id="add-limit"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={limit}
+                    disabled={termsLocked}
+                    onChange={(event) =>
+                      edit(() => setLimit(formatMoneyInput(event.target.value, currency)))
+                    }
+                    onBlur={() => setLimit((value) => normalizeMoneyInput(value, currency))}
+                    className={INPUT}
+                    placeholder={currency === 'CLP' ? '800.000' : '2.500,00'}
+                  />
+                </FormField>
+                <FormField label="¿Cuánto debes hoy?" htmlFor="add-debt">
+                  <input
+                    id="add-debt"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={debt}
+                    disabled={submitting}
+                    onChange={(event) =>
+                      edit(() => {
+                        setDebt(formatMoneyInput(event.target.value, currency));
+                        debtKey.current = crypto.randomUUID();
+                      })
+                    }
+                    onBlur={() => setDebt((value) => normalizeMoneyInput(value, currency, true))}
+                    className={INPUT}
+                    placeholder="0"
+                  />
+                </FormField>
+                <p className="col-span-2 text-sm text-muted-foreground">
+                  Si no debes nada, déjalo vacío. No cuenta como gasto.
+                </p>
+              </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:gap-x-4">
                 <FormField label="¿Qué día cierra?" htmlFor="add-closing">
                   <DayInput
                     id="add-closing"
                     value={closingDay}
-                    disabled={submitting}
+                    disabled={termsLocked}
                     placeholder="28"
                     onChange={(value) => edit(() => setClosingDay(value))}
                   />
@@ -481,7 +524,7 @@ export function AddProductDialog({
                   <DayInput
                     id="add-due"
                     value={dueDay}
-                    disabled={submitting}
+                    disabled={termsLocked}
                     placeholder="10"
                     onChange={(value) => edit(() => setDueDay(value))}
                   />
@@ -548,7 +591,7 @@ export function AddProductDialog({
                       <select
                         id="add-currency"
                         value={currency}
-                        disabled={submitting}
+                        disabled={termsLocked}
                         onChange={(event) => changeCurrency(event.target.value as CurrencyCode)}
                         className={INPUT}
                       >
@@ -614,7 +657,7 @@ export function AddProductDialog({
               {error && (
                 <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
                   {savedCard
-                    ? `La tarjeta quedó guardada, pero falta ${cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
+                    ? `La tarjeta quedó guardada, pero falta ${savedBookId !== null ? 'anotar lo que debes' : cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
                     : error}
                 </p>
               )}

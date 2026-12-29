@@ -7,6 +7,7 @@ import type {
   CurrencyCode,
   FinancialAccount,
   FinancialCard,
+  FinancialCounterparty,
   FinancialCategory,
   FinancialEvent,
   FinancialEventKind,
@@ -16,25 +17,44 @@ import type {
   ManualFinancialEventUpdateRequest,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards, listCurrencyBooks } from '../cards/cardsApi';
 import { CardPurchaseForm } from '../cards/CardPurchaseForm';
-import { useCreditBooks } from '../cards/creditBooks';
-import { listAllLoans } from '../loans/loansApi';
-import { DialogShell } from '../shell/DialogShell';
+import { isPositiveAmount, sumAmounts } from '../cards/cardReadings';
+import type { CreditBookOption } from '../cards/creditBooks';
+import { listAllCounterparties, listAllLoans } from '../loans/loansApi';
+import { ChoicePills } from '../shell/ChoicePills';
+import {
+  BUTTON_PRIMARY,
+  BUTTON_SECONDARY,
+  BUTTON_TEXT,
+  INPUT,
+  INPUT_AMOUNT,
+  PAGE,
+} from '../shell/classes';
+import { DialogActions, DialogShell } from '../shell/DialogShell';
+import { FormField as BaseField } from '../shell/FormField';
+import { Mascot } from '../shell/Mascot';
 import { ExpenseCategories, MonthlyEvolution } from './AnalysisCards';
-import { formatMonth } from './analysisMath';
 import { getFinancialPreferences } from '../settings/settingsApi';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
+import { SharedPartFields } from '../transactions/SharedPartFields';
+import { clearDraft, readDraft, saveDraft } from '../transactions/drafts';
+import {
+  EMPTY_SHARED_PART,
+  parseSharedPart,
+  type SharedPartDraft,
+} from '../transactions/sharedPart';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
   formatMoney,
   formatMoneyInput,
   normalizeMoneyInput,
+  reformatMoneyInput,
 } from '../transactions/money';
 import {
   correctFinancialEvent,
@@ -55,6 +75,7 @@ type References = {
   cards: FinancialCard[];
   books: CardCurrencyBook[];
   loans: LoanObligation[];
+  people: FinancialCounterparty[];
 };
 
 type Filters = {
@@ -66,7 +87,11 @@ type Filters = {
   categoryId: string;
   product: string;
   reconciled: '' | 'true' | 'false';
+  /** Text searched in the description. */
+  q: string;
 };
+
+type NewEntry = 'income' | 'expense' | 'transfer';
 
 type CorrectionAction = 'reverse' | 'refund' | 'adjust';
 
@@ -76,6 +101,7 @@ const EMPTY_REFERENCES: References = {
   cards: [],
   books: [],
   loans: [],
+  people: [],
 };
 
 const EMPTY_FILTERS: Filters = {
@@ -87,6 +113,7 @@ const EMPTY_FILTERS: Filters = {
   categoryId: '',
   product: '',
   reconciled: '',
+  q: '',
 };
 
 const KIND_LABELS: Record<FinancialEventKind, string> = {
@@ -98,42 +125,24 @@ const KIND_LABELS: Record<FinancialEventKind, string> = {
   card_payment: 'Pago de tarjeta',
   loan_disbursement: 'Desembolso de préstamo',
   loan_payment: 'Pago de préstamo',
+  opening_debt: 'Deuda anterior',
   refund: 'Devolución',
   reversal: 'Reverso',
   adjustment: 'Ajuste',
 };
 
-const RESULT_FILTERS: Array<{
-  value: Filters['result'];
-  label: string;
-  dotClass: string;
-  activeClass: string;
-}> = [
-  {
-    value: '',
-    label: 'Todos',
-    dotClass: 'bg-muted-foreground/55',
-    activeClass: 'border-primary/50 bg-primary/10 text-primary',
-  },
-  {
-    value: 'income',
-    label: 'Ingresos',
-    dotClass: 'bg-emerald-500',
-    activeClass: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  },
-  {
-    value: 'expense',
-    label: 'Gastos',
-    dotClass: 'bg-slate-500',
-    activeClass: 'border-slate-500/50 bg-slate-500/10 text-foreground',
-  },
-  {
-    value: 'loans',
-    label: 'Préstamos',
-    dotClass: 'bg-amber-500',
-    activeClass: 'border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300',
-  },
+type Showing = Filters['result'] | 'transfer';
+
+const SHOWING: { value: Showing; label: string }[] = [
+  { value: '', label: 'Todo' },
+  { value: 'expense', label: 'Gastos' },
+  { value: 'income', label: 'Ingresos' },
+  { value: 'transfer', label: 'Entre tus cuentas' },
+  { value: 'loans', label: 'Deudas' },
 ];
+
+const MONTH_ARROW =
+  'grid h-11 w-11 flex-none place-items-center rounded-[10px] border border-input bg-card text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:border-white/25';
 
 const FIELD_CLASS =
   'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
@@ -167,12 +176,19 @@ function filtersToApi(filters: Filters, cursor?: string): FinancialEventFilters 
     if (type === 'card') result.card_id = id;
     if (type === 'loan') result.loan_id = id;
   }
+  if (filters.q) result.q = filters.q;
   if (cursor) result.cursor = cursor;
   return result;
 }
 
+// The totals are the period's: searching or switching the pills only changes the list below them.
 function filtersToSummaryApi(filters: Filters): FinancialSummaryFilters {
-  const result = filtersToApi(filters);
+  const result = filtersToApi({
+    ...filters,
+    result: '',
+    q: '',
+    kind: filters.kind === 'account_transfer' ? '' : filters.kind,
+  });
   delete result.limit;
   delete result.cursor;
   return result;
@@ -181,7 +197,11 @@ function filtersToSummaryApi(filters: Filters): FinancialSummaryFilters {
 // The period lives in the month selector, so it does not count as a "more filters" item.
 function detailedFilterCount(filters: Filters): number {
   return Object.entries(filters).filter(
-    ([key, value]) => key !== 'result' && key !== 'from' && key !== 'to' && Boolean(value),
+    ([key, value]) =>
+      !['result', 'from', 'to', 'q'].includes(key) &&
+      // Shown by its own pill.
+      value !== 'account_transfer' &&
+      Boolean(value),
   ).length;
 }
 
@@ -216,14 +236,22 @@ function selectedMonth(filters: Filters): string | null {
 }
 
 async function loadReferences(token: string): Promise<References> {
-  const [accounts, categories, cards, loans] = await Promise.all([
+  const [accounts, categories, cards, loans, people] = await Promise.all([
     listAllAccounts(token),
     listAllCategories(token),
     listAllCards(token),
     listAllLoans(token),
+    listAllCounterparties(token),
   ]);
   const bookPages = await Promise.all(cards.map((card) => listCurrencyBooks(token, card.id)));
-  return { accounts, categories, cards, loans, books: bookPages.flatMap((page) => page.items) };
+  return {
+    accounts,
+    categories,
+    cards,
+    loans,
+    people,
+    books: bookPages.flatMap((page) => page.items),
+  };
 }
 
 function createRequestKey(): string {
@@ -258,7 +286,7 @@ export function FinanzasPage() {
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [editor, setEditor] = useState<'create' | 'transfer' | FinancialEvent | null>(null);
+  const [editor, setEditor] = useState<NewEntry | FinancialEvent | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<FinancialEvent | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -266,8 +294,22 @@ export function FinanzasPage() {
 
   const filterKey = JSON.stringify(filters);
 
-  // The setup guide (?registrar=1) and Cuentas y tarjetas (?registrar=transferencia) link here to
-  // open the movement form once the references load; the parameter leaves the URL right away.
+  // Wait for a pause in the typing before asking the server.
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(
+      () =>
+        setFilters((current) =>
+          current.q === search.trim() ? current : { ...current, q: search.trim() },
+        ),
+      350,
+    );
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // The setup guide (?registrar=1), Inicio (?registrar=ingreso or gasto) and Cuentas y tarjetas
+  // (?registrar=transferencia) link here to open the movement form once the references load; the
+  // parameter leaves the URL right away.
   const [searchParams, setSearchParams] = useSearchParams();
   const createRequest = useRef(searchParams.get('registrar'));
   useEffect(() => {
@@ -292,7 +334,13 @@ export function FinanzasPage() {
         const requested = createRequest.current;
         createRequest.current = null;
         if (requested && loaded.accounts.some((account) => account.archived_at === null)) {
-          setEditor(requested === 'transferencia' ? 'transfer' : 'create');
+          setEditor(
+            requested === 'transferencia'
+              ? 'transfer'
+              : requested === 'ingreso'
+                ? 'income'
+                : 'expense',
+          );
         }
       })
       .catch((caught: unknown) => {
@@ -368,7 +416,8 @@ export function FinanzasPage() {
     };
   }, [token, logout, filterKey, reloadKey]);
 
-  const summaryRequest = `${filterKey}|${reloadKey}|${summaryReloadKey}`;
+  const summaryKey = JSON.stringify(filtersToSummaryApi(filters));
+  const summaryRequest = `${summaryKey}|${reloadKey}|${summaryReloadKey}`;
   const [summaryRequestShown, setSummaryRequestShown] = useState(summaryRequest);
   if (summaryRequestShown !== summaryRequest) {
     setSummaryRequestShown(summaryRequest);
@@ -380,7 +429,7 @@ export function FinanzasPage() {
   useEffect(() => {
     if (!token) return;
     let active = true;
-    void getFinancialSummary(token, filtersToSummaryApi(JSON.parse(filterKey) as Filters))
+    void getFinancialSummary(token, JSON.parse(summaryKey) as FinancialSummaryFilters)
       .then((nextSummary) => {
         if (active) setSummary(nextSummary);
       })
@@ -396,7 +445,7 @@ export function FinanzasPage() {
     return () => {
       active = false;
     };
-  }, [token, logout, filterKey, reloadKey, summaryReloadKey]);
+  }, [token, logout, summaryKey, reloadKey, summaryReloadKey]);
 
   const loadMore = async () => {
     if (!token || !nextCursor || loadingMore) return;
@@ -453,6 +502,7 @@ export function FinanzasPage() {
           );
       createAttemptRef.current = null;
       setEditor(null);
+      if (sharedDebt(saved)) setReferencesAttempt((value) => value + 1);
       refreshAfterMutation(
         saved.duplicate_warning
           ? 'Movimiento guardado. El servidor detectó otro posible duplicado; revisa ambos registros.'
@@ -536,6 +586,7 @@ export function FinanzasPage() {
               idempotency_key: data.idempotency_key ?? createRequestKey(),
             });
       setSelectedEvent(null);
+      if (result.loan_postings.length) setReferencesAttempt((value) => value + 1);
       refreshAfterMutation(
         action === 'reconcile'
           ? 'Movimiento marcado como revisado.'
@@ -574,9 +625,8 @@ export function FinanzasPage() {
     }
   };
 
-  const activeAccounts = references.accounts.filter((account) => account.archived_at === null);
   // Transfers need no categories, so accounts alone unlock the dialog.
-  const canCreate = activeAccounts.length > 0;
+  const canCreate = references.accounts.some((account) => account.archived_at === null);
   const activeDetailedFilters = detailedFilterCount(filters);
   const month = selectedMonth(filters);
   const currentMonth = preferences?.currentMonth ?? localToday().slice(0, 7);
@@ -593,93 +643,73 @@ export function FinanzasPage() {
       ...monthRange(shiftMonth(selectedMonth(current) ?? currentMonth, delta)),
     }));
 
+  const showing: Showing = filters.kind === 'account_transfer' ? 'transfer' : filters.result;
+  const canAnalyze = Boolean(summary?.monthly.length || summary?.expenses_by_category.length);
+
   return (
-    <div className="flex flex-col gap-6 pb-20 sm:pb-0">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-          <h2 className="text-2xl font-bold text-foreground">Movimientos</h2>
-          <div
-            role="group"
-            aria-label="Período"
-            className="flex items-center justify-between rounded-lg border border-border bg-card sm:justify-start"
-          >
-            <button
-              type="button"
-              onClick={() => goToMonth(-1)}
-              disabled={listBusy}
-              aria-label="Mes anterior"
-              className="flex h-10 w-11 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-            >
-              <ChevronRightIcon className="h-4 w-4 rotate-180" aria-hidden="true" />
-            </button>
-            <span
-              aria-live="polite"
-              className="min-w-36 px-1 text-center text-sm font-semibold text-foreground"
-            >
-              {month
-                ? capitalize(formatMonth(month))
-                : allHistory
-                  ? 'Todo el historial'
-                  : 'Período personalizado'}
-            </span>
-            <button
-              type="button"
-              onClick={() => goToMonth(1)}
-              disabled={listBusy}
-              aria-label="Mes siguiente"
-              className="flex h-10 w-11 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-            >
-              <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-          {/* Quick overall view: everything that came in, went out and loan movements, without a period. */}
-          <button
-            type="button"
-            onClick={toggleAllHistory}
-            disabled={listBusy}
-            aria-pressed={allHistory}
-            className={`h-10 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-              allHistory
-                ? 'border-primary bg-primary/10 text-foreground'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {allHistory ? 'Ver este mes' : 'Ver todo'}
-          </button>
+    <div className={PAGE}>
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-4 max-sm:empty:hidden">
+        <div className="min-w-0 flex-1 basis-80 max-sm:sr-only">
+          <h1 className="text-3xl font-semibold tracking-tight text-foreground lg:text-4xl">
+            Movimientos
+          </h1>
+          <p className="mt-2 text-muted-foreground lg:text-[17px]">
+            Todo lo que entró y salió, día por día.
+          </p>
         </div>
-        {/* Fixed at the bottom on mobile so registering stays one tap away while scrolling. */}
+        {month && activeDetailedFilters === 0 && !summaryLoading && (
+          <MonthMascot
+            text={monthLine(summary, preferences?.currency ?? 'CLP', month, currentMonth)}
+          />
+        )}
+      </header>
+
+      <div className="flex gap-3 max-sm:order-last sm:flex-wrap">
         <button
           ref={createTriggerRef}
           type="button"
-          onClick={() => setEditor('create')}
+          onClick={() => setEditor('expense')}
           disabled={referencesLoading || !canCreate}
-          title={
-            !canCreate && !referencesLoading ? 'Necesitas al menos una cuenta activa' : undefined
-          }
-          className="fixed inset-x-4 bottom-4 z-30 flex h-12 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:static sm:h-10 sm:shrink-0 sm:shadow-none"
+          className={`${BUTTON_PRIMARY} max-sm:flex-1 max-sm:px-3`}
         >
-          Registrar movimiento
+          Anotar un gasto
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditor('income')}
+          disabled={referencesLoading || !canCreate}
+          className={`${BUTTON_SECONDARY} max-sm:flex-1 max-sm:px-3`}
+        >
+          Anotar un ingreso
         </button>
       </div>
+      {!canCreate && !referencesLoading && !referencesError && (
+        <p className="text-muted-foreground">
+          Para anotar necesitas una cuenta activa.{' '}
+          <Link to="/bancos-tarjetas?agregar=1" className={BUTTON_TEXT}>
+            Agregar una cuenta
+          </Link>
+        </p>
+      )}
 
       {feedback && (
         <div
           role="status"
-          className="flex items-start justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-800 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300"
+          className="flex items-start justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-teal-800 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300"
         >
           <span>{feedback}</span>
           <button type="button" onClick={() => setFeedback(null)} aria-label="Cerrar mensaje">
-            <XIcon className="h-4 w-4" />
+            <XIcon className="h-5 w-5" />
           </button>
         </div>
       )}
 
       {referencesError && (
-        <div
+        <p
           role="alert"
-          className="rounded-lg border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+          className="rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
         >
-          <p>{referencesError}</p>
+          No pudimos cargar tus cuentas y categorías. {referencesError}{' '}
           <button
             type="button"
             onClick={() => {
@@ -687,146 +717,188 @@ export function FinanzasPage() {
               setReferencesError(null);
               setReferencesAttempt((value) => value + 1);
             }}
-            className="mt-2 font-bold underline"
+            className="min-h-11 font-bold underline"
           >
-            Reintentar carga de productos
+            Reintentar
+          </button>
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+        <div role="group" aria-label="Período" className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => goToMonth(-1)}
+            disabled={listBusy}
+            aria-label="Mes anterior"
+            className={MONTH_ARROW}
+          >
+            <ChevronRightIcon className="h-5 w-5 rotate-180" aria-hidden="true" />
+          </button>
+          <h2
+            aria-live="polite"
+            className="min-w-36 px-1 text-center text-3xl font-semibold tracking-tight text-foreground sm:text-2xl"
+          >
+            {month ? monthName(month, currentMonth) : allHistory ? 'Todo' : 'Entre fechas'}
+          </h2>
+          <button
+            type="button"
+            onClick={() => goToMonth(1)}
+            disabled={listBusy}
+            aria-label="Mes siguiente"
+            className={MONTH_ARROW}
+          >
+            <ChevronRightIcon className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={toggleAllHistory}
+            disabled={listBusy}
+            className={`${BUTTON_TEXT} px-2`}
+          >
+            {allHistory ? 'Ver este mes' : 'Ver todo'}
           </button>
         </div>
-      )}
-
-      <FinancialSummary
-        summary={summary}
-        categories={references.categories}
-        primaryCurrency={preferences?.currency ?? 'CLP'}
-        loading={summaryLoading}
-        error={summaryError}
-        analysisOpen={analysisOpen}
-        onToggleAnalysis={() => setAnalysisOpen((open) => !open)}
-        onRetry={() => setSummaryReloadKey((value) => value + 1)}
-      />
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div
-          role="group"
-          aria-label="Filtrar movimientos"
-          className="flex max-w-full gap-2 overflow-x-auto pb-1 sm:pb-0"
-        >
-          {RESULT_FILTERS.map((option) => {
-            const selected = filters.result === option.value;
-            return (
-              <button
-                key={option.label}
-                type="button"
-                aria-pressed={selected}
-                disabled={listBusy}
-                onClick={() => setFilters((current) => ({ ...current, result: option.value }))}
-                className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
-                  selected
-                    ? option.activeClass
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted/70 hover:text-foreground'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${option.dotClass}`}
-                  aria-hidden="true"
-                />
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setFiltersOpen((current) => !current)}
-          aria-expanded={filtersOpen}
-          aria-controls="financial-filters-panel"
-          className={`inline-flex h-9 self-start items-center justify-center gap-2 rounded-lg border px-3.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:self-auto ${
-            filtersOpen
-              ? 'border-primary/50 bg-primary/10 text-primary'
-              : 'border-input bg-background text-foreground hover:bg-muted'
-          }`}
-        >
-          <FilterIcon className="h-4 w-4" aria-hidden="true" />
-          Más filtros
-          {activeDetailedFilters > 0 && (
-            <span className="flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-bold leading-none text-primary-foreground">
-              {activeDetailedFilters}
-            </span>
-          )}
-        </button>
+        <PeriodTotals
+          summary={summary}
+          primaryCurrency={preferences?.currency ?? 'CLP'}
+          loading={summaryLoading}
+          error={summaryError}
+          onRetry={() => setSummaryReloadKey((value) => value + 1)}
+        />
       </div>
 
-      {filtersOpen && (
-        <FiltersPanel
-          id="financial-filters-panel"
-          filters={filters}
-          references={references}
-          disabled={listBusy}
-          onChange={setFilters}
-          onClose={() => setFiltersOpen(false)}
-        />
-      )}
-
-      <Card className="overflow-hidden">
-        {eventsLoading ? (
-          <div role="status" className="p-8 text-center text-sm text-muted-foreground">
-            Cargando movimientos…
+      <section
+        aria-label="Lista de movimientos"
+        className="rounded-2xl bg-card px-5 pb-1 pt-4 sm:px-8 sm:pb-2 sm:pt-6"
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pb-4">
+          <ChoicePills
+            label="Filtrar movimientos"
+            options={SHOWING}
+            value={showing}
+            onChange={(value) =>
+              setFilters((current) => ({
+                ...current,
+                result: value === 'transfer' ? '' : value,
+                kind:
+                  value === 'transfer'
+                    ? 'account_transfer'
+                    : current.kind === 'account_transfer'
+                      ? ''
+                      : current.kind,
+              }))
+            }
+          />
+          <input
+            type="search"
+            aria-label="Buscar por descripción"
+            placeholder="Buscar"
+            value={search}
+            maxLength={100}
+            onChange={(input) => setSearch(input.target.value)}
+            className={`${INPUT} h-11 sm:ml-auto sm:w-50`}
+          />
+          <div className="flex w-full flex-wrap gap-x-6">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((current) => !current)}
+              aria-expanded={filtersOpen}
+              aria-controls="financial-filters-panel"
+              className={BUTTON_TEXT}
+            >
+              {filtersOpen
+                ? 'Ocultar filtros'
+                : activeDetailedFilters > 0
+                  ? `Más filtros (${activeDetailedFilters})`
+                  : 'Más filtros'}
+            </button>
+            {canAnalyze && (
+              <button
+                type="button"
+                onClick={() => setAnalysisOpen((open) => !open)}
+                aria-expanded={analysisOpen}
+                aria-controls="financial-analysis"
+                className={BUTTON_TEXT}
+              >
+                {analysisOpen ? 'Ocultar análisis' : 'Ver análisis'}
+              </button>
+            )}
           </div>
+        </div>
+
+        {filtersOpen && (
+          <div className="pb-4">
+            <FiltersPanel
+              id="financial-filters-panel"
+              filters={filters}
+              references={references}
+              disabled={listBusy}
+              onChange={setFilters}
+              onClose={() => setFiltersOpen(false)}
+            />
+          </div>
+        )}
+        {analysisOpen && canAnalyze && (
+          <div id="financial-analysis" className="grid grid-cols-1 gap-4 pb-4 xl:grid-cols-2">
+            <MonthlyEvolution items={summary?.monthly ?? []} />
+            <ExpenseCategories
+              items={summary?.expenses_by_category ?? []}
+              categories={references.categories}
+            />
+          </div>
+        )}
+
+        {eventsLoading ? (
+          <p role="status" className="border-t py-8 text-center text-muted-foreground">
+            Cargando movimientos…
+          </p>
         ) : eventsError && events.length === 0 ? (
-          <div role="alert" className="p-8 text-center">
-            <p className="text-sm text-rose-700 dark:text-rose-300">{eventsError}</p>
+          <p role="alert" className="border-t py-6">
+            {eventsError}{' '}
             <button
               type="button"
               onClick={() => setReloadKey((value) => value + 1)}
-              className="mt-3 rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+              className={BUTTON_TEXT}
             >
               Reintentar
             </button>
-          </div>
+          </p>
         ) : events.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="text-sm font-semibold text-foreground">
-              No hay movimientos en este período
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Cambia de mes, ajusta los filtros o registra un movimiento.
-            </p>
-          </div>
+          <p className="border-t py-8 text-muted-foreground">
+            {filters.q
+              ? `No encontramos "${filters.q}" en este período.`
+              : showing || activeDetailedFilters
+                ? 'No hay movimientos con estos filtros.'
+                : 'Todavía no hay movimientos en este período.'}
+          </p>
         ) : (
           <EventList events={events} references={references} onOpen={setSelectedEvent} />
         )}
 
-        {events.length > 0 && (
-          <div className="flex flex-col gap-3 border-t border-border px-4 py-3 text-center sm:flex-row sm:items-center sm:justify-between sm:px-5">
-            <p className="text-xs text-muted-foreground">
-              {events.length} {events.length === 1 ? 'movimiento' : 'movimientos'}
-            </p>
-            {(hasMore || loadingMore) && (
-              <div>
-                <button
-                  type="button"
-                  disabled={loadingMore}
-                  onClick={() => void loadMore()}
-                  className="rounded-lg border border-input bg-background px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {loadingMore ? 'Cargando…' : 'Cargar más'}
-                </button>
-                {eventsError && (
-                  <p role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">
-                    {eventsError}
-                  </p>
-                )}
-              </div>
+        {events.length > 0 && (hasMore || loadingMore) && (
+          <div className="border-t py-2 text-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+              className={BUTTON_TEXT}
+            >
+              {loadingMore ? 'Cargando…' : 'Ver más'}
+            </button>
+            {eventsError && (
+              <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+                {eventsError}
+              </p>
             )}
           </div>
         )}
-      </Card>
+      </section>
 
       {editor && (
         <ManualEventDialog
           event={typeof editor === 'string' ? null : editor}
-          startAsTransfer={editor === 'transfer'}
+          start={typeof editor === 'string' ? editor : 'expense'}
           references={references}
           onClose={() => {
             setEditor(null);
@@ -840,8 +912,9 @@ export function FinanzasPage() {
               categories: [...current.categories, category],
             }))
           }
-          onCardPurchaseSaved={() => {
+          onCardPurchaseSaved={(saved) => {
             setEditor(null);
+            if (sharedDebt(saved)) setReferencesAttempt((value) => value + 1);
             refreshAfterMutation('Compra con tarjeta registrada. Aumenta la deuda de la tarjeta.');
           }}
         />
@@ -931,6 +1004,7 @@ function FiltersPanel({
                   from: filters.from,
                   to: filters.to,
                   result: filters.result,
+                  q: filters.q,
                 })
               }
               disabled={disabled}
@@ -1121,125 +1195,92 @@ function FilterField({
   );
 }
 
-function FinancialSummary({
+function MonthMascot({ text }: { text: string | null }) {
+  return text && <Mascot text={text} />;
+}
+
+function PeriodTotals({
   summary,
-  categories,
   primaryCurrency,
   loading,
   error,
-  analysisOpen,
-  onToggleAnalysis,
   onRetry,
 }: {
   summary: FinancialTransactionSummary | null;
-  categories: FinancialCategory[];
   primaryCurrency: CurrencyCode;
   loading: boolean;
   error: string | null;
-  analysisOpen: boolean;
-  onToggleAnalysis: () => void;
   onRetry: () => void;
 }) {
-  if (loading) {
-    return (
-      <Card className="p-4 sm:p-5" aria-label="Resumen del período" aria-busy="true">
-        <div className="h-7 w-40 animate-pulse rounded bg-muted" />
-        <div className="mt-3 h-4 w-56 animate-pulse rounded bg-muted" />
-      </Card>
-    );
-  }
-
   if (error) {
     return (
-      <Card className="p-5" role="alert">
-        <p className="text-sm font-semibold text-foreground">
-          No pudimos cargar el resumen del período.
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground">{error}</p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Reintentar resumen
+      <p role="alert">
+        No pudimos sumar este período.{' '}
+        <button type="button" onClick={onRetry} className={BUTTON_TEXT}>
+          Reintentar
         </button>
-      </Card>
+      </p>
     );
   }
-
-  const groups = summary?.groups.filter((group) => group.event_count > 0) ?? [];
-  if (groups.length === 0) {
-    return (
-      <Card className="p-5 text-center">
-        <p className="text-sm font-semibold text-foreground">
-          Sin ingresos ni gastos en este período
-        </p>
-      </Card>
-    );
-  }
-
-  const primary = groups.find((group) => group.currency === primaryCurrency) ?? groups[0];
-  const others = groups.filter((group) => group !== primary);
-  const overspent = primary.result_net.startsWith('-');
-
-  return (
-    <section aria-labelledby="financial-summary-title" className="flex flex-col gap-4">
-      <Card className="overflow-hidden">
-        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
-          <div>
-            <h3 id="financial-summary-title" className="text-sm text-muted-foreground">
-              {overspent ? 'Gastaste más de lo que entró' : 'Te quedan'}
-            </h3>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
-              {formatMoney(primary.result_net.replace(/^-/, ''), primary.currency)}
-            </p>
-          </div>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:text-right">
-            <dt className="flex items-center gap-2 text-muted-foreground sm:justify-end">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
-              Entró
-            </dt>
-            <dd className="text-right font-semibold tabular-nums text-foreground">
-              {formatMoney(primary.income, primary.currency)}
-            </dd>
-            <dt className="flex items-center gap-2 text-muted-foreground sm:justify-end">
-              <span className="h-2 w-2 rounded-full bg-slate-500" aria-hidden="true" />
-              Gastaste
-            </dt>
-            <dd className="text-right font-semibold tabular-nums text-foreground">
-              {formatMoney(primary.expense, primary.currency)}
-            </dd>
-          </dl>
-        </div>
-        {others.map((group) => (
-          <p key={group.currency} className="px-4 pb-3 text-xs text-muted-foreground sm:px-5">
-            En {group.currency}: entró {formatMoney(group.income, group.currency)} y gastaste{' '}
-            {formatMoney(group.expense, group.currency)}.
-          </p>
-        ))}
-        <button
-          type="button"
-          onClick={onToggleAnalysis}
-          aria-expanded={analysisOpen}
-          aria-controls="financial-analysis"
-          className="flex h-11 w-full items-center justify-center gap-2 border-t border-border text-sm font-semibold text-primary hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {analysisOpen ? 'Ocultar análisis' : 'Ver análisis'}
-          <ChevronDownIcon
-            className={`h-4 w-4 transition-transform ${analysisOpen ? 'rotate-180' : ''}`}
-            aria-hidden="true"
-          />
-        </button>
-      </Card>
-
-      {analysisOpen && (
-        <div id="financial-analysis" className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <MonthlyEvolution items={summary?.monthly ?? []} />
-          <ExpenseCategories items={summary?.expenses_by_category ?? []} categories={categories} />
-        </div>
-      )}
-    </section>
+  const primary = primaryGroup(summary, primaryCurrency);
+  const others = summary?.groups.filter(
+    (group) => group.event_count > 0 && group.currency !== primary?.currency,
   );
+  const currency = primary?.currency ?? primaryCurrency;
+  return (
+    <div aria-busy={loading}>
+      <dl className={`flex flex-wrap gap-x-10 gap-y-2 ${loading ? 'opacity-50' : ''}`}>
+        <div>
+          <dt className="text-muted-foreground">Entró</dt>
+          <dd className="font-display text-2xl font-semibold tabular-nums text-[#0B6B4F] sm:text-[28px] dark:text-emerald-300">
+            {formatMoney(primary?.income ?? '0', currency)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Gastaste</dt>
+          <dd className="font-display text-2xl font-semibold tabular-nums sm:text-[28px]">
+            {formatMoney(primary?.expense ?? '0', currency)}
+          </dd>
+        </div>
+      </dl>
+      {others?.map((group) => (
+        <p key={group.currency} className="mt-1 text-sm text-muted-foreground">
+          En {group.currency}: entró {formatMoney(group.income, group.currency)} y gastaste{' '}
+          {formatMoney(group.expense, group.currency)}.
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function primaryGroup(summary: FinancialTransactionSummary | null, currency: CurrencyCode) {
+  const groups = summary?.groups.filter((group) => group.event_count > 0) ?? [];
+  return groups.find((group) => group.currency === currency) ?? groups[0];
+}
+
+/** "En diciembre te quedaron $ 281.460." */
+function monthLine(
+  summary: FinancialTransactionSummary | null,
+  currency: CurrencyCode,
+  month: string,
+  currentMonth: string,
+): string | null {
+  const group = primaryGroup(summary, currency);
+  if (!group || (!isPositiveAmount(group.income) && !isPositiveAmount(group.expense))) return null;
+  const name = `En ${monthName(month, currentMonth).toLowerCase()}`;
+  if (group.result_net.startsWith('-')) {
+    return `${name} gastaste ${formatMoney(group.result_net.slice(1), group.currency)} más de lo que entró.`;
+  }
+  return `${name} te ${month === currentMonth ? 'quedan' : 'quedaron'} ${formatMoney(group.result_net, group.currency)}.`;
+}
+
+/** "Diciembre", with the year only when it is not the current one. */
+function monthName(month: string, currentMonth: string): string {
+  const [year, number] = month.split('-').map(Number);
+  const name = capitalize(
+    new Intl.DateTimeFormat('es-CL', { month: 'long' }).format(new Date(year, number - 1, 1)),
+  );
+  return month.slice(0, 4) === currentMonth.slice(0, 4) ? name : `${name} ${year}`;
 }
 
 function EventList({
@@ -1259,115 +1300,89 @@ function EventList({
   }
 
   return (
-    <div>
-      {groups.map((group) => (
-        <section key={group.date}>
-          <h3 className="border-y border-border bg-muted/45 px-4 py-2.5 text-xs font-semibold text-muted-foreground first:border-t-0 sm:px-5">
-            {formatGroupDate(group.date)}
-          </h3>
-          <div className="divide-y divide-border">
-            {group.items.map((event) => (
-              <EventRow
-                key={event.id}
-                event={event}
-                references={references}
-                onOpen={() => onOpen(event)}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
+    <ul className="divide-y border-t">
+      {groups.map((group) => {
+        const day = formatDay(group.date);
+        return (
+          <li key={group.date} className="sm:flex sm:gap-4">
+            <h3 className="font-sans font-semibold max-sm:sr-only sm:w-28 sm:flex-none sm:py-4 sm:text-[17px]">
+              {day}
+            </h3>
+            <ul className="min-w-0 flex-1 divide-y">
+              {group.items.map((event) => (
+                <EventRow
+                  key={event.id}
+                  event={event}
+                  day={day}
+                  references={references}
+                  onOpen={() => onOpen(event)}
+                />
+              ))}
+            </ul>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
 function EventRow({
   event,
+  day,
   references,
   onOpen,
 }: {
   event: FinancialEvent;
+  day: string;
   references: References;
   onOpen: () => void;
 }) {
   const money = primaryMoney(event);
   const flow = eventFlow(event);
   const loan = loanLabel(event);
+  const shared = sharedLabel(event, references);
   const tone =
     flow === 'inflow'
-      ? 'text-emerald-700 dark:text-emerald-300'
+      ? 'text-[#0B6B4F] dark:text-emerald-300'
       : flow === 'outflow'
         ? 'text-foreground'
         : 'text-muted-foreground';
-  const iconTone = loan
-    ? 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-    : flow === 'inflow'
-      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-      : flow === 'outflow'
-        ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-        : 'bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300';
   const signedAmount = money
-    ? `${flow === 'inflow' ? '+ ' : flow === 'outflow' ? '− ' : ''}${formatMoney(money.amount, money.currency)}`
+    ? `${flow === 'inflow' ? '+ ' : ''}${formatMoney(money.amount, money.currency)}`
     : 'Sin monto';
-  // Loans move cash but are neither income nor expense: arrow shows the cash direction, amber marks debt.
-  const glyph = loan
-    ? event.account_postings[0]?.direction === 'inflow'
-      ? '↑'
-      : '↓'
-    : flow === 'inflow'
-      ? '↑'
-      : flow === 'outflow'
-        ? '↓'
-        : '↔';
+  const about = loan ?? (event.result_postings.length ? categoryLabel(event, references) : null);
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={`${event.description}${loan ? `, ${loan}` : ''}, ${signedAmount}`}
-      className="grid w-full grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_1rem] sm:gap-3.5 sm:px-5"
-    >
-      <span
-        className={`flex h-10 w-10 items-center justify-center rounded-full text-base font-bold ${iconTone}`}
-        aria-hidden="true"
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="group flex w-full items-center gap-4 rounded-sm py-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-4"
       >
-        {glyph}
-      </span>
-      <div className="min-w-0">
-        <p className="truncate text-sm font-semibold text-foreground">{event.description}</p>
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span
-            className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-              loan
-                ? 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                : 'bg-muted text-foreground'
-            }`}
-          >
-            {loan ?? categoryLabel(event, references)}
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold text-foreground wrap-anywhere underline-offset-2 group-hover:underline sm:text-[17px]">
+            {event.description}
           </span>
-          <span className="max-w-full truncate">{instrumentLabel(event, references)}</span>
-          {event.reconciliation_status !== 'reconciled' && (
-            <span className="font-semibold text-amber-700 dark:text-amber-300">
-              Pendiente de revisar
-            </span>
-          )}
-          {event.duplicate_warning && (
-            <span className="font-semibold text-amber-700 dark:text-amber-300">
-              Posible duplicado
-            </span>
-          )}
-        </div>
-      </div>
-      <p
-        className={`whitespace-nowrap text-right text-sm font-bold tabular-nums sm:text-base ${tone}`}
-      >
-        {signedAmount}
-      </p>
-      <ChevronRightIcon
-        className="hidden h-4 w-4 text-muted-foreground/60 sm:block"
-        aria-hidden="true"
-      />
-    </button>
+          <span className="mt-0.5 block text-sm text-muted-foreground wrap-anywhere sm:text-[15px]">
+            <span className="sm:hidden">{day}, </span>
+            {about && <span className={loan ? '' : 'max-sm:hidden'}>{about}, </span>}
+            {instrumentLabel(event, references)}
+            {event.kind === 'account_transfer' && ', no cuenta como gasto'}
+            {shared && `. ${shared}`}
+            {event.duplicate_warning && (
+              <span className="font-semibold text-amber-800 dark:text-amber-300">
+                . Posible duplicado
+              </span>
+            )}
+          </span>
+        </span>
+        <span
+          className={`flex-none whitespace-nowrap font-semibold tabular-nums sm:text-lg ${tone}`}
+        >
+          {signedAmount}
+        </span>
+      </button>
+    </li>
   );
 }
 
@@ -1375,7 +1390,27 @@ function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+/** The debt born from an expense that was partly someone else's. */
+function sharedDebt(event: FinancialEvent) {
+  return event.kind === 'manual_expense' || event.kind === 'card_purchase'
+    ? event.loan_postings[0]
+    : undefined;
+}
+
+function sharedLabel(event: FinancialEvent, references: References): string | null {
+  const posting = sharedDebt(event);
+  const loan = posting && references.loans.find((item) => item.id === posting.loan_id);
+  if (!loan) return null;
+  const person =
+    references.people.find((item) => item.id === loan.counterparty_id)?.alias ?? 'Otra persona';
+  if (loan.status === 'paid') return `${person} ya te pagó su parte`;
+  return loan.status === 'active'
+    ? `${person} te debe ${formatMoney(loan.outstanding_principal, loan.currency)}`
+    : null;
+}
+
 function loanLabel(event: FinancialEvent): string | null {
+  if (event.kind === 'opening_debt') return 'Deuda anterior';
   const account = event.account_postings[0];
   // A financed purchase moves no account and is a real expense, so it keeps the expense look.
   if (!account) return null;
@@ -1401,29 +1436,67 @@ function eventFlow(event: FinancialEvent): 'inflow' | 'outflow' | 'neutral' {
   return 'neutral';
 }
 
-function formatGroupDate(value: string): string {
-  const date = new Date(`${value}T12:00:00`);
-  const label = new Intl.DateTimeFormat('es-CL', {
+/** "Hoy", "Ayer" or "26 dic", with the year when it is not this one. */
+function formatDay(value: string): string {
+  const today = localToday();
+  if (value === today) return 'Hoy';
+  const yesterday = new Date(`${today}T12:00:00Z`);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  if (value === yesterday.toISOString().slice(0, 10)) return 'Ayer';
+  return new Intl.DateTimeFormat('es-CL', {
     day: 'numeric',
     month: 'short',
-    year: 'numeric',
-  }).format(date);
-  const today = localToday();
-  const yesterday = new Date(`${today}T12:00:00`);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayValue = [
-    yesterday.getFullYear(),
-    String(yesterday.getMonth() + 1).padStart(2, '0'),
-    String(yesterday.getDate()).padStart(2, '0'),
-  ].join('-');
-  if (value === today) return `Hoy · ${label}`;
-  if (value === yesterdayValue) return `Ayer · ${label}`;
-  return label;
+    year: value.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric',
+  })
+    .format(new Date(`${value}T12:00:00`))
+    .replace(/[.-]/g, (mark) => (mark === '-' ? ' ' : ''));
 }
+
+type ExpenseDraft = {
+  accountId: number;
+  cardKey: string;
+  targetId: number;
+  categoryId: number;
+  amount: string;
+  occurredOn: string;
+  description: string;
+  note: string;
+  sharedPart: SharedPartDraft;
+};
+
+const ENTRIES: { value: NewEntry; label: string }[] = [
+  { value: 'expense', label: 'Un gasto' },
+  { value: 'income', label: 'Un ingreso' },
+  { value: 'transfer', label: 'Entre mis cuentas' },
+];
+
+const VISIBLE_CATEGORIES = 7;
+
+/** The credit cards an expense can be paid with, one option per currency. */
+function creditOptions(references: References): CreditBookOption[] {
+  return references.cards
+    .filter((card) => card.type === 'credit' && card.archived_at === null)
+    .flatMap((card) =>
+      references.books
+        .filter(
+          (book) =>
+            book.card_id === card.id && book.book_type === 'credit' && book.archived_at === null,
+        )
+        .map((book) => ({
+          key: `${card.id}:${book.id}`,
+          card,
+          book,
+          label: withCurrency(card.alias, book.currency),
+        })),
+    );
+}
+
+const withCurrency = (name: string, currency: CurrencyCode) =>
+  currency === 'CLP' ? name : `${name} (${currency})`;
 
 function ManualEventDialog({
   event,
-  startAsTransfer,
+  start,
   references,
   onClose,
   onCheckDuplicate,
@@ -1432,7 +1505,7 @@ function ManualEventDialog({
   onCardPurchaseSaved,
 }: {
   event: FinancialEvent | null;
-  startAsTransfer: boolean;
+  start: NewEntry;
   references: References;
   onCategoryCreated: (category: FinancialCategory) => void;
   onClose: () => void;
@@ -1444,45 +1517,61 @@ function ManualEventDialog({
     data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest,
     eventId: number | null,
   ) => Promise<FinancialEvent>;
-  onCardPurchaseSaved: () => void;
+  onCardPurchaseSaved: (event: FinancialEvent) => void;
 }) {
-  const { token } = useAuth();
-  const [entry, setEntry] = useState<'account' | 'card' | 'transfer'>(
-    startAsTransfer || event?.kind === 'account_transfer' ? 'transfer' : 'account',
+  const { token, user } = useAuth();
+  const draftKey = `${user?.id}:movement`;
+  const [draft] = useState(() => (event ? undefined : readDraft<ExpenseDraft>(draftKey)));
+  const [entry, setEntry] = useState<NewEntry>(
+    event?.kind === 'account_transfer'
+      ? 'transfer'
+      : event?.kind === 'manual_expense'
+        ? 'expense'
+        : event
+          ? 'income'
+          : start,
   );
-  const isCard = entry === 'card';
   const isTransfer = entry === 'transfer';
-  const creditBooks = useCreditBooks(isCard ? token : null);
-  const [chosenBookKey, setBookKey] = useState('');
-  const bookKey = chosenBookKey || creditBooks.books[0]?.key || '';
-  const expenseCategories = references.categories.filter(
-    (category) => category.deleted_at === null && category.type === 'expense',
-  );
-  const initialKind = event?.kind === 'manual_expense' ? 'manual_expense' : 'manual_income';
+  const isIncome = entry === 'income';
+  const activeAccounts = references.accounts.filter((account) => account.archived_at === null);
   // For transfers the outflow posting is the source account.
   const initialAccountId =
     (
       event?.account_postings.find((posting) => posting.direction === 'outflow') ??
       event?.account_postings[0]
     )?.account_id ??
-    references.accounts.find((account) => account.archived_at === null)?.id ??
+    activeAccounts.find((account) => account.id === draft?.accountId)?.id ??
+    activeAccounts[0]?.id ??
     0;
-  const initialCurrency =
-    references.accounts.find((account) => account.id === initialAccountId)?.currency ?? 'CLP';
-  const [kind, setKind] = useState<'manual_income' | 'manual_expense'>(initialKind);
   const [accountId, setAccountId] = useState(initialAccountId);
+  const cards = creditOptions(references);
+  const [chosenCardKey, setCardKey] = useState(draft?.cardKey ?? '');
+  // Editing never changes an expense from an account into a card purchase.
+  const card =
+    entry === 'expense' && !event
+      ? cards.find((option) => option.key === chosenCardKey)
+      : undefined;
   const [chosenTargetId, setTargetId] = useState(
     event?.kind === 'account_transfer'
       ? (event.account_postings.find((posting) => posting.direction === 'inflow')?.account_id ?? 0)
-      : 0,
+      : (draft?.targetId ?? 0),
   );
-  const [chosenCategoryId, setCategoryId] = useState(event?.result_postings[0]?.category_id ?? 0);
-  const [amount, setAmount] = useState(() =>
-    formatCanonicalMoneyInput(primaryMoney(event)?.amount ?? '', initialCurrency),
+  const [chosenCategoryId, setCategoryId] = useState(
+    event?.result_postings[0]?.category_id ?? draft?.categoryId ?? 0,
   );
-  const [occurredOn, setOccurredOn] = useState(event?.occurred_on ?? localToday());
-  const [description, setDescription] = useState(event?.description ?? '');
-  const [note, setNote] = useState(event?.note ?? '');
+  const [allCategories, setAllCategories] = useState(false);
+  const accountCurrency = (id: number): CurrencyCode =>
+    references.accounts.find((account) => account.id === id)?.currency ?? 'CLP';
+  const currency = card?.book.currency ?? accountCurrency(accountId);
+  const [amount, setAmount] = useState(
+    () => draft?.amount ?? formatCanonicalMoneyInput(primaryMoney(event)?.amount ?? '', currency),
+  );
+  const [occurredOn, setOccurredOn] = useState(
+    event?.occurred_on ?? draft?.occurredOn ?? localToday(),
+  );
+  const [description, setDescription] = useState(event?.description ?? draft?.description ?? '');
+  const [note, setNote] = useState(event?.note ?? draft?.note ?? '');
+  const [sharedPart, setSharedPart] = useState(draft?.sharedPart ?? EMPTY_SHARED_PART);
   const [error, setError] = useState<string | null>(null);
   // Transfer errors from the backend, shown next to the field they belong to.
   const [fieldError, setFieldError] = useState<{
@@ -1490,18 +1579,50 @@ function ManualEventDialog({
     message: string;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const firstFieldRef = useRef<HTMLButtonElement>(null);
-  const currency =
-    references.accounts.find((account) => account.id === accountId)?.currency ?? 'CLP';
-  const categoryType = kind === 'manual_income' ? 'income' : 'expense';
+  const isEditing = event !== null;
+
+  useEffect(() => {
+    if (isEditing) return;
+    if (!amount && !description && !note) return clearDraft(draftKey);
+    saveDraft(draftKey, {
+      accountId,
+      cardKey: chosenCardKey,
+      targetId: chosenTargetId,
+      categoryId: chosenCategoryId,
+      amount,
+      occurredOn,
+      description,
+      note,
+      sharedPart,
+    } satisfies ExpenseDraft);
+  }, [
+    isEditing,
+    draftKey,
+    accountId,
+    chosenCardKey,
+    chosenTargetId,
+    chosenCategoryId,
+    amount,
+    occurredOn,
+    description,
+    note,
+    sharedPart,
+  ]);
+
+  const categoryType = isIncome ? 'income' : 'expense';
   const categories = references.categories.filter(
     (category) => category.deleted_at === null && category.type === categoryType,
   );
   // Switching income/expense falls back to the protected default ("Sin categoría") or the first one.
-  const categoryId = categories.some((category) => category.id === chosenCategoryId)
-    ? chosenCategoryId
-    : (categories.find((category) => category.is_protected)?.id ?? categories[0]?.id ?? 0);
-  const activeAccounts = references.accounts.filter((account) => account.archived_at === null);
+  const category =
+    categories.find((item) => item.id === chosenCategoryId) ??
+    categories.find((item) => item.is_protected) ??
+    categories[0];
+  const categoryId = category?.id ?? 0;
+  const shownCategories =
+    allCategories || categories.length <= VISIBLE_CATEGORIES + 1
+      ? categories
+      : categories.filter((item, index) => index < VISIBLE_CATEGORIES || item.id === categoryId);
   const targetAccounts = activeAccounts.filter(
     (account) => account.id !== accountId && account.currency === currency,
   );
@@ -1509,29 +1630,45 @@ function ManualEventDialog({
   const targetId = targetAccounts.some((account) => account.id === chosenTargetId)
     ? chosenTargetId
     : (targetAccounts[0]?.id ?? 0);
+  const finalDescription =
+    description.trim() ||
+    (isTransfer
+      ? 'Entre mis cuentas'
+      : category && !category.is_protected
+        ? category.name
+        : isIncome
+          ? 'Ingreso'
+          : 'Gasto');
 
-  useEffect(() => {
-    firstFieldRef.current?.focus();
-  }, []);
-
-  const changeAccount = (nextAccountId: number) => {
-    const nextCurrency = references.accounts.find(
-      (account) => account.id === nextAccountId,
-    )?.currency;
-    if (amount && nextCurrency && nextCurrency !== currency) {
-      const parsed = canonicalMoney(amount, currency);
-      const hasUnsupportedDecimals = nextCurrency === 'CLP' && parsed.value?.includes('.');
-      setAmount(
-        parsed.value && !hasUnsupportedDecimals
-          ? formatCanonicalMoneyInput(parsed.value, nextCurrency)
-          : '',
-      );
+  const changeCurrency = (next: CurrencyCode) => {
+    if (next === currency) return;
+    setAmount(reformatMoneyInput(amount, currency, next));
+    setSharedPart((current) => ({ ...current, amount: '' }));
+  };
+  const payWith = (value: string) => {
+    const option = cards.find((item) => `card:${item.key}` === value);
+    if (option) {
+      changeCurrency(option.book.currency);
+      setCardKey(option.key);
+      return;
     }
-    setAccountId(nextAccountId);
+    const id = Number(value.replace('account:', ''));
+    changeCurrency(accountCurrency(id));
+    setCardKey('');
+    setAccountId(id);
+  };
+  const changeEntry = (next: NewEntry) => {
+    // A card only pays expenses: leaving them goes back to the account and its currency.
+    if (card && next !== 'expense') payWith(`account:${accountId}`);
+    setEntry(next);
+    setError(null);
+    setFieldError(null);
   };
 
   const submit = async (formEvent: FormEvent) => {
     formEvent.preventDefault();
+    // The card fields have their own button and checks.
+    if (card || submitting) return;
     setError(null);
     setFieldError(null);
     const selectedAccount = references.accounts.find((account) => account.id === accountId);
@@ -1545,11 +1682,14 @@ function ManualEventDialog({
     }
     const parsed = canonicalMoney(amount, selectedAccount.currency);
     if (!parsed.value) {
-      setError(parsed.error);
+      setFieldError({
+        field: 'amount',
+        message: amount.trim() ? (parsed.error ?? 'Revisa el monto.') : 'Escribe cuánto fue.',
+      });
       return;
     }
-    if (!occurredOn || !description.trim()) {
-      setError('La fecha y la descripción son obligatorias.');
+    if (!occurredOn) {
+      setError('Elige cuándo fue.');
       return;
     }
     if (isTransfer) {
@@ -1559,7 +1699,7 @@ function ManualEventDialog({
         amount: parsed.value,
         currency: selectedAccount.currency,
         occurred_on: occurredOn,
-        description: description.trim(),
+        description: finalDescription,
         note: note.trim() || null,
       };
       setSubmitting(true);
@@ -1568,6 +1708,7 @@ function ManualEventDialog({
           event ? transfer : { kind: 'account_transfer' as const, ...transfer },
           event?.id ?? null,
         );
+        if (!event) clearDraft(draftKey);
       } catch (caught) {
         const apiError = asApiError(caught);
         const message =
@@ -1589,15 +1730,22 @@ function ManualEventDialog({
       }
       return;
     }
+    const { shared, error: sharedError } =
+      event || isIncome ? {} : parseSharedPart(sharedPart, parsed.value, selectedAccount.currency);
+    if (sharedError) {
+      setError(sharedError);
+      return;
+    }
     const payload: ManualFinancialEventCreateRequest = {
-      kind,
+      kind: isIncome ? 'manual_income' : 'manual_expense',
       account_id: accountId,
       category_id: categoryId,
       amount: parsed.value,
       currency: selectedAccount.currency,
       occurred_on: occurredOn,
-      description: description.trim(),
+      description: finalDescription,
       note: note.trim() || null,
+      ...(shared && { shared }),
     };
     setSubmitting(true);
     try {
@@ -1623,6 +1771,7 @@ function ManualEventDialog({
         await onSave(update, event.id);
       } else {
         await onSave(payload, null);
+        clearDraft(draftKey);
       }
     } catch (caught) {
       const apiError = asApiError(caught);
@@ -1632,331 +1781,266 @@ function ManualEventDialog({
     }
   };
 
-  const isIncome = kind === 'manual_income';
-  const actionName = isCard
-    ? 'compra con tarjeta'
-    : isTransfer
-      ? 'transferencia'
-      : isIncome
-        ? 'ingreso'
-        : 'gasto';
-  const optionClass = (active: boolean) =>
-    `rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed ${
-      active
-        ? 'bg-background text-foreground shadow-sm'
-        : 'text-muted-foreground hover:text-foreground'
-    }`;
+  const noun = isTransfer ? 'movimiento' : isIncome ? 'ingreso' : 'gasto';
+  const accountOptions = activeAccounts.map((account) => ({
+    value: `account:${account.id}`,
+    label: withCurrency(account.name, account.currency),
+  }));
 
   return (
     <DialogShell
-      title={event ? `Editar ${actionName}` : `Registrar ${actionName}`}
+      title={event ? `Editar ${noun}` : '¿Qué anotamos?'}
       description={
-        isCard
-          ? 'Guarda una compra hecha con tarjeta de crédito, en una o más cuotas.'
-          : isTransfer
-            ? 'Mueve dinero entre tus propias cuentas. No cuenta como ingreso ni como gasto.'
-            : isIncome
-              ? 'Guarda el dinero que recibiste y señala dónde quedó.'
-              : 'Guarda el dinero que pagaste y señala desde dónde salió.'
+        isTransfer
+          ? 'Mover plata entre tus cuentas no cuenta como ingreso ni como gasto.'
+          : isIncome
+            ? 'Monto y dónde lo recibiste. Lo demás es opcional.'
+            : 'Monto y con qué pagaste. Lo demás es opcional.'
       }
       onClose={onClose}
       closeDisabled={submitting}
+      wide
     >
-      <div className="flex flex-col gap-5">
-        <fieldset>
-          <legend className="mb-2 text-xs font-semibold text-foreground">
-            ¿Qué quieres registrar?
-          </legend>
-          <div
-            className={`grid gap-2 rounded-lg bg-muted/60 p-1 ${
-              !event ? 'grid-cols-2 sm:grid-cols-4' : isTransfer ? 'grid-cols-1' : 'grid-cols-2'
-            }`}
-          >
-            {!(event && isTransfer) && (
-              <>
-                <button
-                  ref={firstFieldRef}
-                  type="button"
-                  onClick={() => {
-                    setEntry('account');
-                    setKind('manual_income');
-                  }}
-                  disabled={Boolean(event) || submitting}
-                  aria-pressed={entry === 'account' && isIncome}
-                  className={optionClass(entry === 'account' && isIncome)}
-                >
-                  <span className="block text-sm font-bold">Ingreso</span>
-                  <span className="mt-0.5 block text-[11px]">Dinero que recibiste</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEntry('account');
-                    setKind('manual_expense');
-                  }}
-                  disabled={Boolean(event) || submitting}
-                  aria-pressed={entry === 'account' && !isIncome}
-                  className={optionClass(entry === 'account' && !isIncome)}
-                >
-                  <span className="block text-sm font-bold">Gasto</span>
-                  <span className="mt-0.5 block text-[11px]">Pagado desde una cuenta</span>
-                </button>
-              </>
-            )}
-            {!event && (
-              <button
-                type="button"
-                onClick={() => setEntry('card')}
-                disabled={submitting}
-                aria-pressed={isCard}
-                className={optionClass(isCard)}
-              >
-                <span className="block text-sm font-bold">Compra con tarjeta</span>
-                <span className="mt-0.5 block text-[11px]">Crédito, en cuotas</span>
-              </button>
-            )}
-            {(!event || isTransfer) && (
-              <button
-                ref={event ? firstFieldRef : undefined}
-                type="button"
-                onClick={() => setEntry('transfer')}
-                disabled={Boolean(event) || submitting}
-                aria-pressed={isTransfer}
-                className={optionClass(isTransfer)}
-              >
-                <span className="block text-sm font-bold">Transferencia</span>
-                <span className="mt-0.5 block text-[11px]">Entre tus cuentas</span>
-              </button>
-            )}
-          </div>
-        </fieldset>
+      <form
+        onSubmit={(formEvent) => void submit(formEvent)}
+        noValidate
+        className="flex flex-col gap-6"
+      >
+        {!event && (
+          <ChoicePills
+            label="Tipo de movimiento"
+            options={ENTRIES}
+            value={entry}
+            disabled={submitting}
+            onChange={changeEntry}
+          />
+        )}
 
-        {isCard ? (
-          <>
-            {creditBooks.error && (
-              <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
-                {creditBooks.error}
-              </p>
-            )}
-            <CardPurchaseForm
-              books={creditBooks.books}
-              booksLoading={creditBooks.loading}
-              selectedKey={bookKey}
-              onSelectedKeyChange={setBookKey}
-              categories={expenseCategories}
-              onCategoryCreated={onCategoryCreated}
-              onSaved={onCardPurchaseSaved}
-              onCancel={onClose}
+        <BaseField
+          label="¿Cuánto fue?"
+          htmlFor="event-amount"
+          error={fieldError?.field === 'amount' ? fieldError.message : null}
+        >
+          <div className="relative">
+            <input
+              id="event-amount"
+              autoFocus
+              value={amount}
+              disabled={submitting}
+              onChange={(input) => {
+                setAmount(formatMoneyInput(input.target.value, currency));
+                setFieldError(null);
+              }}
+              onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder={currency === 'CLP' ? '0' : '0,00'}
+              required
+              aria-invalid={fieldError?.field === 'amount'}
+              aria-describedby={fieldError?.field === 'amount' ? 'event-amount-error' : undefined}
+              className={`${INPUT_AMOUNT} ${currency === 'CLP' ? 'pl-10' : 'pr-16'}`}
             />
-          </>
-        ) : (
-          <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-5">
-            {error && (
-              <p
-                role="alert"
-                className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
-              >
-                {error}
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-y-0 flex items-center font-semibold text-muted-foreground ${currency === 'CLP' ? 'left-4 text-3xl' : 'right-4'}`}
+            >
+              {currency === 'CLP' ? '$' : currency}
+            </span>
+          </div>
+        </BaseField>
+
+        <PillField
+          legend={
+            isTransfer
+              ? '¿De qué cuenta sale?'
+              : isIncome
+                ? '¿Dónde lo recibiste?'
+                : '¿Con qué pagaste?'
+          }
+        >
+          <ChoicePills
+            options={
+              entry === 'expense' && !event
+                ? [
+                    ...accountOptions,
+                    ...cards.map((option) => ({
+                      value: `card:${option.key}`,
+                      label: option.label,
+                    })),
+                  ]
+                : accountOptions
+            }
+            value={card ? `card:${card.key}` : `account:${accountId}`}
+            disabled={submitting}
+            onChange={payWith}
+          />
+        </PillField>
+
+        {isTransfer ? (
+          <PillField legend="¿A qué cuenta llega?">
+            {targetAccounts.length === 0 ? (
+              <p className="text-muted-foreground">No tienes otra cuenta activa en {currency}.</p>
+            ) : (
+              <ChoicePills
+                options={targetAccounts.map((account) => ({
+                  value: String(account.id),
+                  label: withCurrency(account.name, account.currency),
+                }))}
+                value={String(targetId)}
+                disabled={submitting}
+                onChange={(value) => setTargetId(Number(value))}
+              />
+            )}
+            {fieldError?.field === 'target' && (
+              <p role="alert" className="mt-2 font-medium text-rose-700 dark:text-rose-300">
+                {fieldError.message}
               </p>
             )}
-
-            <FormField label="Monto" htmlFor="event-amount">
-              <div className="relative">
-                <input
-                  id="event-amount"
-                  value={amount}
-                  disabled={submitting}
-                  onChange={(input) => setAmount(formatMoneyInput(input.target.value, currency))}
-                  onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
-                  inputMode="decimal"
-                  autoComplete="off"
-                  placeholder={currency === 'CLP' ? '50.000' : '1.250,50'}
-                  required
-                  aria-invalid={fieldError?.field === 'amount'}
-                  aria-describedby={
-                    fieldError?.field === 'amount' ? 'event-amount-error' : undefined
-                  }
-                  className={`${FIELD_CLASS} pr-16 text-base font-bold`}
-                />
-                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-bold text-muted-foreground">
-                  {currency}
-                </span>
-              </div>
-              {fieldError?.field === 'amount' && (
-                <p
-                  id="event-amount-error"
-                  role="alert"
-                  className="text-xs font-semibold text-rose-700 dark:text-rose-300"
-                >
-                  {fieldError.message}
-                </p>
-              )}
-              <p className="text-xs font-normal text-muted-foreground">
-                Los miles y, cuando corresponde, los centavos se formatean automáticamente.
-              </p>
-            </FormField>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FormField
-                label={
-                  isTransfer
-                    ? 'Desde'
-                    : isIncome
-                      ? '¿En qué cuenta lo recibiste?'
-                      : '¿Desde qué cuenta pagaste?'
-                }
-                htmlFor="account-id"
-              >
-                <select
-                  id="account-id"
-                  value={accountId}
-                  disabled={submitting}
-                  onChange={(input) => changeAccount(Number(input.target.value))}
-                  required
-                  className={FIELD_CLASS}
-                >
-                  {activeAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name} · {account.currency}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              {isTransfer && (
-                <FormField label="Hacia" htmlFor="target-account-id">
-                  <select
-                    id="target-account-id"
-                    value={targetId}
-                    disabled={submitting || targetAccounts.length === 0}
-                    onChange={(input) => setTargetId(Number(input.target.value))}
-                    required
-                    aria-invalid={fieldError?.field === 'target'}
-                    aria-describedby={
-                      fieldError?.field === 'target'
-                        ? 'target-account-error target-account-hint'
-                        : 'target-account-hint'
-                    }
-                    className={FIELD_CLASS}
-                  >
-                    {targetAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name} · {account.currency}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldError?.field === 'target' && (
-                    <p
-                      id="target-account-error"
-                      role="alert"
-                      className="text-xs font-semibold text-rose-700 dark:text-rose-300"
-                    >
-                      {fieldError.message}
-                    </p>
-                  )}
-                  <p id="target-account-hint" className="text-xs font-normal text-muted-foreground">
-                    {targetAccounts.length === 0
-                      ? `No tienes otra cuenta activa en ${currency}.`
-                      : `Solo cuentas en ${currency}, la moneda de la cuenta de origen.`}
-                  </p>
-                </FormField>
-              )}
-              <FormField label="¿Cuándo ocurrió?" htmlFor="occurred-on">
-                <input
-                  id="occurred-on"
-                  type="date"
-                  value={occurredOn}
-                  disabled={submitting}
-                  onChange={(input) => setOccurredOn(input.target.value)}
-                  required
-                  className={FIELD_CLASS}
-                />
-              </FormField>
-            </div>
-
-            {!isTransfer && (
-              <FormField
-                label={isIncome ? '¿De dónde vino el dinero?' : '¿En qué gastaste el dinero?'}
-                htmlFor="category-id"
-              >
-                <select
-                  id="category-id"
-                  value={categoryId}
-                  disabled={submitting}
-                  onChange={(input) => setCategoryId(Number(input.target.value))}
-                  required
-                  className={FIELD_CLASS}
-                >
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </select>
+          </PillField>
+        ) : (
+          <PillField legend={isIncome ? '¿De dónde vino?' : '¿En qué?'}>
+            <ChoicePills
+              options={[
+                ...shownCategories.map((item) => ({ value: String(item.id), label: item.name })),
+                ...(allCategories ? [] : [{ value: 'more', label: 'Otra' }]),
+              ]}
+              value={String(categoryId)}
+              disabled={submitting}
+              onChange={(value) =>
+                value === 'more' ? setAllCategories(true) : setCategoryId(Number(value))
+              }
+            />
+            {allCategories && (
+              <div className="mt-3 flex flex-col">
                 <NewCategoryInline
                   token={token}
                   type={categoryType}
                   disabled={submitting}
-                  onCreated={(category) => {
-                    onCategoryCreated(category);
-                    setCategoryId(category.id);
+                  onCreated={(created) => {
+                    onCategoryCreated(created);
+                    setCategoryId(created.id);
                   }}
                 />
-              </FormField>
+              </div>
             )}
+          </PillField>
+        )}
 
-            <FormField label="¿Qué fue?" htmlFor="event-description">
-              <input
-                id="event-description"
-                value={description}
-                disabled={submitting}
-                maxLength={200}
-                onChange={(input) => setDescription(input.target.value)}
-                placeholder={
-                  isTransfer
-                    ? 'Ej: Ahorro del mes'
-                    : isIncome
-                      ? 'Ej: Pago de sueldo'
-                      : 'Ej: Compra del supermercado'
-                }
-                required
-                className={FIELD_CLASS}
-              />
-            </FormField>
-            <FormField label="Detalle adicional (opcional)" htmlFor="event-note">
+        <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+          <BaseField label="Descripción" htmlFor="event-description">
+            <input
+              id="event-description"
+              value={description}
+              disabled={submitting}
+              maxLength={200}
+              autoComplete="off"
+              onChange={(input) => setDescription(input.target.value)}
+              placeholder={
+                isTransfer
+                  ? 'Ej: Ahorro del mes'
+                  : isIncome
+                    ? 'Ej: Pago de sueldo'
+                    : 'Ej: Compra del supermercado'
+              }
+              className={INPUT}
+            />
+          </BaseField>
+          <BaseField label="¿Cuándo?" htmlFor="occurred-on">
+            <input
+              id="occurred-on"
+              type="date"
+              value={occurredOn}
+              disabled={submitting}
+              onChange={(input) => setOccurredOn(input.target.value)}
+              required
+              className={INPUT}
+            />
+          </BaseField>
+        </div>
+
+        {!event && entry === 'expense' && (
+          <SharedPartFields
+            token={token}
+            draft={sharedPart}
+            total={amount}
+            currency={currency}
+            disabled={submitting}
+            onChange={setSharedPart}
+          />
+        )}
+
+        {card ? (
+          <CardPurchaseForm
+            key={card.key}
+            embedded
+            books={cards}
+            selectedKey={card.key}
+            hideBookSelect
+            categories={categories}
+            onCategoryCreated={onCategoryCreated}
+            submitLabel="Guardar gasto"
+            fields={{
+              amount,
+              categoryId,
+              occurredOn,
+              description: finalDescription,
+              sharedPart,
+            }}
+            onSaved={(saved) => {
+              clearDraft(draftKey);
+              onCardPurchaseSaved(saved);
+            }}
+            onCancel={onClose}
+          />
+        ) : (
+          <>
+            <details open={Boolean(note) || undefined}>
+              <summary className={`cursor-pointer py-2.5 ${BUTTON_TEXT}`}>Agregar una nota</summary>
               <textarea
                 id="event-note"
+                aria-label="Nota"
                 value={note}
                 disabled={submitting}
                 maxLength={500}
                 onChange={(input) => setNote(input.target.value)}
-                placeholder="Agrega una nota solo si necesitas recordar algo más."
                 rows={2}
-                className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                className={`${INPUT} mt-2 h-auto resize-y py-3`}
               />
-            </FormField>
-            <div className="mt-1 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={submitting}
-                className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
-              >
-                Cancelar
-              </button>
+            </details>
+            {error && (
+              <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
+                {error}
+              </p>
+            )}
+            {!event && (
+              <p className="text-sm text-muted-foreground">
+                Si cierras antes de guardar, dejamos el borrador.
+              </p>
+            )}
+            <DialogActions>
               <button
                 type="submit"
                 disabled={
                   submitting || (isTransfer ? targetAccounts.length === 0 : categories.length === 0)
                 }
-                className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                className={`${BUTTON_PRIMARY} min-h-14 sm:flex-1`}
               >
-                {submitting ? 'Guardando…' : event ? 'Guardar cambios' : `Registrar ${actionName}`}
+                {submitting ? 'Guardando…' : event ? 'Guardar cambios' : `Guardar ${noun}`}
               </button>
-            </div>
-          </form>
+            </DialogActions>
+          </>
         )}
-      </div>
+      </form>
     </DialogShell>
+  );
+}
+
+function PillField({ legend, children }: { legend: string; children: ReactNode }) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-2 font-semibold text-foreground">{legend}</legend>
+      {children}
+    </fieldset>
   );
 }
 
@@ -2008,6 +2092,7 @@ function EventDetailDialog({
   );
   const canEdit =
     isManual &&
+    !sharedDebt(event) &&
     event.reconciliation_status === 'unreconciled' &&
     accountIsActive &&
     categoryIsActive;
@@ -2048,6 +2133,7 @@ function EventDetailDialog({
   };
 
   const money = primaryMoney(event);
+  const shared = sharedLabel(event, references);
   const resultType = event.result_postings[0]?.type;
   const eventLabel =
     resultType === 'income'
@@ -2115,6 +2201,7 @@ function EventDetailDialog({
           <DetailTerm label="Fecha" value={formatDate(event.occurred_on)} />
           <DetailTerm label="Cuenta o producto" value={instrumentLabel(event, references)} />
           <DetailTerm label="Categoría" value={categoryLabel(event, references)} />
+          {shared && <DetailTerm label="Parte de otra persona" value={shared} />}
           {event.note && <DetailTerm label="Nota" value={event.note} />}
         </dl>
 
@@ -2344,7 +2431,13 @@ function EventDetailDialog({
             {event.loan_postings.map((posting) => (
               <ComponentRow
                 key={`loan-${posting.id}`}
-                label={posting.direction === 'increase' ? 'Aumenta la deuda' : 'Disminuye la deuda'}
+                label={
+                  sharedDebt(event)
+                    ? 'Lo que te deben'
+                    : posting.direction === 'increase'
+                      ? 'Aumenta la deuda'
+                      : 'Disminuye la deuda'
+                }
                 detail={
                   references.loans.find((loan) => loan.id === posting.loan_id)?.name ??
                   `Préstamo #${posting.loan_id}`
@@ -2426,6 +2519,17 @@ function primaryMoney(
   if (!event) return null;
   const account = event.account_postings[0];
   const result = event.result_postings[0];
+  const shared = sharedDebt(event);
+  if (shared) {
+    // The whole expense, not only the part that is mine.
+    const own = event.result_postings.filter(
+      (item) => item.component === 'manual' || item.component === 'purchase',
+    );
+    return {
+      amount: sumAmounts([shared.principal_amount, ...own.map((item) => item.amount)]),
+      currency: shared.currency,
+    };
+  }
   if (
     (event.kind === 'manual_income' ||
       event.kind === 'manual_expense' ||
@@ -2433,6 +2537,13 @@ function primaryMoney(
     result
   ) {
     return { amount: result.amount, currency: result.currency };
+  }
+  if (event.kind === 'reversal' && event.card_postings.length && event.loan_postings.length) {
+    // Undoes a shared purchase: the whole amount, like the purchase itself.
+    return {
+      amount: sumAmounts(event.card_postings.map((item) => item.amount)),
+      currency: event.card_postings[0].currency,
+    };
   }
   if (account) return { amount: account.amount, currency: account.currency };
   if (result) return { amount: result.amount, currency: result.currency };
@@ -2449,26 +2560,27 @@ function instrumentLabel(event: FinancialEvent, references: References): string 
     const source = event.account_postings.find((posting) => posting.direction === 'outflow');
     const target = event.account_postings.find((posting) => posting.direction === 'inflow');
     if (source && target)
-      return `${accountName(source.account_id)} → ${accountName(target.account_id)}`;
+      return `De ${accountName(source.account_id)} a ${accountName(target.account_id)}`;
   }
   const labels = [
     ...event.account_postings.map((posting) => accountName(posting.account_id)),
     ...event.card_postings.map((posting) =>
       cardBookLabel(posting.card_currency_book_id, references),
     ),
-    ...event.loan_postings.map(
+    // The debt of a shared expense repeats its description, so the row shows the person instead.
+    ...(sharedDebt(event) ? [] : event.loan_postings).map(
       (posting) =>
         references.loans.find((item) => item.id === posting.loan_id)?.name ??
         `Préstamo #${posting.loan_id}`,
     ),
   ];
-  return [...new Set(labels)].join(' · ') || 'Sin instrumento';
+  return [...new Set(labels)].join(', ') || 'Sin cuenta';
 }
 
 function cardBookLabel(bookId: number, references: References): string {
   const book = references.books.find((item) => item.id === bookId);
   const card = book ? references.cards.find((item) => item.id === book.card_id) : null;
-  return card ? `${card.alias} · ${book?.currency}` : `Tarjeta/libro #${bookId}`;
+  return card && book ? withCurrency(card.alias, book.currency) : `Tarjeta/libro #${bookId}`;
 }
 
 function categoryLabel(event: FinancialEvent, references: References): string {
@@ -2483,6 +2595,8 @@ function categoryLabel(event: FinancialEvent, references: References): string {
 
 function impactLabel(event: FinancialEvent): string {
   if (event.kind === 'card_payment') return 'Caja y obligación; no es gasto';
+  if (event.kind === 'opening_debt') return 'Deuda que ya existía; no es gasto';
+  if (sharedDebt(event)) return 'Tu parte es gasto; el resto te lo deben';
   if (event.kind === 'loan_disbursement') {
     return event.result_postings.length
       ? 'Gasto financiado con deuda'
@@ -2518,6 +2632,11 @@ function conflictMessage(code: string): string {
     reconciled_event_locked:
       'Un registro revisado ya no se puede editar. Crea una corrección para mantener el historial.',
     specialized_event_locked: 'Este registro debe corregirse desde las opciones disponibles.',
+    shared_event_locked:
+      'Este gasto tiene una parte de otra persona. Anúlalo y regístralo de nuevo.',
+    shared_debt_has_payments:
+      'La otra persona ya te pagó algo. Anula primero ese pago y después este gasto.',
+    opening_debt_locked: 'Para sacar esta deuda, cancélala en Deudas y préstamos.',
     event_already_reconciled: 'El registro ya fue marcado como revisado.',
     event_already_corrected: 'El registro ya tiene una corrección asociada.',
     event_not_refundable: 'Este registro no permite crear una devolución.',

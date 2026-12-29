@@ -11,7 +11,9 @@ from sqlmodel import Session, select
 from app.modules.banks.cursor import decode_cursor, encode_cursor
 from app.modules.banks.models import FinancialAccount
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook
+from app.modules.loans import service as loans_service
 from app.modules.loans.models import (
+    FinancialCounterparty,
     LoanInstallment,
     LoanObligation,
     LoanScheduleRevision,
@@ -24,6 +26,7 @@ from app.modules.transactions.models import (
     FinancialEvent,
     LoanPosting,
     ResultPosting,
+    normalize_name,
 )
 from app.modules.transactions.schemas import (
     AccountPostingResponse,
@@ -39,12 +42,14 @@ from app.modules.transactions.schemas import (
     ReconcileRequest,
     ResultPostingResponse,
     ReverseRequest,
+    SharedPart,
     SummaryGroup,
     TransactionSummaryResponse,
 )
 
 _MAX_LIMIT = 100
 _MANUAL_KINDS = {"manual_income", "manual_expense", "account_transfer"}
+_SHAREABLE_KINDS = {"manual_expense", "card_purchase"}
 
 
 class EventNotFoundError(Exception):
@@ -390,6 +395,159 @@ def audit_event(
     )
 
 
+def add_shared_debt(
+    session: Session, event: FinancialEvent, currency: str, shared: SharedPart
+) -> None:
+    """Record what someone else owes from this expense as a debt in the user's favor."""
+    alias = normalize_name(shared.person)
+    person = session.exec(
+        select(FinancialCounterparty).where(
+            FinancialCounterparty.user_id == event.user_id,
+            FinancialCounterparty.normalized_alias == alias,
+        )
+    ).first()
+    if person is None:
+        person = FinancialCounterparty(
+            user_id=event.user_id, alias=shared.person, normalized_alias=alias
+        )
+        session.add(person)
+        session.flush()
+        add_financial_audit_event(
+            session,
+            user_id=event.user_id,
+            entity_type="financial_counterparty",
+            entity_id=person.id,
+            action="create",
+            before_data=None,
+            after_data=loans_service._counterparty_snapshot(person),
+        )
+    elif person.archived_at is not None:
+        _unarchive_person(session, person)
+    base = event.description[:110].strip()
+    taken = set(
+        session.exec(
+            select(LoanObligation.normalized_name).where(
+                LoanObligation.user_id == event.user_id,
+                LoanObligation.normalized_name.startswith(normalize_name(base), autoescape=True),
+            )
+        ).all()
+    )
+    name, number = base, 2
+    while normalize_name(name) in taken:
+        name, number = f"{base} ({number})", number + 1
+    loan = LoanObligation(
+        user_id=event.user_id,
+        direction="lent",
+        counterparty_id=person.id,
+        name=name,
+        normalized_name=normalize_name(name),
+        currency=currency,
+        principal=shared.amount,
+        amortization_method="none",
+        rate=Decimal("0"),
+        installment_count=1,
+        started_on=event.occurred_on,
+        insurance_amount=Decimal("0"),
+        fee_amount=Decimal("0"),
+        other_cost_amount=Decimal("0"),
+        status="active",
+    )
+    session.add(loan)
+    session.flush()
+    session.add(
+        LoanInstallment(
+            user_id=event.user_id,
+            loan_id=loan.id,
+            sequence=1,
+            principal_amount=shared.amount,
+            interest_amount=Decimal("0"),
+            insurance_amount=Decimal("0"),
+            fee_amount=Decimal("0"),
+            other_cost_amount=Decimal("0"),
+            total_amount=shared.amount,
+        )
+    )
+    session.add(
+        LoanPosting(
+            user_id=event.user_id,
+            event_id=event.id,
+            loan_id=loan.id,
+            direction="increase",
+            principal_amount=shared.amount,
+            currency=currency,
+        )
+    )
+    _audit_loan(session, loan, "create", None)
+
+
+def _unarchive_person(session: Session, person: FinancialCounterparty) -> None:
+    before = loans_service._counterparty_snapshot(person)
+    person.archived_at = None
+    person.updated_at = datetime.now(timezone.utc)
+    session.add(person)
+    add_financial_audit_event(
+        session,
+        user_id=person.user_id,
+        entity_type="financial_counterparty",
+        entity_id=person.id,
+        action="restore",
+        before_data=before,
+        after_data=loans_service._counterparty_snapshot(person),
+    )
+
+
+def _audit_loan(
+    session: Session, loan: LoanObligation, action: str, before: dict[str, object] | None
+) -> None:
+    add_financial_audit_event(
+        session,
+        user_id=loan.user_id,
+        entity_type="loan_obligation",
+        entity_id=loan.id,
+        action=action,
+        before_data=before,
+        after_data=loans_service._loan_snapshot(loan),
+    )
+
+
+def _shared_loan(session: Session, event: FinancialEvent) -> LoanObligation | None:
+    if event.kind not in _SHAREABLE_KINDS:
+        return None
+    return session.exec(
+        select(LoanObligation)
+        .join(LoanPosting, LoanPosting.loan_id == LoanObligation.id)
+        .where(LoanPosting.event_id == event.id, LoanObligation.user_id == event.user_id)
+    ).first()
+
+
+def _set_shared_debt_active(session: Session, loan: LoanObligation, active: bool) -> None:
+    """The debt lives and dies with the expense that created it."""
+    if not active and (
+        loans_service._loan_outstanding_principal(session, loan.user_id, loan.id) < loan.principal
+    ):
+        raise EventStateError(
+            "shared_debt_has_payments",
+            "Reverse the payments of the shared debt before correcting this expense",
+        )
+    before = loans_service._loan_snapshot(loan)
+    now = datetime.now(timezone.utc)
+    loan.status = "active" if active else "cancelled"
+    loan.updated_at = now
+    if active:
+        loan.archived_at = None
+        person = session.get(FinancialCounterparty, loan.counterparty_id)
+        if person.archived_at is not None:
+            _unarchive_person(session, person)
+    session.add(loan)
+    for item in session.exec(
+        select(LoanInstallment).where(LoanInstallment.loan_id == loan.id)
+    ).all():
+        item.status = "scheduled" if active else "cancelled"
+        item.updated_at = now
+        session.add(item)
+    _audit_loan(session, loan, "restore" if active else "cancel", before)
+
+
 def _add_manual_postings(session: Session, event: FinancialEvent, data: ManualEventCreate) -> None:
     if data.kind == EventKind.account_transfer:
         source = active_account(session, event.user_id, data.source_account_id)
@@ -438,18 +596,22 @@ def _add_manual_postings(session: Session, event: FinancialEvent, data: ManualEv
             currency=data.currency,
         )
     )
-    session.add(
-        ResultPosting(
-            user_id=event.user_id,
-            event_id=event.id,
-            category_id=data.category_id,
-            type=result_type,
-            direction="increase",
-            component="manual",
-            amount=data.amount,
-            currency=data.currency,
+    own_amount = data.amount - (data.shared.amount if data.shared else Decimal("0"))
+    if own_amount > 0:
+        session.add(
+            ResultPosting(
+                user_id=event.user_id,
+                event_id=event.id,
+                category_id=data.category_id,
+                type=result_type,
+                direction="increase",
+                component="manual",
+                amount=own_amount,
+                currency=data.currency,
+            )
         )
-    )
+    if data.shared:
+        add_shared_debt(session, event, data.currency, data.shared)
 
 
 def create_manual_event(session: Session, user_id: int, data: ManualEventCreate) -> EventResponse:
@@ -537,6 +699,8 @@ def update_manual_event(
         raise EventStateError("specialized_event_locked", "Specialized events must be reversed")
     if event.reconciliation_status == "reconciled":
         raise EventStateError("reconciled_event_locked", "Reconciled events cannot be edited")
+    if _shared_loan(session, event) is not None:
+        raise EventStateError("shared_event_locked", "Shared expenses cannot be edited")
     merged = _manual_payload(session, event, data)
     before = event_snapshot(session, event)
     accounts, results, _, _ = event_postings(session, event.id)
@@ -568,6 +732,9 @@ def delete_manual_event(session: Session, user_id: int, event_id: int) -> None:
             "event_requires_reversal", "This event can only be corrected by reversal"
         )
     before = event_snapshot(session, event)
+    shared_loan = _shared_loan(session, event)
+    if shared_loan is not None:
+        _set_shared_debt_active(session, shared_loan, False)
     now = datetime.now(timezone.utc)
     event.deleted_at = now
     event.updated_at = now
@@ -587,6 +754,9 @@ def restore_manual_event(session: Session, user_id: int, event_id: int) -> Event
     if event.kind not in _MANUAL_KINDS or event.reconciliation_status == "reconciled":
         raise EventStateError("event_cannot_restore", "Event cannot be restored")
     before = event_snapshot(session, event)
+    shared_loan = _shared_loan(session, event)
+    if shared_loan is not None:
+        _set_shared_debt_active(session, shared_loan, True)
     event.deleted_at = None
     event.updated_at = datetime.now(timezone.utc)
     session.add(event)
@@ -660,6 +830,18 @@ def _inverse_event(
             "Event already has an active correction",
         )
     accounts, results, cards, loans = event_postings(session, original.id)
+    if original.kind == "opening_debt" and any(
+        session.get(LoanObligation, item.loan_id).status != "cancelled" for item in loans
+    ):
+        raise EventStateError("opening_debt_locked", "Cancel the obligation to undo this event")
+    corrected = (
+        session.get(FinancialEvent, original.original_event_id)
+        if original.original_event_id is not None
+        else None
+    )
+    if corrected is not None and _shared_loan(session, corrected) is not None:
+        raise EventStateError("shared_event_locked", "Record the shared expense again instead")
+    shared_loan = _shared_loan(session, original)
     schedule_revision = session.exec(
         select(LoanScheduleRevision).where(
             LoanScheduleRevision.user_id == user_id,
@@ -693,6 +875,8 @@ def _inverse_event(
     )
     session.add(reversal)
     try:
+        if shared_loan is not None:
+            _set_shared_debt_active(session, shared_loan, False)
         session.flush()
         for item in accounts:
             session.add(
@@ -856,8 +1040,11 @@ def _event_filter_conditions(
     loans_only: bool,
     reconciled: bool | None,
     include_deleted: bool,
+    q: str | None = None,
 ):
     conditions = [FinancialEvent.user_id == user_id]
+    if q:
+        conditions.append(FinancialEvent.description.icontains(q, autoescape=True))
     if not include_deleted:
         conditions.append(FinancialEvent.deleted_at.is_(None))
     if from_date:
@@ -966,6 +1153,7 @@ def list_events(
     include_deleted: bool,
     limit: int,
     loans_only: bool = False,
+    q: str | None = None,
     cursor: str | None,
 ) -> EventListResponse:
     filters = {
@@ -981,6 +1169,7 @@ def list_events(
         "loans_only": loans_only,
         "reconciled": reconciled,
         "include_deleted": include_deleted,
+        "q": q,
     }
     conditions = _event_filter_conditions(
         user_id,
@@ -996,6 +1185,7 @@ def list_events(
         loans_only=loans_only,
         reconciled=reconciled,
         include_deleted=include_deleted,
+        q=q,
     )
     if cursor:
         position = decode_cursor(

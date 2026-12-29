@@ -21,6 +21,7 @@ import {
   reformatMoneyInput,
 } from '../transactions/money';
 import { CardPaymentDialog } from './CardPaymentDialog';
+import { OpeningDebtDialog } from './OpeningDebtDialog';
 import {
   formatShortDate,
   isPositiveAmount,
@@ -262,6 +263,7 @@ export function CardsPanel({
     card: FinancialCard;
     book: CardCurrencyBook;
   } | null>(null);
+  const [debtTarget, setDebtTarget] = useState<typeof payTarget>(null);
   const aliasRef = useRef<HTMLInputElement>(null);
 
   const activeInstitutions = useMemo(
@@ -720,6 +722,10 @@ export function CardsPanel({
       setManagedCardId(null);
       setPayTarget({ card, book });
     },
+    onAddDebt: (book) => {
+      setManagedCardId(null);
+      setDebtTarget({ card, book });
+    },
   });
   const payCycles = activePay
     ? (() => {
@@ -747,6 +753,7 @@ export function CardsPanel({
           today={today}
           onManage={() => toggleManagement(card.id)}
           onPay={(book) => setPayTarget({ card, book })}
+          onAddDebt={(book) => setDebtTarget({ card, book })}
           onRetry={(book) => retryReading(card, book)}
         />
       ) : (
@@ -847,6 +854,21 @@ export function CardsPanel({
             </button>
           </DialogActions>
         </DialogShell>
+      )}
+
+      {debtTarget && (
+        <OpeningDebtDialog
+          token={token}
+          card={debtTarget.card}
+          book={debtTarget.book}
+          onClose={() => setDebtTarget(null)}
+          onUnauthorized={logout}
+          onSaved={() => {
+            setDebtTarget(null);
+            setSuccess('Deuda anotada. No cuenta como gasto.');
+            void reload(false);
+          }}
+        />
       )}
 
       {activePay && (
@@ -1116,6 +1138,7 @@ type CardItemProps = {
   onCancelCycle: () => void;
   onSubmitCycle: (event: React.FormEvent) => void;
   onPayBook: (book: CardCurrencyBook) => void;
+  onAddDebt: (book: CardCurrencyBook) => void;
 };
 
 /** "Visa terminada en 4242"; the digits only when the user gave them. */
@@ -1157,6 +1180,7 @@ function CreditCardRow({
   today,
   onManage,
   onPay,
+  onAddDebt,
   onRetry,
 }: {
   card: FinancialCard;
@@ -1165,6 +1189,7 @@ function CreditCardRow({
   today: string;
   onManage: () => void;
   onPay: (book: CardCurrencyBook) => void;
+  onAddDebt: (book: CardCurrencyBook) => void;
   onRetry: (book: CardCurrencyBook) => void;
 }) {
   const creditBooks = books.filter(
@@ -1206,6 +1231,7 @@ function CreditCardRow({
             reading={readings[book.id]}
             today={today}
             onPay={() => onPay(book)}
+            onAddDebt={() => onAddDebt(book)}
             onRetry={() => onRetry(book)}
           />
         ))
@@ -1220,6 +1246,7 @@ function BookSummary({
   reading,
   today,
   onPay,
+  onAddDebt,
   onRetry,
 }: {
   title: string;
@@ -1227,6 +1254,7 @@ function BookSummary({
   reading: BookReading | 'error' | undefined;
   today: string;
   onPay: () => void;
+  onAddDebt: () => void;
   onRetry: () => void;
 }) {
   const currency = book.currency;
@@ -1261,6 +1289,7 @@ function BookSummary({
   const overLimit = available.startsWith('-');
   const openCycle = reading.cycles.find((cycle) => cycle.status === 'open');
   const billed = reading.billed;
+  const owes = billed !== null || isPositiveAmount(used);
   const overdue = billed !== null && billed.cycle.due_on < today;
   // The bill can be smaller than the debt: later purchases wait for the next one.
   const billedPart =
@@ -1291,15 +1320,13 @@ function BookSummary({
       <p className="flex-none whitespace-nowrap font-semibold tabular-nums text-foreground sm:text-lg">
         {isPositiveAmount(used) ? `Debes ${formatMoney(used, currency)}` : 'No debes nada'}
       </p>
-      {(billed || isPositiveAmount(used)) && (
-        <button
-          type="button"
-          onClick={onPay}
-          className={`max-sm:order-last max-sm:basis-full ${BUTTON_ROW}`}
-        >
-          {billed ? 'Pagar' : 'Pagar antes'}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={owes ? onPay : onAddDebt}
+        className={`max-sm:order-last max-sm:basis-full ${BUTTON_ROW}`}
+      >
+        {billed ? 'Pagar' : owes ? 'Pagar antes' : 'Anotar lo que debo'}
+      </button>
       <div
         className="h-2 basis-full overflow-hidden rounded-full bg-muted"
         role="meter"
@@ -1464,6 +1491,9 @@ function BookItem(props: CardItemProps & { book: CardCurrencyBook }) {
               <dd className="mt-0.5 font-bold text-foreground">Día {book.due_day}</dd>
             </div>
           </dl>
+          <SmallButton className="mr-1.5 mt-3" onClick={() => props.onAddDebt(book)}>
+            Anotar deuda anterior
+          </SmallButton>
           <SmallButton
             className="mt-3"
             disabled={props.loadingBookId === book.id}

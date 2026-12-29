@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type {
+  CardCurrencyBook,
   FinancialAccount,
   FinancialCard,
   FinancialInstitution,
@@ -11,7 +12,7 @@ import {
   restoreInstitution,
   updateAccount,
 } from '../banks/banksApi';
-import { createCard, createCurrencyBook } from '../cards/cardsApi';
+import { createCard, createCardOpeningDebt, createCurrencyBook } from '../cards/cardsApi';
 import { button, byLabel, change, click, flush, render } from '../test/dom';
 import { AddProductDialog } from './AddProductDialog';
 import type { AddStep } from './ProductChoices';
@@ -23,7 +24,11 @@ vi.mock('../banks/banksApi', () => ({
   restoreInstitution: vi.fn(),
   updateAccount: vi.fn(),
 }));
-vi.mock('../cards/cardsApi', () => ({ createCard: vi.fn(), createCurrencyBook: vi.fn() }));
+vi.mock('../cards/cardsApi', () => ({
+  createCard: vi.fn(),
+  createCardOpeningDebt: vi.fn(),
+  createCurrencyBook: vi.fn(),
+}));
 
 const stamps = { created_at: '', updated_at: '' };
 const bank = (id: number, name: string, archived = false): FinancialInstitution => ({
@@ -90,6 +95,7 @@ beforeEach(() => {
   vi.mocked(createInstitution).mockImplementation(async (_token, data) => bank(50, data.name));
   vi.mocked(createAccount).mockResolvedValue(account(1, 'x', 50));
   vi.mocked(createCard).mockResolvedValue({ id: 9 } as FinancialCard);
+  vi.mocked(createCurrencyBook).mockResolvedValue({ id: 30 } as CardCurrencyBook);
 });
 
 afterEach(() => {
@@ -185,6 +191,35 @@ test('retrying after a failed limit does not create the card twice', async () =>
     due_day: 10,
   });
   expect(onSaved).toHaveBeenCalledWith({ kind: 'card', institutionId: 7 });
+});
+
+test('what the card already owes is saved once, after its limit', async () => {
+  vi.mocked(createCardOpeningDebt).mockRejectedValueOnce({
+    status: null,
+    code: 'network_error',
+    message: 'Sin conexión.',
+  });
+  const container = await open('card', { institutions: [bank(7, 'Banco de Chile')] });
+  await click(button(container, 'Banco de Chile'));
+  await change(byLabel(container, '¿Cuánto cupo tiene?'), '800000');
+  await change(byLabel(container, '¿Cuánto debes hoy?'), '240000');
+  await change(byLabel(container, '¿Qué día cierra?'), '28');
+  await change(byLabel(container, '¿Qué día se paga?'), '10');
+  await save(container, 'Guardar tarjeta');
+  expect(alert(container)).toBe(
+    'La tarjeta quedó guardada, pero falta anotar lo que debes. Sin conexión.',
+  );
+  await save(container, 'Guardar tarjeta');
+  expect(createCard).toHaveBeenCalledTimes(1);
+  expect(createCurrencyBook).toHaveBeenCalledTimes(1);
+  const [first, second] = vi.mocked(createCardOpeningDebt).mock.calls;
+  expect(second).toEqual([
+    'token',
+    9,
+    expect.objectContaining({ card_currency_book_id: 30, amount: '240000' }),
+  ]);
+  expect(second[2].idempotency_key).toBe(first[2].idempotency_key);
+  expect(onSaved).toHaveBeenCalledTimes(1);
 });
 
 test('a debit card uses the only account of its bank, or asks for the account first', async () => {
