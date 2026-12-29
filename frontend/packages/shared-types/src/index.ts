@@ -822,6 +822,81 @@ export type EmailVerificationResendResponse = {
   email_sent: boolean;
 };
 
+export type GoalStatus = 'active' | 'achieved' | 'archived';
+export type GoalPace = 'on_track' | 'behind' | 'overdue';
+export type GoalContributionKind = 'deposit' | 'withdrawal';
+
+export type Goal = {
+  id: number;
+  name: string;
+  target_amount: string;
+  currency: CurrencyCode;
+  target_on: string | null;
+  /** Where the savings are kept, when they have an account of their own. */
+  account_id: number | null;
+  status: GoalStatus;
+  saved_amount: string;
+  remaining_amount: string;
+  has_contributions: boolean;
+  /** Only for goals with a date that are still in progress. */
+  monthly_amount: string | null;
+  expected_amount: string | null;
+  pace: GoalPace | null;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type GoalListResponse = {
+  items: Goal[];
+  /** Goals that are not archived. */
+  totals: { currency: CurrencyCode; saved_amount: string; target_amount: string }[];
+};
+
+export type GoalCreate = {
+  name: string;
+  target_amount: string;
+  currency: CurrencyCode;
+  target_on?: string | null;
+  account_id?: number | null;
+};
+
+export type GoalUpdate = Partial<GoalCreate>;
+
+export type GoalContribution = {
+  id: number;
+  goal_id: number;
+  kind: GoalContributionKind;
+  amount: string;
+  occurred_on: string;
+  note: string | null;
+  /** Set, with both accounts, when the money moved between accounts. */
+  event_id: number | null;
+  from_account_id: number | null;
+  to_account_id: number | null;
+  created_at: string;
+};
+
+export type GoalContributionCreate = {
+  kind: GoalContributionKind;
+  amount: string;
+  occurred_on: string;
+  note?: string;
+  /** The other account: where a deposit comes from or where a withdrawal goes. */
+  account_id?: number;
+  idempotency_key: string;
+};
+
+export type GoalContributionListResponse = {
+  items: GoalContribution[];
+  has_more: boolean;
+};
+
+export type GoalContributionResult = {
+  contribution: GoalContribution;
+  goal: Goal;
+};
+
 export type SubscriptionFrequency = 'weekly' | 'monthly' | 'yearly';
 export type SubscriptionStatus = 'active' | 'paused' | 'cancelled';
 export type RenewalStatus = 'pending' | 'paid' | 'skipped';

@@ -7,6 +7,7 @@ from sqlmodel import SQLModel
 from app.database import models  # noqa: F401
 from app.modules.banks import models as banks_models  # noqa: F401
 from app.modules.cards import models as cards_models  # noqa: F401
+from app.modules.goals import models as goals_models  # noqa: F401
 from app.modules.loans import models as loans_models  # noqa: F401
 from app.modules.settings import models as settings_models  # noqa: F401
 from app.modules.subscriptions import models as subscriptions_models  # noqa: F401

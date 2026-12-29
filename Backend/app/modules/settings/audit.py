@@ -99,6 +99,15 @@ _AUDITABLE_FIELDS = {
         "currency",
         "reimbursed_amount",
     },
+    "financial_goal": {
+        "name",
+        "target_amount",
+        "currency",
+        "target_on",
+        "account_id",
+        "archived_at",
+    },
+    "goal_contribution": {"goal_id", "kind", "amount", "occurred_on", "note", "event_id"},
     "financial_event": {
         "kind",
         "occurred_on",

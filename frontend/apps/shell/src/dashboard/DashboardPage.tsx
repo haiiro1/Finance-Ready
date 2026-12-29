@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { FinancialDashboard, ProjectionReport } from '@finance-ready/shared-types';
+import type { FinancialDashboard, Goal, ProjectionReport } from '@finance-ready/shared-types';
 import { useAuth } from '../auth/useAuth';
 import { formatShortDate } from '../cards/cardReadings';
+import { goalNews } from '../goals/goalText';
+import { listGoals } from '../goals/goalsApi';
+import { PaceBar } from '../goals/PaceBar';
 import { getProjections } from '../reportes/reportsApi';
 import { usePageTitle } from '../seo/usePageTitle';
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TEXT, PAGE } from '../shell/classes';
@@ -20,6 +23,7 @@ import {
 } from './summary';
 
 const VISIBLE_ROWS = 6;
+const VISIBLE_GOALS = 3;
 const SOURCE_NAMES: Record<string, string> = {
   loans: 'las deudas',
   cards: 'las tarjetas',
@@ -148,6 +152,7 @@ function DashboardWorkspace({ token }: { token: string }) {
       </nav>
 
       <Upcoming report={report} failed={reportFailed} onRetry={retryReport} />
+      <NextGoals token={token} />
     </div>
   );
 }
@@ -302,6 +307,65 @@ function Upcoming({
             </div>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+/** The goals closest to their date. Without goals, or if they fail, Inicio stays as it is. */
+function NextGoals({ token }: { token: string }) {
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const tokenRef = useRef(token);
+  useEffect(() => {
+    let active = true;
+    listGoals(tokenRef.current)
+      .then((response) => {
+        if (active) setGoals(response.items.filter((goal) => goal.status === 'active'));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!goals.length) return null;
+  return (
+    <section
+      aria-labelledby="inicio-metas"
+      className="rounded-2xl bg-card px-5 pb-2 pt-5 sm:px-8 sm:pt-6"
+    >
+      <h2 id="inicio-metas" className="pb-4 text-xl font-semibold sm:text-2xl">
+        Tus metas
+      </h2>
+      <ul className="divide-y border-t">
+        {goals.slice(0, VISIBLE_GOALS).map((goal) => (
+          <li key={goal.id}>
+            <Link
+              to={`/metas?meta=${goal.id}`}
+              className="group flex flex-col gap-2.5 rounded-sm py-4 text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <span className="font-semibold wrap-anywhere underline-offset-2 group-hover:underline sm:text-[17px]">
+                  {goal.name}
+                </span>
+                <span className="whitespace-nowrap text-[15px] tabular-nums text-muted-foreground">
+                  <strong className="font-semibold text-foreground">
+                    {formatMoney(goal.saved_amount, goal.currency)}
+                  </strong>{' '}
+                  de {formatMoney(goal.target_amount, goal.currency)}
+                </span>
+              </span>
+              <PaceBar goal={goal} />
+              <span className="text-[15px] text-muted-foreground">{goalNews(goal).text}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {goals.length > VISIBLE_GOALS && (
+        <div className="border-t py-3">
+          <Link to="/metas" className={`${BUTTON_TEXT} inline-flex items-center`}>
+            Ver todas las metas
+          </Link>
+        </div>
       )}
     </section>
   );

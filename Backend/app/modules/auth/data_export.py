@@ -8,6 +8,7 @@ from sqlmodel import Session, SQLModel, select
 from app.database.models import User
 from app.modules.banks.models import FinancialAccount, FinancialInstitution
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook, FinancialCard
+from app.modules.goals.models import FinancialGoal, GoalContribution
 from app.modules.loans.models import (
     FinancialCounterparty,
     LoanInstallment,
@@ -322,6 +323,26 @@ _DOMAIN_COLLECTIONS: dict[
         "reimbursements": (
             SubscriptionReimbursement,
             ("id", "responsibility_id", "event_id", "amount", "created_at"),
+        ),
+    },
+    "goals": {
+        "goals": (
+            FinancialGoal,
+            (
+                "id",
+                "name",
+                "target_amount",
+                "currency",
+                "target_on",
+                "account_id",
+                "created_at",
+                "updated_at",
+                "archived_at",
+            ),
+        ),
+        "contributions": (
+            GoalContribution,
+            ("id", "goal_id", "kind", "amount", "occurred_on", "note", "event_id", "created_at"),
         ),
     },
 }

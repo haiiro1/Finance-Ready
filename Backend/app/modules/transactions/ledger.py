@@ -11,6 +11,7 @@ from sqlmodel import Session, select
 from app.modules.banks.cursor import decode_cursor, encode_cursor
 from app.modules.banks.models import FinancialAccount
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook
+from app.modules.goals.models import GoalContribution
 from app.modules.loans import service as loans_service
 from app.modules.loans.models import (
     FinancialCounterparty,
@@ -520,6 +521,14 @@ def _shared_loan(session: Session, event: FinancialEvent) -> LoanObligation | No
     ).first()
 
 
+def _reject_goal_event(session: Session, event: FinancialEvent) -> None:
+    """A goal's transfer changes only from the goal, so both always agree."""
+    if session.exec(
+        select(GoalContribution.id).where(GoalContribution.event_id == event.id)
+    ).first():
+        raise EventStateError("goal_event_locked", "Correct this transfer from its goal")
+
+
 def _set_shared_debt_active(session: Session, loan: LoanObligation, active: bool) -> None:
     """The debt lives and dies with the expense that created it."""
     if not active and (
@@ -701,6 +710,7 @@ def update_manual_event(
         raise EventStateError("reconciled_event_locked", "Reconciled events cannot be edited")
     if _shared_loan(session, event) is not None:
         raise EventStateError("shared_event_locked", "Shared expenses cannot be edited")
+    _reject_goal_event(session, event)
     merged = _manual_payload(session, event, data)
     before = event_snapshot(session, event)
     accounts, results, _, _ = event_postings(session, event.id)
@@ -731,6 +741,7 @@ def delete_manual_event(session: Session, user_id: int, event_id: int) -> None:
         raise EventStateError(
             "event_requires_reversal", "This event can only be corrected by reversal"
         )
+    _reject_goal_event(session, event)
     before = event_snapshot(session, event)
     shared_loan = _shared_loan(session, event)
     if shared_loan is not None:
@@ -829,6 +840,7 @@ def _inverse_event(
             "event_already_corrected",
             "Event already has an active correction",
         )
+    _reject_goal_event(session, original)
     accounts, results, cards, loans = event_postings(session, original.id)
     if original.kind == "opening_debt" and any(
         session.get(LoanObligation, item.loan_id).status != "cancelled" for item in loans

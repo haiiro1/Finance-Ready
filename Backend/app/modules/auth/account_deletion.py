@@ -16,6 +16,7 @@ from app.database.models import (
 from app.modules.auth import avatars
 from app.modules.banks.models import FinancialAccount, FinancialInstitution
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook, FinancialCard
+from app.modules.goals.models import FinancialGoal, GoalContribution
 from app.modules.loans.models import (
     FinancialCounterparty,
     LoanInstallment,
@@ -45,6 +46,8 @@ logger = logging.getLogger(__name__)
 ACCOUNT_DELETION_GRACE_DAYS = 14
 
 _USER_OWNED_DELETE_ORDER = (
+    GoalContribution,
+    FinancialGoal,
     SubscriptionReimbursement,
     SubscriptionResponsibility,
     SubscriptionShare,

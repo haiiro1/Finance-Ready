@@ -42,18 +42,23 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def enforce(key: str, limit: int, window_seconds: int) -> None:
+    """Responde 429 si `key` superó `limit` peticiones en la ventana."""
+    if not settings.rate_limit_enabled:
+        return
+    retry_after = limiter.hit(key, limit, window_seconds)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados intentos. Intenta nuevamente en unos minutos.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 def rate_limit(scope: str, limit: int, window_seconds: int):
     """Dependencia FastAPI: limita `limit` peticiones por IP cada `window_seconds`."""
 
     def dependency(request: Request) -> None:
-        if not settings.rate_limit_enabled:
-            return
-        retry_after = limiter.hit(f"{scope}:{_client_ip(request)}", limit, window_seconds)
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos. Intenta nuevamente en unos minutos.",
-                headers={"Retry-After": str(retry_after)},
-            )
+        enforce(f"{scope}:{_client_ip(request)}", limit, window_seconds)
 
     return dependency

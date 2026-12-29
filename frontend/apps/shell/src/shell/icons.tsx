@@ -120,6 +120,15 @@ export function RepeatIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+export function FlagIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <NavSvg {...props}>
+      <path d="M5 22V3" />
+      <path d="M5 4h14l-3.5 5L19 14H5" />
+    </NavSvg>
+  );
+}
+
 export function ChartIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <NavSvg {...props}>
