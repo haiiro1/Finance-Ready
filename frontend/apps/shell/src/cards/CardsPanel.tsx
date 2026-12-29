@@ -31,6 +31,7 @@ import {
   sumAmounts,
   type BookReading,
 } from './cardReadings';
+import { currentOpenCycle } from './creditBooks';
 import { useFinancialToday } from '../settings/financialToday';
 import {
   archiveCard,
@@ -1288,7 +1289,7 @@ function BookSummary({
   const used = reading.obligation;
   const available = subtractAmounts(limit, used);
   const overLimit = available.startsWith('-');
-  const openCycle = reading.cycles.find((cycle) => cycle.status === 'open');
+  const openCycle = currentOpenCycle(reading.cycles);
   const billed = reading.billed;
   const owes = billed !== null || isPositiveAmount(used);
   const overdue = billed !== null && billed.cycle.due_on < today;
