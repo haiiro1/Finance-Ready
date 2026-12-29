@@ -4,6 +4,7 @@ import type {
   FinancialCategoryListResponse,
   FinancialCategoryUpdateRequest,
 } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export type CategoriesApiError = {
@@ -118,7 +119,7 @@ export async function listFinancialCategories(
 
   let response: Response;
   try {
-    response = await fetch(url, { headers: authHeader(token) });
+    response = await cachedFetch(url, { headers: authHeader(token) });
   } catch {
     throw networkError;
   }
@@ -133,7 +134,7 @@ export async function createFinancialCategory(
 ): Promise<FinancialCategory> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}/transactions/categories`, {
+    response = await cachedFetch(`${appConfig.apiUrl}/transactions/categories`, {
       method: 'POST',
       headers: { ...authHeader(token), 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -153,7 +154,7 @@ export async function updateFinancialCategory(
 ): Promise<FinancialCategory> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}/transactions/categories/${id}`, {
+    response = await cachedFetch(`${appConfig.apiUrl}/transactions/categories/${id}`, {
       method: 'PATCH',
       headers: { ...authHeader(token), 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -169,7 +170,7 @@ export async function updateFinancialCategory(
 export async function deleteFinancialCategory(token: string, id: number): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}/transactions/categories/${id}`, {
+    response = await cachedFetch(`${appConfig.apiUrl}/transactions/categories/${id}`, {
       method: 'DELETE',
       headers: authHeader(token),
     });
@@ -187,7 +188,7 @@ export async function restoreFinancialCategory(
 ): Promise<FinancialCategory> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}/transactions/categories/${id}/restore`, {
+    response = await cachedFetch(`${appConfig.apiUrl}/transactions/categories/${id}/restore`, {
       method: 'POST',
       headers: authHeader(token),
     });

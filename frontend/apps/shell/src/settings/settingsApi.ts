@@ -1,4 +1,5 @@
 import type { FinancialPreferences, FinancialPreferencesUpdate } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export type SettingsApiError = {
@@ -42,7 +43,7 @@ async function request(
 ): Promise<FinancialPreferences> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}/settings/financial`, {
+    response = await cachedFetch(`${appConfig.apiUrl}/settings/financial`, {
       method: data ? 'PATCH' : 'GET',
       signal,
       cache: 'no-store',

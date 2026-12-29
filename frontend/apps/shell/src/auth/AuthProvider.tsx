@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthResponse, AuthUser } from '@finance-ready/shared-types';
+import { clearApiCache, setCacheOwner } from '../apiCache';
 import { AuthContext } from './authContext';
 import {
   login as apiLogin,
@@ -40,6 +41,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearSession = useCallback(() => {
     sessionGenerationRef.current += 1;
+    clearApiCache();
     cancelSessionTimers();
     setShowExpirationWarning(false);
     setIsExpired(false);
@@ -50,6 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const expireSession = useCallback(() => {
     sessionGenerationRef.current += 1;
     authStorage.markLoggedOut();
+    clearApiCache();
     cancelSessionTimers();
     setShowExpirationWarning(false);
     setIsExpired(true);
@@ -87,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       lastRefreshAtRef.current = Date.now();
       authStorage.clearLogoutMarker();
+      setCacheOwner(response.user.id);
       setIsExpired(false);
       setToken(response.access_token);
       setUser(response.user);

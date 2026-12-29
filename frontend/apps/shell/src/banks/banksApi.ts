@@ -11,6 +11,7 @@ import type {
   FinancialInstitutionListResponse,
   FinancialInstitutionUpdateRequest,
 } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export type BanksApiError = {
@@ -104,7 +105,7 @@ const networkError: BanksApiError = {
 async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}${path}`, {
+    response = await cachedFetch(`${appConfig.apiUrl}${path}`, {
       ...init,
       headers: {
         ...authHeader(token),
