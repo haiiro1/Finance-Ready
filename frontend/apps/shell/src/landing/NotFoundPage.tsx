@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { usePageTitle } from '../seo/usePageTitle';
+import { Mascot } from '../shell/Mascot';
+import { SiteHeader } from './SiteHeader';
 
 export function NotFoundPage() {
   usePageTitle('Página no encontrada', { noindex: true });
@@ -8,42 +10,26 @@ export function NotFoundPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="flex items-center border-b border-border px-6 py-4">
-        <Link to="/" aria-label="Finance Ready — inicio" className="flex items-center gap-2">
-          <img
-            src="/logo.webp"
-            width={28}
-            height={28}
-            alt=""
-            aria-hidden="true"
-            className="h-7 w-auto"
-          />
-          <span className="text-base font-bold tracking-tight">Finance Ready</span>
-        </Link>
-      </header>
-
+      <SiteHeader />
       <main
         id="main-content"
-        className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-6 py-16 text-center"
+        className="mx-auto flex w-full max-w-160 flex-1 flex-col items-start justify-center gap-6 px-5 py-16 sm:px-8"
       >
-        <p className="text-sm font-bold uppercase tracking-widest text-teal-700 dark:text-teal-400">
-          Error 404
-        </p>
-        <h1 className="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">
-          No encontramos esta página
-        </h1>
-        <p className="mt-4 text-base text-muted-foreground">
-          Puede que el enlace esté roto o que la página se haya movido. Revisa la dirección o vuelve
-          a un lugar conocido.
-        </p>
-        <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <Link
-            to={isAuthenticated ? '/dashboard' : '/'}
-            className="inline-flex h-11 items-center rounded-lg bg-primary px-6 text-sm font-bold text-primary-foreground hover:opacity-90"
-          >
-            {isAuthenticated ? 'Volver al dashboard' : 'Volver al inicio'}
-          </Link>
+        <Mascot large text="Por aquí no hay nada." />
+        <div className="flex flex-col gap-3">
+          <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">
+            No encontramos esta página
+          </h1>
+          <p className="text-[17px] text-muted-foreground">
+            Puede que el enlace esté roto o que la página se haya movido.
+          </p>
         </div>
+        <Link
+          to={isAuthenticated ? '/dashboard' : '/'}
+          className="inline-flex h-12 items-center rounded-[10px] bg-primary px-6 font-semibold text-primary-foreground no-underline hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          {isAuthenticated ? 'Volver a Inicio' : 'Volver a la portada'}
+        </Link>
       </main>
     </div>
   );
