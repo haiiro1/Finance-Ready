@@ -8,6 +8,7 @@ import type {
   FinancialTransactionSummary,
   ManualFinancialEventUpdateRequest,
 } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export type TransactionsApiError = {
@@ -110,7 +111,7 @@ function parseError(status: number, body: unknown): TransactionsApiError {
 export async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}${path}`, {
+    response = await cachedFetch(`${appConfig.apiUrl}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,

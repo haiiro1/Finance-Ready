@@ -17,6 +17,7 @@ import type {
   FinancialCardListResponse,
   FinancialCardUpdateRequest,
 } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export type CardsApiError = {
@@ -81,7 +82,7 @@ function parseError(status: number, body: unknown): CardsApiError {
 async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}${path}`, {
+    response = await cachedFetch(`${appConfig.apiUrl}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,

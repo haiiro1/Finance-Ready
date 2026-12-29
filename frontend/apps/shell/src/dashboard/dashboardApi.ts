@@ -1,4 +1,5 @@
 import type { FinancialDashboard } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export class DashboardApiError extends Error {
@@ -16,7 +17,7 @@ export async function getDashboard(
 ): Promise<FinancialDashboard> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}/transactions/dashboard`, {
+    response = await cachedFetch(`${appConfig.apiUrl}/transactions/dashboard`, {
       headers: { Authorization: `Bearer ${token}` },
       signal,
       cache: 'no-store',

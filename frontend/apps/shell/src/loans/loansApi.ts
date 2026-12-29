@@ -15,6 +15,7 @@ import type {
   LoanSchedule,
   LoanStatus,
 } from '@finance-ready/shared-types';
+import { cachedFetch } from '../apiCache';
 import { appConfig } from '../config';
 
 export type LoansApiError = {
@@ -85,7 +86,7 @@ function parseError(status: number, body: unknown): LoansApiError {
 async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${appConfig.apiUrl}${path}`, {
+    response = await cachedFetch(`${appConfig.apiUrl}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,

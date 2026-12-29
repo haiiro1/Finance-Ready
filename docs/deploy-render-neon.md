@@ -55,6 +55,18 @@ En Vercel, **Project Settings → Environment Variables**:
 
 Luego haz **Redeploy**: las `VITE_*` se incrustan en el build.
 
+## Monitor para que Render no se duerma
+
+Un servicio externo gratuito visita la API cada 10 minutos, antes de los 15 en que Render la apaga. `/api/v1/health` responde sin abrir la base, así que Neon sigue suspendiéndose y no gasta sus horas.
+
+1. Crea una cuenta en <https://cron-job.org> (gratis, sin tarjeta) y confirma el correo.
+2. **Create cronjob**. Título: `Finance Ready API`. URL: `https://api.finance-ready.cl/api/v1/health`.
+3. Horario: cada 10 minutos. Método: GET, sin cabeceras ni cuerpo.
+4. En las notificaciones, activa el aviso cuando falle y cuando se desactive el job.
+5. Guarda y revisa el historial a los 20 minutos: debe mostrar `200 OK`.
+
+Render da 750 horas gratis al mes por workspace y un servicio encendido todo el mes usa como máximo 744. Alcanza para este solo: con otro servicio gratuito en el mismo workspace se acaban antes de fin de mes y Render los suspende hasta el mes siguiente.
+
 ## Notas del plan gratuito
 
 - **Render free** apaga el servicio tras ~15 minutos sin tráfico; la primera petición después tarda unos 30–60 s en responder.

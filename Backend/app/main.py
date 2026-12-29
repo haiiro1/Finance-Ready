@@ -29,6 +29,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # El navegador recuerda el permiso previo (OPTIONS) y no lo repite en cada visita.
+        max_age=7200,
     )
 
     # Include the main API router
