@@ -14,7 +14,7 @@ import {
 import { createCard, createCurrencyBook } from '../cards/cardsApi';
 import { button, byLabel, change, click, flush, render } from '../test/dom';
 import { AddProductDialog } from './AddProductDialog';
-import type { AddStep } from './AddProductDialog';
+import type { AddStep } from './ProductChoices';
 
 vi.mock('../banks/banksApi', () => ({
   createAccount: vi.fn(),

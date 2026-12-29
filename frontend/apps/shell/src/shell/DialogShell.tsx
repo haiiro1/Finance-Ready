@@ -95,7 +95,7 @@ export function DialogShell({
  */
 export function DialogActions({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky -bottom-5 -mx-5 -mb-5 mt-auto flex flex-col-reverse gap-3 bg-background px-5 pb-5 pt-3 sm:static sm:m-0 sm:flex-row sm:justify-end sm:bg-transparent sm:p-0 sm:only:[&>*]:flex-1">
+    <div className="sticky -bottom-5 -mx-5 -mb-5 mt-auto flex flex-col-reverse gap-3 bg-background px-5 pb-5 pt-3 sm:static sm:m-0 sm:flex-row sm:justify-end sm:bg-transparent sm:p-0 sm:[&>*:only-child]:flex-1">
       {children}
     </div>
   );
