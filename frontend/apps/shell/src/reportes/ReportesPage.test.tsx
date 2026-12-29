@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import type {
   FinancialSummaryGroup,
   ObservedReport,
@@ -8,7 +9,7 @@ import type {
 import { button, click, flush, render } from '../test/dom';
 import { ReportesPage } from './ReportesPage';
 import { getObservedReport, getProjections } from './reportsApi';
-import { presetPeriod } from './reportPeriods';
+import { localToday, presetPeriod } from './reportPeriods';
 
 const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
@@ -139,66 +140,71 @@ const projection: ProjectionReport = {
 };
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-12T12:00:00') });
   vi.mocked(getObservedReport).mockReset();
 });
 afterEach(() => {
+  vi.useRealTimers();
   document.body.innerHTML = '';
 });
 
-test('shows observed totals per currency, comparison and obligations without demo data', async () => {
+beforeEach(() => {
+  vi.mocked(getProjections).mockReset().mockResolvedValue(projection);
+});
+
+test('shows spending by category, the comparison and what is already committed', async () => {
   vi.mocked(getObservedReport).mockResolvedValue(report);
-  const { container } = await render(<ReportesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <ReportesPage />
+    </MemoryRouter>,
+  );
   await flush();
   const text = plain(container.textContent);
   expect(text).not.toMatch(/demo|ejemplo/i);
-  expect(text).toContain('EnCLP');
-  expect(text).toContain('EnUSD');
-  expect(text).toContain('$123.456');
-  expect(text).toContain('$99.000'); // previous period
   expect(text).toContain('Comida');
-  expect(container.querySelector('[role="tablist"]')).toBeNull();
-
-  const panel = container.querySelector('[aria-labelledby="debts-title"]')!;
-  expect(plain(panel.textContent)).toContain('Tienesentuscuentas$1.500.000');
-  expect(plain(panel.textContent)).toContain('$900.000');
-  expect(panel.textContent).toContain('1 cuota atrasada');
-  // A failing block says so; the others still show their data.
-  expect(panel.querySelector('[role="alert"]')?.textContent).toContain('No se pudo cargar');
-
-  vi.mocked(getProjections).mockResolvedValue(projection);
-  expect(getProjections).not.toHaveBeenCalled();
-  const details = container.querySelector('details')!;
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  await flush();
-  const projections = details;
-  expect(projections.textContent).toContain('Solo cuenta lo que registraste');
-  expect(plain(projections.textContent)).toContain('$9.990');
+  expect(text).toContain('$123.456');
+  // 123.456 now against 99.000 over the same days of November.
+  expect(text).toContain(plain('Gastaste $ 24.456 más que a esta altura de noviembre.'));
+  expect(container.querySelector('[aria-label^="Dic: entró"]')).not.toBeNull();
+  expect(text).toContain(plain('Streaming'));
+  expect(text).toContain('$9.990');
+  // A failing source says so; the rest still shows.
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('las tarjetas');
   expect(getProjections).toHaveBeenCalledWith('token', 3);
 });
 
 test('a load error can be retried', async () => {
   vi.mocked(getObservedReport)
     .mockRejectedValueOnce({ status: 500, code: 'x', message: 'x', field: null })
+    .mockRejectedValueOnce({ status: 500, code: 'x', message: 'x', field: null })
     .mockResolvedValue(report);
-  const { container } = await render(<ReportesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <ReportesPage />
+    </MemoryRouter>,
+  );
   await flush();
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     'No se pudo cargar el reporte',
   );
   await click(button(container, 'Reintentar'));
   await flush();
-  expect(plain(container.textContent)).toContain('EnUSD');
+  expect(container.textContent).toContain('Comida');
 });
 
 test('presets request whole calendar periods', async () => {
   vi.mocked(getObservedReport).mockResolvedValue(report);
-  const { container } = await render(<ReportesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <ReportesPage />
+    </MemoryRouter>,
+  );
   await flush();
   await click(button(container, 'Mes anterior'));
   await flush();
   const last = vi.mocked(getObservedReport).mock.calls.at(-1)![1];
-  expect(last.from.endsWith('-01')).toBe(true);
+  expect(last).toEqual(presetPeriod('previous', localToday()));
   expect(presetPeriod('previous', '2026-03-15')).toEqual({ from: '2026-02-01', to: '2026-02-28' });
   expect(presetPeriod('quarter', '2026-01-10')).toEqual({ from: '2025-11-01', to: '2026-01-31' });
   expect(presetPeriod('year', '2026-07-04')).toEqual({ from: '2026-01-01', to: '2026-12-31' });

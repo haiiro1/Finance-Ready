@@ -1,12 +1,11 @@
 import { useRef } from 'react';
 import type { TransactionsApiError } from '../transactions/transactionsApi';
 
-export const INPUT_CLASS =
-  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
-export const SECONDARY_BUTTON =
-  'inline-flex h-10 items-center justify-center rounded-lg border border-input px-3.5 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
-export const PRIMARY_BUTTON =
-  'inline-flex h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
+export {
+  BUTTON_PRIMARY as PRIMARY_BUTTON,
+  BUTTON_SECONDARY as SECONDARY_BUTTON,
+  INPUT as INPUT_CLASS,
+} from '../shell/classes';
 
 export function asApiError(error: unknown): TransactionsApiError {
   if (error !== null && typeof error === 'object' && 'code' in error) {

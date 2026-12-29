@@ -1,6 +1,6 @@
 import { usePageTitle } from '../seo/usePageTitle';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent, ReactNode, SVGProps } from 'react';
+import type { FormEvent, SVGProps } from 'react';
 import type {
   CurrencyCode,
   FinancialAccount,
@@ -15,13 +15,21 @@ import type {
   SubscriptionShareRule,
   SubscriptionSummary,
 } from '@finance-ready/shared-types';
-import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards } from '../cards/cardsApi';
-import { DialogShell } from '../shell/DialogShell';
+import {
+  formatShortDate,
+  isPositiveAmount,
+  subtractAmounts,
+  sumAmounts,
+} from '../cards/cardReadings';
+import { BUTTON_PRIMARY, BUTTON_ROW, BUTTON_TEXT, PAGE } from '../shell/classes';
+import { DialogActions, DialogShell } from '../shell/DialogShell';
+import { FormField } from '../shell/FormField';
+import { PageHeader } from '../shell/PageHeader';
+import { RowList, SectionCard } from '../shell/SectionCard';
 import { Avatar, ChoiceChips, FormSection } from './formParts';
-import { CostOverview, UpcomingCharges } from './SubscriptionOverview';
 import { SharedPaymentsPanel, ShareOnCreate, ShareRuleSection } from './SharedPayments';
 import type { NewShare } from './SharedPayments';
 import {
@@ -60,15 +68,6 @@ import {
   useIdempotencyKey,
 } from './subscriptionUi';
 
-type Filter = 'active' | 'paused' | 'cancelled' | 'all';
-
-const FILTERS: Array<{ value: Filter; label: string }> = [
-  { value: 'active', label: 'Activas' },
-  { value: 'paused', label: 'Pausadas' },
-  { value: 'cancelled', label: 'Canceladas' },
-  { value: 'all', label: 'Todas' },
-];
-
 const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
 
 type References = {
@@ -78,7 +77,7 @@ type References = {
 };
 
 type ListState = {
-  key: string;
+  key: number;
   items: Subscription[];
   nextCursor: string | null;
   error: string | null;
@@ -98,10 +97,11 @@ function instrumentLabel(subscription: Subscription, references: References | nu
   return 'Sin medio de pago';
 }
 
+const SECTION = 'rounded-2xl bg-card px-5 pb-1 pt-4 sm:px-8 sm:pb-2 sm:pt-6';
+
 export function SuscripcionesPage() {
   usePageTitle('Suscripciones', { noindex: true });
   const { token, logout } = useAuth();
-  const [filter, setFilter] = useState<Filter>('active');
   const [reload, setReload] = useState(0);
   const [list, setList] = useState<ListState | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -109,40 +109,44 @@ export function SuscripcionesPage() {
   const [referencesError, setReferencesError] = useState(false);
   const [referencesAttempt, setReferencesAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
-  // Kept apart from the list so the dialog stays open when a change moves it out of the filter.
-  const [selected, setSelected] = useState<Subscription | null>(null);
+  // Kept apart from the list so the dialog stays open when a change moves it to another section.
+  const [selected, setSelected] = useState<{
+    subscription: Subscription;
+    view: 'detail' | 'edit';
+  } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [resuming, setResuming] = useState<number | null>(null);
+  const [showShared, setShowShared] = useState(false);
   // Paying a renewal can create new responsibilities; the shared panel reloads when this changes.
   const [sharedVersion, setSharedVersion] = useState('initial');
   const [summary, setSummary] = useState<SubscriptionSummary | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
-  const requestKey = `${filter}:${reload}`;
-  const loading = list?.key !== requestKey;
+  const loading = list?.key !== reload;
 
   useEffect(() => {
     if (!token) return;
     let active = true;
-    const key = `${filter}:${reload}`;
-    listSubscriptions(token, {
-      status: filter === 'all' ? undefined : filter,
-      include_archived: filter === 'all',
-      limit: 100,
-    })
+    listSubscriptions(token, { include_archived: true, limit: 100 })
       .then((response) => {
         if (active) {
-          setList({ key, items: response.items, nextCursor: response.next_cursor, error: null });
+          setList({
+            key: reload,
+            items: response.items,
+            nextCursor: response.next_cursor,
+            error: null,
+          });
         }
       })
       .catch((caught: unknown) => {
         if (!active) return;
         const error = asApiError(caught);
         if (error.status === 401) return logout();
-        setList({ key, items: [], nextCursor: null, error: errorMessage(error) });
+        setList({ key: reload, items: [], nextCursor: null, error: errorMessage(error) });
       });
     return () => {
       active = false;
     };
-  }, [token, filter, reload, logout]);
+  }, [token, reload, logout]);
 
   useEffect(() => {
     if (!token) return;
@@ -167,9 +171,7 @@ export function SuscripcionesPage() {
     };
   }, [token, referencesAttempt, logout]);
 
-  const items = loading ? [] : (list?.items ?? []);
-
-  // The summary is a side panel: if it fails the list still works, so it just stays hidden.
+  // Without the summary the list still works; only the sentence with totals is missing.
   useEffect(() => {
     if (!token) return;
     let active = true;
@@ -185,18 +187,39 @@ export function SuscripcionesPage() {
     };
   }, [token, reload, sharedVersion, logout]);
 
+  const items = loading ? [] : (list?.items ?? []);
+  const activeItems = items
+    .filter((item) => item.status === 'active' && !item.archived_at)
+    .sort((a, b) => (a.next_renewal_on ?? '9').localeCompare(b.next_renewal_on ?? '9'));
+  const pausedItems = items.filter((item) => item.status === 'paused' && !item.archived_at);
+  const oldItems = items.filter((item) => item.status === 'cancelled' || item.archived_at);
+  const owesMe = summary?.items.some((item) => isPositiveAmount(item.owed_to_me)) ?? false;
+
   const replaceItem = (updated: Subscription) => {
-    setList((current) => {
-      if (!current) return current;
-      const hidden =
-        filter !== 'all' && (Boolean(updated.archived_at) || updated.status !== filter);
-      return {
-        ...current,
-        items: hidden
-          ? current.items.filter((item) => item.id !== updated.id)
-          : current.items.map((item) => (item.id === updated.id ? updated : item)),
-      };
-    });
+    setList((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items.map((item) => (item.id === updated.id ? updated : item)),
+          }
+        : current,
+    );
+    setSharedVersion(updated.updated_at);
+  };
+
+  const resume = async (subscription: Subscription) => {
+    if (!token) return;
+    setResuming(subscription.id);
+    try {
+      replaceItem(await changeSubscriptionStatus(token, subscription.id, 'resume'));
+      setFeedback(`Reanudaste ${subscription.name}.`);
+    } catch (caught) {
+      const error = asApiError(caught);
+      if (error.status === 401) return logout();
+      setFeedback(errorMessage(error));
+    } finally {
+      setResuming(null);
+    }
   };
 
   const loadMore = async () => {
@@ -204,8 +227,7 @@ export function SuscripcionesPage() {
     setLoadingMore(true);
     try {
       const response = await listSubscriptions(token, {
-        status: filter === 'all' ? undefined : filter,
-        include_archived: filter === 'all',
+        include_archived: true,
         limit: 100,
         cursor: list.nextCursor,
       });
@@ -227,27 +249,37 @@ export function SuscripcionesPage() {
     }
   };
 
+  const row = (item: Subscription) => (
+    <SubscriptionRow
+      key={item.id}
+      subscription={item}
+      references={references}
+      summary={summary}
+      resuming={resuming === item.id}
+      onOpen={(view) => setSelected({ subscription: item, view })}
+      onResume={() => resume(item)}
+    />
+  );
+
   return (
-    <div className="flex flex-col gap-6 pb-20 sm:pb-0">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-foreground">Suscripciones</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Lo que pagas cada semana, mes o año. Un cobro llega a Movimientos solo cuando lo
-            registras.
-          </p>
-        </div>
-        {/* Fixed at the bottom on mobile, like Finanzas, so adding stays one tap away. */}
-        <button
-          ref={createTriggerRef}
-          type="button"
-          onClick={() => setCreating(true)}
-          disabled={!references}
-          className="fixed inset-x-4 bottom-4 z-30 flex h-12 items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:static sm:h-10 sm:shrink-0 sm:shadow-none"
-        >
-          Nueva suscripción
-        </button>
-      </div>
+    <div className={PAGE}>
+      <PageHeader
+        title="Suscripciones"
+        subtitle={<CostSentence summary={summary} />}
+        says={loading || list?.error ? null : mascotLine(activeItems)}
+        underMore
+        actions={
+          <button
+            ref={createTriggerRef}
+            type="button"
+            onClick={() => setCreating(true)}
+            disabled={!references}
+            className={BUTTON_PRIMARY}
+          >
+            Agregar suscripción
+          </button>
+        }
+      />
 
       {feedback && (
         <div
@@ -280,121 +312,69 @@ export function SuscripcionesPage() {
         </div>
       )}
 
-      {summary && (
-        <CostOverview
-          items={summary.items}
-          inClp={summary.in_clp}
-          onSeeShared={() =>
-            document.getElementById('pagos-compartidos')?.scrollIntoView({ behavior: 'smooth' })
-          }
-        />
-      )}
-
-      {filter === 'active' && !loading && !list?.error && items.length > 0 && (
-        <UpcomingCharges items={items} today={localToday()} onOpen={setSelected} />
-      )}
-
-      <div
-        role="group"
-        aria-label="Filtrar suscripciones"
-        className="flex max-w-full gap-2 overflow-x-auto pb-1 sm:pb-0"
-      >
-        {FILTERS.map((option) => {
-          const pressed = filter === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={pressed}
-              onClick={() => setFilter(option.value)}
-              className={`inline-flex h-9 shrink-0 items-center rounded-full border px-3.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                pressed
-                  ? 'border-primary bg-primary/10 text-foreground'
-                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <Card className="overflow-hidden p-0">
-        {loading ? (
-          <div
-            aria-busy="true"
-            aria-label="Cargando suscripciones"
-            className="divide-y divide-border"
-          >
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
-                <div className="h-10 w-10 animate-pulse rounded-full bg-muted" />
-                <div className="flex-1">
-                  <div className="h-4 w-40 animate-pulse rounded bg-muted" />
-                  <div className="mt-2 h-3 w-24 animate-pulse rounded bg-muted" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : list?.error ? (
-          <div role="alert" className="p-5">
-            <p className="text-sm font-semibold text-foreground">
-              No pudimos cargar tus suscripciones.
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">{list.error}</p>
-            <button
-              type="button"
-              onClick={() => setReload((value) => value + 1)}
-              className={`mt-3 ${SECONDARY_BUTTON}`}
-            >
-              Reintentar
-            </button>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="text-sm font-semibold text-foreground">
-              {filter === 'active'
-                ? 'Aún no tienes suscripciones activas'
-                : filter === 'paused'
-                  ? 'No tienes suscripciones pausadas'
-                  : filter === 'cancelled'
-                    ? 'No tienes suscripciones canceladas'
-                    : 'Aún no tienes suscripciones'}
-            </p>
-            {(filter === 'active' || filter === 'all') && (
-              <p className="mt-1 text-sm text-muted-foreground">
-                Agrega tus servicios para ver cuándo se cobra cada uno.
-              </p>
-            )}
-          </div>
-        ) : (
-          <ul className="divide-y divide-border">
-            {items.map((item) => (
-              <li key={item.id}>
-                <SubscriptionRow
-                  subscription={item}
-                  references={references}
-                  sharedWith={summary?.shared_with[item.id] ?? 0}
-                  onOpen={() => setSelected(item)}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        {!loading && list?.nextCursor && (
+      {loading ? (
+        <section aria-busy="true" aria-label="Cargando suscripciones" className={SECTION}>
+          {[0, 1, 2].map((placeholder) => (
+            <div key={placeholder} className="my-4 h-10 animate-pulse rounded-lg bg-muted" />
+          ))}
+        </section>
+      ) : list?.error ? (
+        <section role="alert" className={`${SECTION} pb-5`}>
+          <p className="font-semibold text-foreground">No pudimos cargar tus suscripciones.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{list.error}</p>
           <button
             type="button"
-            onClick={loadMore}
-            disabled={loadingMore}
-            className="flex h-11 w-full items-center justify-center border-t border-border text-sm font-semibold text-primary hover:bg-muted/50 disabled:opacity-60"
+            onClick={() => setReload((value) => value + 1)}
+            className={`mt-3 ${BUTTON_ROW}`}
           >
-            {loadingMore ? 'Cargando…' : 'Cargar más'}
+            Reintentar
           </button>
-        )}
-      </Card>
+        </section>
+      ) : (
+        <>
+          <SectionCard title="Activas">
+            {activeItems.length === 0 ? (
+              <p className="border-t py-4 text-muted-foreground">
+                Aún no tienes suscripciones activas. Agrega tus servicios para ver cuándo se cobra
+                cada uno.
+              </p>
+            ) : (
+              <RowList>{activeItems.map(row)}</RowList>
+            )}
+          </SectionCard>
+          {pausedItems.length > 0 && (
+            <SectionCard title="En pausa">
+              <RowList>{pausedItems.map(row)}</RowList>
+            </SectionCard>
+          )}
+          {oldItems.length > 0 && (
+            <details className={SECTION}>
+              <summary className="cursor-pointer pb-3 font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Canceladas y archivadas ({oldItems.length})
+              </summary>
+              <RowList>{oldItems.map(row)}</RowList>
+            </details>
+          )}
+          {list?.nextCursor && (
+            <button
+              type="button"
+              onClick={loadMore}
+              disabled={loadingMore}
+              className={`self-center ${BUTTON_ROW}`}
+            >
+              {loadingMore ? 'Cargando…' : 'Cargar más'}
+            </button>
+          )}
+          {items.length > 0 && (
+            <p className="text-sm text-muted-foreground sm:hidden">
+              Toca una suscripción para editarla o pausarla.
+            </p>
+          )}
+        </>
+      )}
 
-      {token && (
-        <div id="pagos-compartidos" className="scroll-mt-4">
+      {token &&
+        (owesMe || showShared ? (
           <SharedPaymentsPanel
             token={token}
             accounts={references?.accounts ?? null}
@@ -402,8 +382,17 @@ export function SuscripcionesPage() {
             upcoming={summary?.upcoming_shared ?? []}
             onUnauthorized={logout}
           />
-        </div>
-      )}
+        ) : (
+          summary && (
+            <button
+              type="button"
+              onClick={() => setShowShared(true)}
+              className={`self-start ${BUTTON_TEXT}`}
+            >
+              Ver pagos compartidos y personas
+            </button>
+          )
+        ))}
 
       {creating && references && token && (
         <SubscriptionFormDialog
@@ -425,16 +414,16 @@ export function SuscripcionesPage() {
 
       {selected && token && (
         <SubscriptionDialog
-          key={selected.id}
+          key={selected.subscription.id}
           token={token}
-          subscription={selected}
+          subscription={selected.subscription}
+          initialView={selected.view}
           references={references}
           onReferencesChange={setReferences}
           onClose={() => setSelected(null)}
           onChanged={(updated, message) => {
             replaceItem(updated);
-            setSelected(updated);
-            setSharedVersion(updated.updated_at);
+            setSelected((current) => current && { ...current, subscription: updated });
             if (message) setFeedback(message);
           }}
           onUnauthorized={logout}
@@ -444,83 +433,182 @@ export function SuscripcionesPage() {
   );
 }
 
+/** Monthly cost in one sentence; every amount comes from the backend. */
+function CostSentence({ summary }: { summary: SubscriptionSummary | null }) {
+  const costs = (summary?.items ?? [])
+    .filter((item) => item.active_count > 0)
+    .sort((a, b) => b.active_count - a.active_count);
+  const owed = (summary?.items ?? []).filter((item) => isPositiveAmount(item.owed_to_me));
+  const inClp = summary?.in_clp ?? null;
+  if (!costs.length && !owed.length) {
+    return <>Lo que pagas cada semana, mes o año.</>;
+  }
+  // With foreign currencies and a known rate, the sentence is all in pesos.
+  const totals = inClp
+    ? [{ cost: inClp.monthly_cost, mine: inClp.my_monthly_part, currency: 'CLP' as const }]
+    : costs.map((item) => ({
+        cost: item.monthly_cost,
+        mine: item.my_monthly_part,
+        currency: item.currency,
+      }));
+  const approximate = Boolean(inClp) || costs.some((item) => item.approximate);
+  const people = [
+    ...new Set(
+      (summary?.upcoming_shared ?? []).flatMap((charge) => charge.parts.map((part) => part.alias)),
+    ),
+  ];
+  const shared = totals.filter((item) => item.mine !== item.cost);
+  const join = (values: string[]) => values.join(' + ');
+
+  return (
+    <>
+      {totals.length > 0 &&
+        `Te cuestan ${approximate ? 'cerca de ' : ''}${join(
+          totals.map((item) => formatMoney(item.cost, item.currency)),
+        )} al mes.`}
+      {shared.length > 0 &&
+        ` ${people.length === 1 ? `${people[0]} te paga` : 'Te pagan'} ${join(
+          shared.map((item) => formatMoney(subtractAmounts(item.cost, item.mine), item.currency)),
+        )}, así que tú pones ${join(totals.map((item) => formatMoney(item.mine, item.currency)))}.`}
+      {owed.length > 0 &&
+        ` Hoy te deben ${join(owed.map((item) => formatMoney(item.owed_to_me, item.currency)))}.`}
+      {inClp && (
+        <span className="mt-1 block text-sm">
+          Con{' '}
+          {inClp.rates
+            .map(
+              (rate) =>
+                `${rate.currency === 'USD' ? 'dólar' : 'euro'} a ${formatMoney(rate.rate, 'CLP')} (${formatDate(rate.as_of)})`,
+            )
+            .join(' y ')}
+          , observado del Banco Central. Tu banco puede cobrar un poco más.
+        </span>
+      )}
+    </>
+  );
+}
+
+function mascotLine(active: Subscription[]): string {
+  const overdue = active.find((item) => item.is_overdue);
+  if (overdue) return `${overdue.name} tiene un cobro sin registrar.`;
+  const next = active.find((item) => item.next_renewal_on);
+  if (!next?.next_renewal_on) return 'Agrega tus servicios y te aviso cuál viene.';
+  return `La próxima es ${next.name}, el ${formatShortDate(next.next_renewal_on)}.`;
+}
+
+/** "3 ene". */
+function shortDay(value: string): string {
+  return new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short' })
+    .format(new Date(`${value}T12:00:00`))
+    .replace('-', ' ')
+    .replace('.', '');
+}
+
 function SubscriptionRow({
   subscription,
   references,
-  sharedWith,
+  summary,
+  resuming,
   onOpen,
+  onResume,
 }: {
   subscription: Subscription;
   references: References | null;
-  sharedWith: number;
-  onOpen: () => void;
+  summary: SubscriptionSummary | null;
+  resuming: boolean;
+  onOpen: (view: 'detail' | 'edit') => void;
+  onResume: () => void;
 }) {
   const statusLabel = subscription.archived_at
     ? 'Archivada'
     : subscription.status === 'paused'
-      ? 'Pausada'
+      ? 'En pausa'
       : subscription.status === 'cancelled'
         ? 'Cancelada'
         : null;
+  const paused = statusLabel === 'En pausa';
+  const amount = formatMoney(subscription.amount, subscription.currency);
+  const frequency = frequencyLabel(subscription.frequency, subscription.interval_count);
+
+  const detail: string[] = [];
+  if (statusLabel) {
+    detail.push(
+      paused && subscription.paused_at
+        ? `En pausa desde ${new Date(subscription.paused_at).toLocaleDateString('es-CL', { month: 'long' })}. No se cuenta en el total`
+        : statusLabel,
+    );
+  } else {
+    detail.push(instrumentLabel(subscription, references));
+    if (frequency !== 'Mensual') detail.push(frequency);
+    const charge = summary?.upcoming_shared.find(
+      (item) => item.subscription_id === subscription.id,
+    );
+    const sharedWith = summary?.shared_with[subscription.id] ?? 0;
+    if (charge?.parts.length) {
+      const names = new Intl.ListFormat('es').format(charge.parts.map((part) => part.alias));
+      const total = sumAmounts(charge.parts.map((part) => part.amount));
+      detail.push(
+        `Con ${names}, que te ${charge.parts.length === 1 ? 'paga' : 'pagan'} ${formatMoney(total, charge.currency)}`,
+      );
+    } else if (sharedWith > 0) {
+      detail.push(`Compartida con ${sharedWith === 1 ? '1 persona' : `${sharedWith} personas`}`);
+    }
+  }
+
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={`${subscription.name}, ${formatMoney(subscription.amount, subscription.currency)}, ${frequencyLabel(
-        subscription.frequency,
-        subscription.interval_count,
-      ).toLowerCase()}${statusLabel ? `, ${statusLabel.toLowerCase()}` : ''}${
-        subscription.is_overdue ? ', cobro por registrar' : ''
-      }`}
-      className="grid w-full grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_1rem] sm:gap-3.5 sm:px-5"
-    >
-      <span
-        className={`flex h-10 w-10 items-center justify-center rounded-full text-base font-bold ${
-          statusLabel
-            ? 'bg-muted text-muted-foreground'
-            : 'bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300'
-        }`}
-        aria-hidden="true"
+    <li className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 sm:flex-nowrap sm:py-4">
+      <button
+        type="button"
+        onClick={() => onOpen('detail')}
+        aria-label={`${subscription.name}, ${amount}, ${frequency.toLowerCase()}${
+          statusLabel ? `, ${statusLabel.toLowerCase()}` : ''
+        }${subscription.is_overdue ? ', cobro por registrar' : ''}`}
+        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-5"
       >
-        {subscription.name.charAt(0).toUpperCase()}
-      </span>
-      <div className="min-w-0">
-        <p className="truncate text-sm font-semibold text-foreground">{subscription.name}</p>
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
-            {frequencyLabel(subscription.frequency, subscription.interval_count)}
+        {!statusLabel && (
+          <span className="w-13 flex-none text-[15px] font-semibold text-foreground sm:w-18 sm:text-base">
+            {subscription.next_renewal_on ? shortDay(subscription.next_renewal_on) : ''}
           </span>
-          <span className="max-w-full truncate">{instrumentLabel(subscription, references)}</span>
-          {sharedWith > 0 && (
-            <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800 dark:bg-teal-950 dark:text-teal-300">
-              Compartida con {sharedWith === 1 ? '1 persona' : `${sharedWith} personas`}
-            </span>
-          )}
-          {statusLabel && <span className="font-semibold">{statusLabel}</span>}
-          {subscription.is_overdue && (
-            <span className="font-semibold text-amber-700 dark:text-amber-300">
-              Cobro por registrar
-            </span>
-          )}
-        </div>
-      </div>
-      <div className="text-right">
-        <p className="whitespace-nowrap text-sm font-bold tabular-nums text-foreground sm:text-base">
-          {formatMoney(subscription.amount, subscription.currency)}
-        </p>
-        {subscription.next_renewal_on && !statusLabel && (
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {subscription.is_overdue
-              ? formatDate(subscription.next_renewal_on)
-              : `${relativeDay(daysBetween(localToday(), subscription.next_renewal_on))}, ${formatDate(subscription.next_renewal_on)}`}
-          </p>
         )}
-      </div>
-      <ChevronRightIcon
-        className="hidden h-4 w-4 text-muted-foreground/60 sm:block"
-        aria-hidden="true"
-      />
-    </button>
+        <span className="flex min-w-0 flex-1 flex-col sm:gap-1">
+          <span className="font-semibold text-foreground sm:text-[17px]">{subscription.name}</span>
+          <span className="text-sm text-muted-foreground sm:text-[15px]">
+            {detail.join('. ')}
+            {subscription.is_overdue && (
+              <span className="font-semibold text-amber-800 dark:text-amber-300">
+                . Cobro por registrar
+              </span>
+            )}
+          </span>
+        </span>
+        <span className="whitespace-nowrap font-semibold tabular-nums text-foreground sm:text-lg">
+          {amount}
+        </span>
+      </button>
+      {paused ? (
+        <button
+          type="button"
+          onClick={onResume}
+          disabled={resuming}
+          aria-label={`Reactivar ${subscription.name}`}
+          className={`w-full sm:w-auto ${BUTTON_ROW}`}
+        >
+          {resuming ? 'Reactivando…' : 'Reactivar'}
+        </button>
+      ) : (
+        !statusLabel && (
+          <button
+            type="button"
+            onClick={() => onOpen('edit')}
+            disabled={!references}
+            aria-label={`Editar ${subscription.name}`}
+            className={`max-sm:hidden ${BUTTON_ROW}`}
+          >
+            Editar
+          </button>
+        )
+      )}
+    </li>
   );
 }
 
@@ -529,6 +617,7 @@ type View = 'detail' | 'edit' | 'pay';
 function SubscriptionDialog({
   token,
   subscription,
+  initialView,
   references,
   onReferencesChange,
   onClose,
@@ -537,13 +626,16 @@ function SubscriptionDialog({
 }: {
   token: string;
   subscription: Subscription;
+  /** `edit` when opened from the row's "Editar"; closing the form then closes the dialog. */
+  initialView: 'detail' | 'edit';
   references: References | null;
   onReferencesChange: (references: References) => void;
   onClose: () => void;
   onChanged: (subscription: Subscription, message?: string) => void;
   onUnauthorized: () => void;
 }) {
-  const [view, setView] = useState<View>('detail');
+  const [view, setView] = useState<View>(initialView);
+  const leaveEdit = () => (initialView === 'edit' ? onClose() : setView('detail'));
   const [renewals, setRenewals] = useState<{
     key: string;
     data: SubscriptionRenewalList | null;
@@ -602,10 +694,10 @@ function SubscriptionDialog({
         references={references}
         onReferencesChange={onReferencesChange}
         subscription={subscription}
-        onClose={() => setView('detail')}
+        onClose={leaveEdit}
         onSaved={(saved) => {
           onChanged(saved, 'Guardaste los cambios.');
-          setView('detail');
+          leaveEdit();
         }}
         onUnauthorized={onUnauthorized}
       />
@@ -1171,7 +1263,7 @@ function SubscriptionFormDialog({
             {error}
           </p>
         )}
-        <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 bg-popover px-1 pt-2">
+        <DialogActions>
           <button
             type="button"
             onClick={onClose}
@@ -1183,7 +1275,7 @@ function SubscriptionFormDialog({
           <button type="submit" disabled={submitting} className={PRIMARY_BUTTON}>
             {submitting ? 'Guardando…' : subscription ? 'Guardar cambios' : 'Agregar suscripción'}
           </button>
-        </div>
+        </DialogActions>
       </form>
     </DialogShell>
   );
@@ -1531,7 +1623,7 @@ function PayRenewalDialog({
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <DialogActions>
           <button
             type="button"
             onClick={onClose}
@@ -1543,28 +1635,9 @@ function PayRenewalDialog({
           <button type="submit" disabled={submitting} className={PRIMARY_BUTTON}>
             {submitting ? 'Registrando…' : 'Registrar pago'}
           </button>
-        </div>
+        </DialogActions>
       </form>
     </DialogShell>
-  );
-}
-
-function FormField({
-  label,
-  htmlFor,
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-xs font-bold text-popover-foreground">
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
 
@@ -1581,22 +1654,6 @@ function XIcon(props: SVGProps<SVGSVGElement>) {
     >
       <path d="M18 6 6 18" />
       <path d="m6 6 12 12" />
-    </svg>
-  );
-}
-
-function ChevronRightIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="m9 18 6-6-6-6" />
     </svg>
   );
 }

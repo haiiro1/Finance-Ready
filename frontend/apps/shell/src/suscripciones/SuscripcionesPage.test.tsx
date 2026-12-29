@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import type {
   FinancialAccount,
   FinancialCategory,
@@ -10,6 +11,7 @@ import type {
 import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
 import { SuscripcionesPage } from './SuscripcionesPage';
 import {
+  changeSubscriptionStatus,
   createParticipant,
   createSubscription,
   listRenewals,
@@ -123,15 +125,19 @@ afterEach(() => {
 });
 
 test('lists real subscriptions and shows upcoming renewals as not yet spent', async () => {
-  const { container } = await render(<SuscripcionesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
   await flush();
   const text = container.textContent?.replace(/\s/g, '');
-  expect(text).toContain('Tecuestanalmes$9.990');
-  expect(text).toContain('Tuparte:$4.995');
-  expect(text).toContain('Tedebenporsuscripciones$2.000');
+  expect(text).toContain('Tecuestan$9.990almes');
+  expect(text).toContain('Tepagan$4.995,asíquetúpones$4.995');
+  expect(text).toContain('Hoytedeben$2.000');
+  expect(container.textContent).toContain('La próxima es Streaming');
   expect(container.textContent).toContain('Compartida con 1 persona');
   expect(container.textContent).toContain('Streaming');
-  expect(container.textContent).toContain('Mensual');
   await click(button(container, /Streaming/));
   await flush();
   expect(container.textContent).toMatch(/Mensual,\s*se cobra el día \d+/);
@@ -167,7 +173,11 @@ test('a failed payment retried with the same data reuses its idempotency key', a
       field: null,
     })
     .mockReturnValueOnce(second.promise);
-  const { container } = await render(<SuscripcionesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
   await flush();
   await click(button(container, /Streaming/));
   await flush();
@@ -195,15 +205,21 @@ test('a failed payment retried with the same data reuses its idempotency key', a
 
 test('creating sends canonical amounts and the chosen calendar', async () => {
   vi.mocked(createSubscription).mockResolvedValue({ ...subscription, id: 2, name: 'Nube' });
-  const { container } = await render(<SuscripcionesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
   await flush();
-  await click(button(container, 'Nueva suscripción'));
+  await click(button(container, 'Agregar suscripción'));
   await change(byLabel(container, 'Servicio'), 'Nube');
   await change(byLabel(container, 'Moneda'), 'USD');
   await change(byLabel(container, 'Monto de cada cobro'), '2,99');
   await change(container.querySelector('input[type="number"]')!, '3');
   await change(byLabel(container, 'Fecha de un cobro'), '2026-01-31');
-  await click(button(container, 'Agregar suscripción'));
+  await click(
+    button(document.querySelector<HTMLElement>('[role="dialog"]')!, 'Agregar suscripción'),
+  );
   await flush();
   expect(createSubscription).toHaveBeenCalledWith('token', {
     name: 'Nube',
@@ -227,9 +243,13 @@ test('a new subscription can be shared from the start, even if the owner does no
     alias: 'Beto',
     archived_at: null,
   } as SubscriptionParticipant);
-  const { container } = await render(<SuscripcionesPage />);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
   await flush();
-  await click(button(container, 'Nueva suscripción'));
+  await click(button(container, 'Agregar suscripción'));
   await flush();
   await change(byLabel(container, 'Servicio'), 'Spotify');
   await change(byLabel(container, 'Monto de cada cobro'), '10000');
@@ -243,11 +263,41 @@ test('a new subscription can be shared from the start, even if the owner does no
   expect(container.textContent?.replace(/\s/g, '')).toContain('Tú$5.000Beto$5.000');
   await click(yoNoPago);
   expect(container.textContent?.replace(/\s/g, '')).toContain('Beto$10.000');
-  await click(button(container, 'Agregar suscripción'));
+  await click(
+    button(document.querySelector<HTMLElement>('[role="dialog"]')!, 'Agregar suscripción'),
+  );
   await flush();
   expect(createParticipant).toHaveBeenCalledWith('token', 'Beto');
   expect(setShareRule).toHaveBeenCalledWith('token', 2, {
     owner_weight: 0,
     shares: [{ participant_id: 7, weight: 1 }],
   });
+});
+
+test('a paused subscription can be resumed from its row', async () => {
+  const paused: Subscription = {
+    ...subscription,
+    status: 'paused',
+    paused_at: '2026-11-15T12:00:00Z',
+  };
+  vi.mocked(listSubscriptions).mockResolvedValue({
+    items: [paused],
+    next_cursor: null,
+    has_more: false,
+  });
+  vi.mocked(changeSubscriptionStatus).mockResolvedValue({
+    ...subscription,
+    updated_at: '2026-12-02T00:00:00Z',
+  });
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
+  await flush();
+  expect(container.textContent).toContain('En pausa desde noviembre. No se cuenta en el total');
+  await click(button(container, 'Reactivar'));
+  await flush();
+  expect(changeSubscriptionStatus).toHaveBeenCalledWith('token', 1, 'resume');
+  expect(container.textContent).toContain('Reanudaste Streaming.');
 });
