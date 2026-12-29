@@ -1,6 +1,12 @@
 import { useTheme } from './useTheme';
 
-export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
+export function ThemeSwitcher({
+  compact = false,
+  className = 'flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
+}: {
+  compact?: boolean;
+  className?: string;
+}) {
   const { resolvedTheme, setTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
   const toggleTheme = () => setTheme(isDark ? 'light' : 'dark');
@@ -20,16 +26,11 @@ export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <button
-      type="button"
-      onClick={toggleTheme}
-      aria-label={label}
-      className="flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-    >
+    <button type="button" onClick={toggleTheme} aria-label={label} className={className}>
       {isDark ? (
-        <SunIcon className="h-4 w-4 shrink-0" />
+        <SunIcon className="h-5 w-5 shrink-0" />
       ) : (
-        <MoonIcon className="h-4 w-4 shrink-0" />
+        <MoonIcon className="h-5 w-5 shrink-0" />
       )}
       <span>{isDark ? 'Modo claro' : 'Modo oscuro'}</span>
     </button>

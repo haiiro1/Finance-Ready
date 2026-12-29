@@ -361,7 +361,7 @@ function errorMessage(error: LoansApiError): string {
       'La fecha del avance no puede ser posterior al cierre del ciclo actual de la tarjeta.',
     credit_limit_exceeded: 'El avance supera el cupo disponible de la tarjeta.',
     billing_cycle_locked:
-      'El ciclo de la tarjeta ya no está abierto. Revísalo en Bancos y tarjetas.',
+      'El ciclo de la tarjeta ya no está abierto. Revísalo en Cuentas y tarjetas.',
     credit_book_required: 'Los avances solo se pueden registrar en tarjetas de crédito.',
     loan_without_schedule: 'Una deuda sin fecha de pago se abona con pagos normales, sin prepago.',
     prepayment_boundary_unsettled: 'Primero paga las cuotas anteriores al punto del prepago.',
@@ -825,7 +825,7 @@ export function LoansWorkspace() {
             ...current,
             submitting: false,
             error:
-              'La tarjeta del avance no tiene un ciclo abierto. Revísalo en Bancos y tarjetas.',
+              'La tarjeta del avance no tiene un ciclo abierto. Revísalo en Cuentas y tarjetas.',
           }));
           return;
         }
@@ -1282,7 +1282,7 @@ export function LoansWorkspace() {
         <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-[26px] font-semibold tracking-tight text-foreground">
-              Préstamos y deudas
+              Deudas y préstamos
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
               Organiza lo que debes y el dinero que has prestado.
@@ -1337,7 +1337,7 @@ export function LoansWorkspace() {
               setFormCardKey('');
               setCardReloadKey((value) => value + 1);
               setSuccess(
-                'Compra registrada en la tarjeta. Suma a su deuda y se paga desde Bancos y tarjetas.',
+                'Compra registrada en la tarjeta. Suma a su deuda y se paga desde Cuentas y tarjetas.',
               );
             }}
             nameRef={nameRef}
@@ -2944,7 +2944,7 @@ function CreditCardDebts({
                   Registrar compra
                 </button>
                 <Link to="/bancos-tarjetas" className="text-primary hover:underline">
-                  Pagar en Bancos y tarjetas
+                  Pagar en Cuentas y tarjetas
                 </Link>
               </span>
             </div>
@@ -3860,7 +3860,7 @@ function PaymentForm({
       <div className="md:col-span-2 xl:col-span-3">
         <Field
           label="Detalle del movimiento"
-          help="Texto que aparecerá en Finanzas para ayudarte a reconocer este pago o abono."
+          help="Texto que aparecerá en Movimientos para ayudarte a reconocer este pago o abono."
         >
           <input
             value={form.description}
@@ -4023,7 +4023,7 @@ function PrepaymentForm({
           {hasCosts && (
             <Field
               label="Categoría de los cobros"
-              help="Categoría usada para registrar el interés y la comisión del prepago en Finanzas."
+              help="Categoría usada para registrar el interés y la comisión del prepago en Movimientos."
               required
               after={
                 <LoanNewCategory
@@ -4165,7 +4165,7 @@ function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) =
   return (
     <div
       role="tablist"
-      aria-label="Préstamos y deudas"
+      aria-label="Deudas y préstamos"
       className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1"
     >
       {tabs.map((tab) => (

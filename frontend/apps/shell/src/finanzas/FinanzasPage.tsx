@@ -232,7 +232,7 @@ function createRequestKey(): string {
 }
 
 export function FinanzasPage() {
-  usePageTitle('Finanzas', { noindex: true });
+  usePageTitle('Movimientos', { noindex: true });
   const { token, logout } = useAuth();
   const [references, setReferences] = useState<References>(EMPTY_REFERENCES);
   const [referencesLoading, setReferencesLoading] = useState(true);
@@ -258,7 +258,7 @@ export function FinanzasPage() {
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [editor, setEditor] = useState<'create' | FinancialEvent | null>(null);
+  const [editor, setEditor] = useState<'create' | 'transfer' | FinancialEvent | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<FinancialEvent | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -266,10 +266,10 @@ export function FinanzasPage() {
 
   const filterKey = JSON.stringify(filters);
 
-  // The setup guide links here with ?registrar=1 to open the movement form once
-  // the references load; the parameter leaves the URL right away.
+  // The setup guide (?registrar=1) and Cuentas y tarjetas (?registrar=transferencia) link here to
+  // open the movement form once the references load; the parameter leaves the URL right away.
   const [searchParams, setSearchParams] = useSearchParams();
-  const createRequest = useRef(searchParams.has('registrar'));
+  const createRequest = useRef(searchParams.get('registrar'));
   useEffect(() => {
     if (!searchParams.has('registrar')) return;
     setSearchParams(
@@ -290,9 +290,9 @@ export function FinanzasPage() {
         if (!active) return;
         setReferences(loaded);
         const requested = createRequest.current;
-        createRequest.current = false;
+        createRequest.current = null;
         if (requested && loaded.accounts.some((account) => account.archived_at === null)) {
-          setEditor('create');
+          setEditor(requested === 'transferencia' ? 'transfer' : 'create');
         }
       })
       .catch((caught: unknown) => {
@@ -597,7 +597,7 @@ export function FinanzasPage() {
     <div className="flex flex-col gap-6 pb-20 sm:pb-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-          <h2 className="text-2xl font-bold text-foreground">Finanzas</h2>
+          <h2 className="text-2xl font-bold text-foreground">Movimientos</h2>
           <div
             role="group"
             aria-label="Período"
@@ -825,7 +825,8 @@ export function FinanzasPage() {
 
       {editor && (
         <ManualEventDialog
-          event={editor === 'create' ? null : editor}
+          event={typeof editor === 'string' ? null : editor}
+          startAsTransfer={editor === 'transfer'}
           references={references}
           onClose={() => {
             setEditor(null);
@@ -1085,7 +1086,7 @@ function FiltersPanel({
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="Préstamos y deudas">
+                  <optgroup label="Deudas y préstamos">
                     {references.loans.map((loan) => (
                       <option key={`loan:${loan.id}`} value={`loan:${loan.id}`}>
                         {loan.name}
@@ -1422,6 +1423,7 @@ function formatGroupDate(value: string): string {
 
 function ManualEventDialog({
   event,
+  startAsTransfer,
   references,
   onClose,
   onCheckDuplicate,
@@ -1430,6 +1432,7 @@ function ManualEventDialog({
   onCardPurchaseSaved,
 }: {
   event: FinancialEvent | null;
+  startAsTransfer: boolean;
   references: References;
   onCategoryCreated: (category: FinancialCategory) => void;
   onClose: () => void;
@@ -1445,7 +1448,7 @@ function ManualEventDialog({
 }) {
   const { token } = useAuth();
   const [entry, setEntry] = useState<'account' | 'card' | 'transfer'>(
-    event?.kind === 'account_transfer' ? 'transfer' : 'account',
+    startAsTransfer || event?.kind === 'account_transfer' ? 'transfer' : 'account',
   );
   const isCard = entry === 'card';
   const isTransfer = entry === 'transfer';

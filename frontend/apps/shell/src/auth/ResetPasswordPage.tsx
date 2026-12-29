@@ -58,7 +58,7 @@ export function ResetPasswordPage() {
 
         {success ? (
           <div>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.02em]">
               Contraseña restablecida
             </h2>
             <div className="mb-6 rounded-[10px] bg-emerald-50 p-3 text-sm font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -73,7 +73,7 @@ export function ResetPasswordPage() {
           </div>
         ) : (
           <form onSubmit={handleSubmit}>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Nueva Contraseña</h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.02em]">Nueva Contraseña</h2>
             <p className="m-0 mb-6 leading-relaxed text-muted-foreground">
               Ingresa el codigo de recuperacion y define tu nueva Contraseña.
             </p>

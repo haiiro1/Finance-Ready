@@ -68,7 +68,7 @@ test('greets a new user and walks through the sections', async () => {
   expect(guide()?.textContent).toContain('Hola, Ana');
   await click(button(document, 'Empezar'));
   expect(guide()?.textContent).toContain('Las secciones de la app');
-  expect(guide()?.textContent).toContain('Bancos y tarjetas');
+  expect(guide()?.textContent).toContain('Cuentas y tarjetas');
   expect(guide()?.textContent).toContain('Suscripciones');
   await click(button(document, 'Atrás'));
   expect(guide()?.textContent).toContain('Hola, Ana');
@@ -97,7 +97,7 @@ test('Escape skips, but a click on the backdrop does not', async () => {
   expect(completeOnboarding).toHaveBeenCalledTimes(1);
 });
 
-test('the last step starts the guided setup in Bancos y tarjetas', async () => {
+test('the last step starts the guided setup in Cuentas y tarjetas', async () => {
   await renderShell();
   await click(button(document, 'Empezar'));
   await click(button(document, 'Siguiente'));
@@ -106,7 +106,7 @@ test('the last step starts the guided setup in Bancos y tarjetas', async () => {
   await click(button(document, 'Empezar configuración'));
   await flush();
   expect(guide()).toBeNull();
-  expect(where()).toBe('/bancos-tarjetas?configurar=banco');
+  expect(where()).toBe('/bancos-tarjetas?configurar=cuenta');
   expect(completeOnboarding).toHaveBeenCalledTimes(1);
 });
 

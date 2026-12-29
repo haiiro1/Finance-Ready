@@ -225,7 +225,7 @@ function OverviewPanel({
         {groups.length === 0 ? (
           <EmptyCard>
             No hay movimientos ni cuentas registradas para este período. Cuando registres ingresos o
-            gastos en Finanzas aparecerán aquí.
+            gastos en Movimientos aparecerán aquí.
           </EmptyCard>
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

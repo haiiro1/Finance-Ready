@@ -1,28 +1,37 @@
+@import '@fontsource-variable/figtree/wght.css';
+@import '@fontsource-variable/bricolage-grotesque/wght.css';
 @import 'tailwindcss';
 @config '../tailwind.config.js';
 @source '../../../packages/ui-kit/src';
 @variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', 'Figtree Variable', ui-sans-serif, sans-serif;
+  --color-straw: #f6d9ac; /* sombrero de la mascota: solo para lo que ella dice y el avatar */
+  --color-straw-foreground: #1f2a2a;
+}
+
 @layer base {
   :root {
-    --background: 220 13% 95%; /* slate-100 adjusted */
-    --foreground: 222 14% 20%; /* slate-800 adjusted */
+    --background: 150 8% 95%;
+    --foreground: 180 15% 14%;
     --card: 0 0% 100%;
-    --card-foreground: 222 14% 20%;
+    --card-foreground: 180 15% 14%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222 14% 20%;
+    --popover-foreground: 180 15% 14%;
     --primary: 175 77% 26%; /* teal-700: contraste AA (5.5:1) con texto blanco */
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 13% 91%; /* slate-200 */
-    --secondary-foreground: 222 14% 20%;
-    --muted: 220 9% 85%; /* slate-300 */
-    --muted-foreground: 220 9% 40%; /* slate-500 oscurecido para contraste AA */
-    --accent: 175 74% 94%; /* teal-50 */
-    --accent-foreground: 174 70% 25%; /* teal-900 */
+    --secondary: 160 8% 90%;
+    --secondary-foreground: 180 15% 14%;
+    --muted: 156 9% 90%;
+    --muted-foreground: 176 8% 35%; /* contraste AA sobre blanco y sobre el fondo */
+    --accent: 171 30% 92%;
+    --accent-foreground: 175 77% 26%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
-    --border: 220 13% 88%; /* slate-200 adjusted */
-    --input: 220 13% 88%;
+    --border: 160 10% 88%;
+    --input: 160 8% 78%;
     --ring: 175 77% 26%;
     --radius: 0.5rem;
   }
@@ -64,6 +73,11 @@
     font-feature-settings:
       'rlig' 1,
       'calt' 1;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
   }
 
   /* Force native form controls to match the active color scheme so

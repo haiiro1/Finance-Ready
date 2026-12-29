@@ -45,13 +45,9 @@ export function ConfiguracionPage() {
     <div className="flex flex-col gap-6">
       {/* Cada panel confirma sus propias mutaciones con el servidor. */}
       <div>
-        <span className="inline-flex items-center gap-2 rounded-md border bg-secondary px-2.5 py-1 text-xs font-bold text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-          Configuracion
-        </span>
-        <h2 className="mt-3 text-2xl font-bold text-foreground">Configuracion</h2>
+        <h2 className="text-2xl font-bold text-foreground">Configuración</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Cuenta, preferencias financieras, categorias, seguridad y administracion de datos.
+          Cuenta, preferencias financieras, categorías, seguridad y administración de datos.
         </p>
       </div>
 
@@ -142,7 +138,7 @@ function SettingsNav({
       <div
         role="tablist"
         aria-label="Secciones de configuracion"
-        className="flex overflow-x-auto rounded-xl border bg-card p-1.5 lg:sticky lg:top-20 lg:flex-col"
+        className="flex overflow-x-auto rounded-xl border bg-card p-1.5 lg:sticky lg:top-8 lg:flex-col"
       >
         {SECTIONS.map(({ id, label }) => (
           <button
