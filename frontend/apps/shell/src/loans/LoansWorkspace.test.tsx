@@ -120,12 +120,11 @@ test('loan payment: locks while sending, keeps the key on retry, confirms only a
     </MemoryRouter>,
   );
   await flush();
-  const row = [...container.querySelectorAll('[role=button]')].find((item) =>
-    item.textContent?.includes('Crédito de consumo'),
-  );
-  await click(row!);
+  const text = container.textContent?.replace(/\s/g, ' ');
+  expect(text).toContain('Debes $ 600.000.');
+  expect(text).toContain('Pagaste 0 de 2 cuotas de $ 300.000');
+  await click(button(container, 'Pagar cuota'));
   await flush();
-  await click(button(container, 'Registrar pago'));
   await flush(); // installment amounts are applied on the next frame
 
   const first = deferred<unknown>();

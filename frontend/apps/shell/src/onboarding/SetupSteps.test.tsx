@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { button, click, render } from '../test/dom';
 import { SetupSteps } from './SetupSteps';
-import { nextSetupStep, parseSetupStep } from './setupSteps';
+import { nextSetupStep, parseSetupStep } from './setupFlow';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -24,11 +24,11 @@ test('shows the current step and its actions', async () => {
   const { container, unmount } = await render(
     <SetupSteps step="tarjeta" onAction={onAction} onSkip={onSkip} onExit={onExit} />,
   );
-  expect(container.textContent).toContain('Paso 2 de 3: Agrega una tarjeta');
-  expect(container.querySelector('[aria-current="step"]')?.textContent).toContain('Tarjeta');
+  expect(container.textContent).toContain('Paso 2 de 3');
+  expect(container.querySelector('h2')?.textContent).toBe('Agrega una tarjeta');
   await click(button(container, 'Agregar tarjeta'));
   await click(button(container, 'No tengo tarjeta'));
-  await click(button(container, 'Salir de la configuración'));
+  await click(button(container, 'Cerrar'));
   expect([onAction, onSkip, onExit].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
   unmount();
 });

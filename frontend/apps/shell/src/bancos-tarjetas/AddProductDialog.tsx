@@ -25,9 +25,12 @@ import {
   normalizeBankName,
 } from '../banks/bankBrands';
 import { BankLogo } from '../banks/BankLogo';
-import { createCard, createCurrencyBook } from '../cards/cardsApi';
-import { DialogShell } from '../shell/DialogShell';
+import { createCard, createCardOpeningDebt, createCurrencyBook } from '../cards/cardsApi';
+import { ChoicePills } from '../shell/ChoicePills';
+import { BUTTON_PRIMARY, INPUT, INPUT_AMOUNT } from '../shell/classes';
+import { DialogActions, DialogShell } from '../shell/DialogShell';
 import { DisclosureIcon } from '../shell/DisclosureIcon';
+import { FormField } from '../shell/FormField';
 import {
   canonicalMoney,
   formatMoneyInput,
@@ -35,8 +38,9 @@ import {
   reformatMoneyInput,
 } from '../transactions/money';
 import { localToday } from './localToday';
+import { ProductChoices } from './ProductChoices';
+import type { AddStep } from './ProductChoices';
 
-export type AddStep = 'choose' | 'account' | 'card' | 'cash';
 export type AddedProduct = { kind: 'account' | 'card'; institutionId: number | null };
 
 type AccountType = 'vista' | 'corriente' | 'ahorro' | 'billetera';
@@ -130,6 +134,7 @@ export function AddProductDialog({
   const [amount, setAmount] = useState('');
   const [openingOn, setOpeningOn] = useState(localToday);
   const [limit, setLimit] = useState('');
+  const [debt, setDebt] = useState('');
   const [closingDay, setClosingDay] = useState('');
   const [dueDay, setDueDay] = useState('');
   const [linkedAccountId, setLinkedAccountId] = useState('');
@@ -141,6 +146,8 @@ export function AddProductDialog({
   // What a failed attempt already saved, so trying again does not repeat it.
   const savedBankIds = useRef(new Map<string, number>());
   const [savedCard, setSavedCard] = useState<{ id: number; institutionId: number } | null>(null);
+  const [savedBookId, setSavedBookId] = useState<number | null>(null);
+  const debtKey = useRef(crypto.randomUUID());
   const changed = useRef(false);
 
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
@@ -211,6 +218,7 @@ export function AddProductDialog({
     edit(() => {
       setAmount((value) => reformatMoneyInput(value, currency, next, true));
       setLimit((value) => reformatMoneyInput(value, currency, next));
+      setDebt((value) => reformatMoneyInput(value, currency, next, true));
       setCurrency(next);
     });
   }
@@ -256,6 +264,8 @@ export function AddProductDialog({
     if (!limit.trim()) return 'Escribe cuánto cupo tiene.';
     const limitError = canonicalMoney(limit, currency).error;
     if (limitError) return limitError;
+    const debtError = debt.trim() ? canonicalMoney(debt, currency, true).error : null;
+    if (debtError) return debtError;
     return isDay(closingDay) && isDay(dueDay)
       ? null
       : 'Escribe el día en que cierra y el día en que se paga, entre 1 y 31.';
@@ -305,12 +315,25 @@ export function AddProductDialog({
     }
     if (cardType !== 'debit') {
       const credit = cardType === 'credit';
-      await createCurrencyBook(token, card.id, {
-        currency,
-        credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
-        closing_day: credit ? Number(closingDay) : null,
-        due_day: credit ? Number(dueDay) : null,
-      });
+      let bookId = savedBookId;
+      if (bookId === null) {
+        const book = await createCurrencyBook(token, card.id, {
+          currency,
+          credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
+          closing_day: credit ? Number(closingDay) : null,
+          due_day: credit ? Number(dueDay) : null,
+        });
+        bookId = book.id;
+        setSavedBookId(bookId);
+      }
+      const owed = credit ? canonicalMoney(debt, currency).value : null;
+      if (owed) {
+        await createCardOpeningDebt(token, card.id, {
+          card_currency_book_id: bookId,
+          amount: owed,
+          idempotency_key: debtKey.current,
+        });
+      }
     }
     return { kind: 'card', institutionId: card.institutionId };
   }
@@ -336,6 +359,7 @@ export function AddProductDialog({
   }
 
   const locked = submitting || savedCard !== null;
+  const termsLocked = submitting || savedBookId !== null;
   const { title, description } = STEP_COPY[step];
   return (
     <DialogShell
@@ -353,7 +377,7 @@ export function AddProductDialog({
         <form onSubmit={submit} noValidate className="flex flex-col gap-6">
           {step !== 'cash' && (
             <Group label="¿De qué banco es?" hideLabel>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3">
                 {tiles.map((tile) => (
                   <button
                     key={tile.key}
@@ -378,32 +402,34 @@ export function AddProductDialog({
                 </button>
               </div>
               {bankKey === 'other' && (
-                <Field label="¿Cuál?" htmlFor="add-other-bank" className="mt-4">
-                  <input
-                    id="add-other-bank"
-                    list="add-other-bank-options"
-                    autoFocus
-                    autoComplete="off"
-                    maxLength={120}
-                    value={otherBank}
-                    disabled={locked}
-                    onChange={(event) => edit(() => setOtherBank(event.target.value))}
-                    className={inputClass}
-                    placeholder="Ej: Banco Ripley, Mercado Pago"
-                  />
-                  <datalist id="add-other-bank-options">
-                    {OTHER_BANKS.map((name) => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
-                </Field>
+                <div className="mt-4">
+                  <FormField label="¿Cuál?" htmlFor="add-other-bank">
+                    <input
+                      id="add-other-bank"
+                      list="add-other-bank-options"
+                      autoFocus
+                      autoComplete="off"
+                      maxLength={120}
+                      value={otherBank}
+                      disabled={locked}
+                      onChange={(event) => edit(() => setOtherBank(event.target.value))}
+                      className={INPUT}
+                      placeholder="Ej: Banco Ripley, Mercado Pago"
+                    />
+                    <datalist id="add-other-bank-options">
+                      {OTHER_BANKS.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </FormField>
+                </div>
               )}
             </Group>
           )}
 
           {step === 'account' && (
             <Group label="¿Qué tipo de cuenta es?">
-              <Pills
+              <ChoicePills
                 options={ACCOUNT_TYPES}
                 value={accountType}
                 disabled={submitting}
@@ -414,7 +440,7 @@ export function AddProductDialog({
 
           {step === 'card' && (
             <Group label="¿De qué tipo es?">
-              <Pills
+              <ChoicePills
                 options={CARD_TYPES}
                 value={cardType}
                 disabled={locked}
@@ -424,7 +450,7 @@ export function AddProductDialog({
           )}
 
           {step !== 'card' && (
-            <Field
+            <FormField
               label={step === 'cash' ? '¿Cuánto tienes hoy?' : '¿Cuánto tiene hoy?'}
               htmlFor="add-amount"
             >
@@ -438,64 +464,86 @@ export function AddProductDialog({
                   edit(() => setAmount(formatMoneyInput(event.target.value, currency)))
                 }
                 onBlur={() => setAmount((value) => normalizeMoneyInput(value, currency, true))}
-                className="h-16 w-full rounded-[10px] border border-input bg-card px-4 text-3xl font-semibold tabular-nums text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+                className={INPUT_AMOUNT}
                 placeholder="0"
               />
-            </Field>
+            </FormField>
           )}
 
           {step === 'card' && cardType === 'credit' && (
             <>
-              <Field label="¿Cuánto cupo tiene?" htmlFor="add-limit">
-                <input
-                  id="add-limit"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  value={limit}
-                  disabled={submitting}
-                  onChange={(event) =>
-                    edit(() => setLimit(formatMoneyInput(event.target.value, currency)))
-                  }
-                  onBlur={() => setLimit((value) => normalizeMoneyInput(value, currency))}
-                  className={inputClass}
-                  placeholder={currency === 'CLP' ? '800.000' : '2.500,00'}
-                />
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  label="¿Qué día cierra?"
-                  htmlFor="add-closing"
-                  hint="Sale en tu estado de cuenta."
-                >
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:gap-x-4">
+                <FormField label="¿Cuánto cupo tiene?" htmlFor="add-limit">
+                  <input
+                    id="add-limit"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={limit}
+                    disabled={termsLocked}
+                    onChange={(event) =>
+                      edit(() => setLimit(formatMoneyInput(event.target.value, currency)))
+                    }
+                    onBlur={() => setLimit((value) => normalizeMoneyInput(value, currency))}
+                    className={INPUT}
+                    placeholder={currency === 'CLP' ? '800.000' : '2.500,00'}
+                  />
+                </FormField>
+                <FormField label="¿Cuánto debes hoy?" htmlFor="add-debt">
+                  <input
+                    id="add-debt"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={debt}
+                    disabled={submitting}
+                    onChange={(event) =>
+                      edit(() => {
+                        setDebt(formatMoneyInput(event.target.value, currency));
+                        debtKey.current = crypto.randomUUID();
+                      })
+                    }
+                    onBlur={() => setDebt((value) => normalizeMoneyInput(value, currency, true))}
+                    className={INPUT}
+                    placeholder="0"
+                  />
+                </FormField>
+                <p className="col-span-2 text-sm text-muted-foreground">
+                  Si no debes nada, déjalo vacío. No cuenta como gasto.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:gap-x-4">
+                <FormField label="¿Qué día cierra?" htmlFor="add-closing">
                   <DayInput
                     id="add-closing"
                     value={closingDay}
-                    disabled={submitting}
+                    disabled={termsLocked}
                     placeholder="28"
                     onChange={(value) => edit(() => setClosingDay(value))}
                   />
-                </Field>
-                <Field label="¿Qué día se paga?" htmlFor="add-due">
+                </FormField>
+                <FormField label="¿Qué día se paga?" htmlFor="add-due">
                   <DayInput
                     id="add-due"
                     value={dueDay}
-                    disabled={submitting}
+                    disabled={termsLocked}
                     placeholder="10"
                     onChange={(value) => edit(() => setDueDay(value))}
                   />
-                </Field>
+                </FormField>
+                <p className="col-span-2 text-sm text-muted-foreground">
+                  Los dos días salen en tu estado de cuenta.
+                </p>
               </div>
             </>
           )}
 
           {step === 'card' && cardType === 'debit' && debitAccounts.length > 1 && (
-            <Field label="¿De qué cuenta saca la plata?" htmlFor="add-linked-account">
+            <FormField label="¿De qué cuenta saca la plata?" htmlFor="add-linked-account">
               <select
                 id="add-linked-account"
                 value={linkedAccountId}
                 disabled={submitting}
                 onChange={(event) => edit(() => setLinkedAccountId(event.target.value))}
-                className={inputClass}
+                className={INPUT}
               >
                 <option value="">Elige una cuenta</option>
                 {debitAccounts.map((item) => (
@@ -504,7 +552,7 @@ export function AddProductDialog({
                   </option>
                 ))}
               </select>
-            </Field>
+            </FormField>
           )}
           {step === 'card' && cardType === 'debit' && debitAccounts.length === 1 && (
             <p className="text-muted-foreground">Saca la plata de {debitAccounts[0].name}.</p>
@@ -515,7 +563,7 @@ export function AddProductDialog({
                 La tarjeta de débito usa la plata de una cuenta, y todavía no tienes una de{' '}
                 {bankName}. Agrega primero la cuenta y después la tarjeta.
               </p>
-              <button type="button" onClick={() => goTo('account')} className={primaryClass}>
+              <button type="button" onClick={() => goTo('account')} className={BUTTON_PRIMARY}>
                 Agregar la cuenta
               </button>
             </div>
@@ -527,25 +575,25 @@ export function AddProductDialog({
                   <DisclosureIcon />
                 </summary>
                 <div className="grid gap-4 border-t p-4 sm:grid-cols-2">
-                  <Field label="Nombre" htmlFor="add-name">
+                  <FormField label="Nombre" htmlFor="add-name">
                     <input
                       id="add-name"
                       maxLength={120}
                       value={customName}
                       disabled={locked}
                       onChange={(event) => edit(() => setCustomName(event.target.value))}
-                      className={inputClass}
+                      className={INPUT}
                       placeholder={suggestedName}
                     />
-                  </Field>
+                  </FormField>
                   {!(step === 'card' && cardType === 'debit') && (
-                    <Field label="Moneda" htmlFor="add-currency">
+                    <FormField label="Moneda" htmlFor="add-currency">
                       <select
                         id="add-currency"
                         value={currency}
-                        disabled={submitting}
+                        disabled={termsLocked}
                         onChange={(event) => changeCurrency(event.target.value as CurrencyCode)}
-                        className={inputClass}
+                        className={INPUT}
                       >
                         {CURRENCIES.map((code) => (
                           <option key={code} value={code}>
@@ -553,25 +601,25 @@ export function AddProductDialog({
                           </option>
                         ))}
                       </select>
-                    </Field>
+                    </FormField>
                   )}
                   {step === 'card' ? (
                     <>
-                      <Field label="Marca" htmlFor="add-network">
+                      <FormField label="Marca" htmlFor="add-network">
                         <select
                           id="add-network"
                           value={network}
                           disabled={locked}
                           onChange={(event) => edit(() => setNetwork(event.target.value))}
-                          className={inputClass}
+                          className={INPUT}
                         >
                           <option value="">Sin indicar</option>
                           {NETWORKS.map((name) => (
                             <option key={name}>{name}</option>
                           ))}
                         </select>
-                      </Field>
-                      <Field label="Últimos cuatro números" htmlFor="add-last-four">
+                      </FormField>
+                      <FormField label="Últimos cuatro números" htmlFor="add-last-four">
                         <input
                           id="add-last-four"
                           inputMode="numeric"
@@ -582,13 +630,13 @@ export function AddProductDialog({
                           onChange={(event) =>
                             edit(() => setLastFour(event.target.value.replace(/\D/g, '')))
                           }
-                          className={inputClass}
+                          className={INPUT}
                           placeholder="4242"
                         />
-                      </Field>
+                      </FormField>
                     </>
                   ) : (
-                    <Field
+                    <FormField
                       label="Fecha de ese monto"
                       htmlFor="add-opening-on"
                       hint="Los movimientos se suman desde ese día."
@@ -599,9 +647,9 @@ export function AddProductDialog({
                         value={openingOn}
                         disabled={submitting}
                         onChange={(event) => edit(() => setOpeningOn(event.target.value))}
-                        className={inputClass}
+                        className={INPUT}
                       />
-                    </Field>
+                    </FormField>
                   )}
                 </div>
               </details>
@@ -609,99 +657,26 @@ export function AddProductDialog({
               {error && (
                 <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
                   {savedCard
-                    ? `La tarjeta quedó guardada, pero falta ${cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
+                    ? `La tarjeta quedó guardada, pero falta ${savedBookId !== null ? 'anotar lo que debes' : cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
                     : error}
                 </p>
               )}
-              <button type="submit" disabled={submitting} className={`${primaryClass} w-full`}>
-                {submitting
-                  ? 'Guardando…'
-                  : step === 'account'
-                    ? 'Guardar cuenta'
-                    : step === 'card'
-                      ? 'Guardar tarjeta'
-                      : 'Guardar efectivo'}
-              </button>
+              <DialogActions>
+                <button type="submit" disabled={submitting} className={BUTTON_PRIMARY}>
+                  {submitting
+                    ? 'Guardando…'
+                    : step === 'account'
+                      ? 'Guardar cuenta'
+                      : step === 'card'
+                        ? 'Guardar tarjeta'
+                        : 'Guardar efectivo'}
+                </button>
+              </DialogActions>
             </>
           )}
         </form>
       )}
     </DialogShell>
-  );
-}
-
-export function ProductChoices({ onChoose }: { onChoose: (step: AddStep) => void }) {
-  const choices: { step: AddStep; title: string; detail: string }[] = [
-    {
-      step: 'account',
-      title: 'Una cuenta del banco',
-      detail: 'Corriente, vista, CuentaRUT o ahorro',
-    },
-    { step: 'card', title: 'Una tarjeta', detail: 'De crédito, débito o prepago' },
-    { step: 'cash', title: 'Plata en efectivo', detail: 'Lo que tienes en la billetera' },
-  ];
-  return (
-    <ul className="flex flex-col gap-3">
-      {choices.map((choice) => (
-        <li key={choice.step}>
-          <button
-            type="button"
-            onClick={() => onChoose(choice.step)}
-            className="flex w-full items-center gap-4 rounded-xl border border-input bg-card px-5 py-4 text-left transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-6 sm:py-5"
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-lg font-semibold text-foreground">{choice.title}</span>
-              <span className="block text-muted-foreground">{choice.detail}</span>
-            </span>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-5 w-5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            >
-              <path d="m9 5 7 7-7 7" />
-            </svg>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Pills<Value extends string>({
-  options,
-  value,
-  disabled,
-  onChange,
-}: {
-  options: { value: Value; label: string }[];
-  value: Value;
-  disabled: boolean;
-  onChange: (value: Value) => void;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={option.value === value}
-          disabled={disabled}
-          onClick={() => onChange(option.value)}
-          className={`h-11 rounded-full border px-5 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-            option.value === value
-              ? 'border-foreground bg-foreground text-background'
-              : 'border-input bg-card text-foreground hover:bg-muted'
-          }`}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -717,7 +692,7 @@ function DayInput({
       autoComplete="off"
       maxLength={2}
       onChange={(event) => onChange(event.target.value.replace(/\D/g, ''))}
-      className={inputClass}
+      className={INPUT}
       {...props}
     />
   );
@@ -742,33 +717,5 @@ function Group({
   );
 }
 
-function Field({
-  label,
-  htmlFor,
-  hint,
-  className = '',
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  hint?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`flex min-w-0 flex-col gap-2 ${className}`}>
-      <label htmlFor={htmlFor} className="font-semibold text-foreground">
-        {label}
-      </label>
-      {children}
-      {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
-    </div>
-  );
-}
-
-const inputClass =
-  'h-12 w-full rounded-[10px] border border-input bg-card px-4 font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
 const tileClass =
-  'flex h-20 min-w-0 flex-col items-center justify-center gap-1.5 rounded-[10px] border-2 bg-card px-2 text-sm font-semibold text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
-const primaryClass =
-  'inline-flex h-12 items-center justify-center rounded-[10px] bg-primary px-6 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
+  'flex h-19 min-w-0 flex-col items-center justify-center gap-1.5 rounded-[10px] border-2 bg-card px-1 text-[13px] sm:h-20 sm:px-2 sm:text-sm font-semibold text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';

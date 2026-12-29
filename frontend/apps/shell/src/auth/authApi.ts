@@ -26,7 +26,7 @@ export class AccountPendingDeletionError extends Error {
   readonly deletionScheduledFor: string;
 
   constructor(deletionScheduledFor: string) {
-    super('Tu cuenta esta cerrada y pendiente de eliminacion');
+    super('Tu cuenta está cerrada y pendiente de eliminación.');
     this.deletionScheduledFor = deletionScheduledFor;
   }
 }
@@ -77,14 +77,14 @@ export async function login(request: LoginRequest): Promise<AuthResponse> {
       }
     }
     if (response.status === 410) {
-      throw new Error('El periodo de gracia termino y la cuenta ya no puede reactivarse');
+      throw new Error('Pasó el plazo para recuperar esta cuenta.');
     }
-    if (response.status === 401) throw new Error('Credenciales invalidas');
+    if (response.status === 401) throw new Error('El correo o la contraseña no coinciden.');
     if (response.status === 403) {
       if (await isEmailNotAllowed(response)) throw new Error(EMAIL_NOT_ALLOWED_MESSAGE);
-      throw new Error('Debes verificar tu email antes de iniciar sesion');
+      throw new Error('Primero confirma tu correo.');
     }
-    throw new Error('Error al iniciar sesion');
+    throw new Error('No pudimos iniciar tu sesión. Intenta de nuevo.');
   }
   return response.json() as Promise<AuthResponse>;
 }
@@ -100,10 +100,10 @@ export async function register(request: RegisterRequest): Promise<RegisterRespon
     if (response.status === 403 && (await isEmailNotAllowed(response))) {
       throw new Error(EMAIL_NOT_ALLOWED_MESSAGE);
     }
-    if (response.status === 409) throw new Error('El email ya está registrado');
+    if (response.status === 409) throw new Error('Ya hay una cuenta con ese correo.');
     if (response.status === 422)
       throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');
-    throw new Error('Error al registrar');
+    throw new Error('No pudimos crear tu cuenta. Intenta de nuevo.');
   }
   return response.json() as Promise<RegisterResponse>;
 }
@@ -298,9 +298,10 @@ export async function confirmPasswordReset(
     body: JSON.stringify(request),
   });
   if (!response.ok) {
-    if (response.status === 400) throw new Error('Codigo invalido, expirado o ya utilizado');
-    if (response.status === 422) throw new Error('La Contraseña no cumple los requisitos minimos');
-    throw new Error('Error al restablecer la Contraseña');
+    if (response.status === 400) throw new Error('El código no es correcto o ya venció.');
+    if (response.status === 422)
+      throw new Error('La contraseña debe tener al menos 8 caracteres, una letra y un número');
+    throw new Error('No pudimos cambiar tu contraseña. Intenta de nuevo.');
   }
   return response.json() as Promise<PasswordResetConfirmResponse>;
 }
@@ -354,8 +355,8 @@ export async function confirmEmailVerification(
     body: JSON.stringify(request),
   });
   if (!response.ok) {
-    if (response.status === 400) throw new Error('Codigo invalido, expirado o ya utilizado');
-    throw new Error('Error al verificar el email');
+    if (response.status === 400) throw new Error('El código no es correcto o ya venció.');
+    throw new Error('No pudimos confirmar tu correo. Intenta de nuevo.');
   }
   return response.json() as Promise<{ message: string }>;
 }

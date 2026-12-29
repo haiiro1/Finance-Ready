@@ -9,6 +9,7 @@ import type {
   CardObligation,
   CardPaymentRequest,
   CardCashAdvanceRequest,
+  CardOpeningDebtRequest,
   CardPurchaseRequest,
   FinancialEvent,
   FinancialCard,
@@ -220,6 +221,17 @@ export function createCardPurchase(
   data: CardPurchaseRequest,
 ): Promise<FinancialEvent> {
   return request(token, `/cards/${cardId}/purchases`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function createCardOpeningDebt(
+  token: string,
+  cardId: number,
+  data: CardOpeningDebtRequest,
+): Promise<FinancialEvent> {
+  return request(token, `/cards/${cardId}/opening-debt`, {
     method: 'POST',
     body: JSON.stringify(data),
   });

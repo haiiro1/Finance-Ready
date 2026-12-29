@@ -28,9 +28,9 @@ import type {
   LoanSchedule,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts, listAllInstitutions } from '../banks/banksApi';
+import { CardPaymentDialog } from '../cards/CardPaymentDialog';
 import { CardPurchaseForm, type CardPurchaseDraft } from '../cards/CardPurchaseForm';
 import {
   currentOpenCycle,
@@ -38,12 +38,10 @@ import {
   useCreditBooks,
   type CreditBookOption,
 } from '../cards/creditBooks';
-import {
-  createCardCashAdvance,
-  getCardObligation,
-  listAllBillingCycles,
-  type CardsApiError,
-} from '../cards/cardsApi';
+import { createCardCashAdvance, listAllBillingCycles } from '../cards/cardsApi';
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TEXT, PAGE } from '../shell/classes';
+import { ChevronIcon } from '../shell/icons';
+import { PageHeader } from '../shell/PageHeader';
 import { listFinancialCategories } from '../transactions/categoriesApi';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import {
@@ -71,8 +69,11 @@ import {
   updateLoan,
   type LoansApiError,
 } from './loansApi';
+import { useCardDebts, type CardDebt } from './cardDebts';
+import { DebtHistory, DebtsOverview } from './DebtsOverview';
+import { debtMascotLine, moneyTotal, totalsLine } from './debtSummary';
+import { OldDebtDialog } from './OldDebtDialog';
 
-type TabId = 'overview' | 'borrowed' | 'lent';
 type LoadPhase = 'loading' | 'loaded' | 'error';
 type OriginType = 'institution' | 'person';
 
@@ -290,26 +291,6 @@ function hasValidMoneyScale(value: string, currency: CurrencyCode): boolean {
   return canonicalMoney(value, currency, true).value !== null;
 }
 
-function sumByCurrency(loans: LoanObligation[]): Array<[CurrencyCode, string]> {
-  const totals = new Map<CurrencyCode, bigint>();
-  for (const loan of loans) {
-    const scale = loan.currency === 'CLP' ? 0 : 2;
-    const [whole, fraction = ''] = loan.outstanding_principal.split('.');
-    const units = BigInt(whole) * 10n ** BigInt(scale) + BigInt(fraction.padEnd(scale, '0') || '0');
-    totals.set(loan.currency, (totals.get(loan.currency) ?? 0n) + units);
-  }
-  return CURRENCIES.flatMap((currency) => {
-    const total = totals.get(currency);
-    if (total == null) return [];
-    const scale = currency === 'CLP' ? 0 : 2;
-    if (scale === 0) return [[currency, total.toString()] as [CurrencyCode, string]];
-    const padded = total.toString().padStart(scale + 1, '0');
-    return [
-      [currency, `${padded.slice(0, -scale)}.${padded.slice(-scale)}`] as [CurrencyCode, string],
-    ];
-  });
-}
-
 function subtractAmounts(total: string, principal: string, currency: CurrencyCode): string {
   const scale = currency === 'CLP' ? 0 : 2;
   const toUnits = (value: string) => {
@@ -370,6 +351,9 @@ function errorMessage(error: LoansApiError): string {
       'Primero revierte los pagos posteriores a este prepago.',
     currency_mismatch: 'La cuenta debe usar la misma moneda que la obligación.',
     idempotency_conflict: 'La operación ya fue enviada con datos diferentes.',
+    loan_has_payments: 'Esta deuda ya tiene pagos. Anúlalos en Movimientos antes de cancelarla.',
+    shared_debt_from_purchase:
+      'Esta deuda nació de un gasto tuyo. Para sacarla, anula ese gasto en Movimientos.',
   };
   return messages[error.code] ?? error.message;
 }
@@ -401,7 +385,7 @@ function LoanNewCategory({
 }
 
 export function LoansWorkspace() {
-  const { token, logout } = useAuth();
+  const { token, user, logout } = useAuth();
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loans, setLoans] = useState<LoanObligation[]>([]);
@@ -409,7 +393,6 @@ export function LoansWorkspace() {
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [categories, setCategories] = useState<FinancialCategory[]>([]);
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [loanForm, setLoanForm] = useState<LoanFormState>(() => emptyLoanForm());
   const [schedulePreview, setSchedulePreview] = useState<LoanSchedule | null>(null);
   const [selectedLoanId, setSelectedLoanId] = useState<number | null>(null);
@@ -424,9 +407,13 @@ export function LoansWorkspace() {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const creditBooks = useCreditBooks(token);
-  const [formCardKey, setFormCardKey] = useState('');
+  const [booksAttempt, setBooksAttempt] = useState(0);
+  const creditBooks = useCreditBooks(token, booksAttempt);
+  const [oldDebtOpen, setOldDebtOpen] = useState(false);
   const [cardReloadKey, setCardReloadKey] = useState(0);
+  const cardDebts = useCardDebts(token, creditBooks.books, cardReloadKey);
+  const [payingCard, setPayingCard] = useState<CardDebt | null>(null);
+  const closeCardPayment = useCallback(() => setPayingCard(null), []);
 
   const reload = useCallback(
     async (showLoading = true) => {
@@ -498,19 +485,6 @@ export function LoansWorkspace() {
 
   const activeLoans = loans.filter((loan) => loan.archived_at === null);
   const archivedLoans = loans.filter((loan) => loan.archived_at !== null);
-  const borrowedLoans = activeLoans.filter((loan) => loan.direction === 'borrowed');
-  const lentLoans = activeLoans.filter((loan) => loan.direction === 'lent');
-  const currentBorrowed = borrowedLoans.filter((loan) => loan.status === 'active');
-  const currentLent = lentLoans.filter((loan) => loan.status === 'active');
-  const nextLoan =
-    [...currentBorrowed, ...currentLent]
-      .filter((loan) => loan.next_installment?.due_on)
-      .sort((left, right) => {
-        const dateOrder = left.next_installment!.due_on!.localeCompare(
-          right.next_installment!.due_on!,
-        );
-        return dateOrder || left.next_installment!.sequence - right.next_installment!.sequence;
-      })[0] ?? null;
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
   const activeCounterparties = counterparties.filter((item) => item.archived_at === null);
   const selectedLoan = loans.find((loan) => loan.id === selectedLoanId) ?? null;
@@ -521,6 +495,41 @@ export function LoansWorkspace() {
   const counterpartyById = useMemo(
     () => new Map(counterparties.map((item) => [item.id, item])),
     [counterparties],
+  );
+
+  const cardsError = creditBooks.error ?? cardDebts.error;
+  const cardsLoading = !cardsError && (creditBooks.loading || cardDebts.debts === null);
+  const currentLoans = activeLoans.filter((loan) => loan.status === 'active');
+  const owedLoans = currentLoans.filter((loan) => loan.direction === 'borrowed');
+  const lentLoans = currentLoans.filter((loan) => loan.direction === 'lent');
+  const outstanding = (loan: LoanObligation) => ({
+    amount: loan.outstanding_principal,
+    currency: loan.currency,
+  });
+  const owedCards = cardDebts.debts ?? [];
+  const owedTotal = moneyTotal([
+    ...owedLoans.map(outstanding),
+    ...owedCards.map((debt) => ({
+      amount: debt.obligation,
+      currency: debt.option.book.currency,
+    })),
+  ]);
+  const lentTotal = moneyTotal(lentLoans.map(outstanding));
+  const mascotLine = debtMascotLine(
+    [
+      ...owedLoans.map((loan) => ({
+        name: loan.name,
+        dueOn: loan.next_installment?.due_on ?? null,
+      })),
+      ...owedCards.map((debt) => ({ name: debt.option.card.alias, dueOn: debt.dueOn })),
+    ],
+    lentLoans
+      .filter((loan) => !isZero(loan.outstanding_principal))
+      .map((loan) => ({
+        person: counterpartyById.get(loan.counterparty_id ?? 0)?.alias ?? loan.name,
+        money: outstanding(loan),
+      })),
+    localToday(),
   );
 
   function clearMessages() {
@@ -537,7 +546,6 @@ export function LoansWorkspace() {
 
   function openCreate(direction: LoanDirection) {
     clearMessages();
-    setFormCardKey('');
     setSelectedLoanId(null);
     setInstallments([]);
     setSchedulePreview(null);
@@ -552,6 +560,13 @@ export function LoansWorkspace() {
       institutionId: activeInstitutions[0] ? String(activeInstitutions[0].id) : '',
       disbursementAccountId: firstAccountId(initial.currency),
     });
+  }
+
+  function openOldDebt() {
+    clearMessages();
+    setLoanForm(emptyLoanForm());
+    setSchedulePreview(null);
+    setOldDebtOpen(true);
   }
 
   function updateForm(patch: Partial<LoanFormState>) {
@@ -886,8 +901,8 @@ export function LoansWorkspace() {
     }
   }
 
-  async function openDetail(loan: LoanObligation) {
-    if (!token) return;
+  async function openDetail(loan: LoanObligation): Promise<LoanInstallment[] | null> {
+    if (!token) return null;
     clearMessages();
     setLoanForm(emptyLoanForm());
     setDisbursementForm(EMPTY_DISBURSEMENT);
@@ -902,13 +917,22 @@ export function LoansWorkspace() {
           ? (await previewLoanSchedule(token, loan.id)).installments
           : await listAllInstallments(token, loan.id);
       setInstallments(nextInstallments);
+      return nextInstallments;
     } catch (caught) {
       const error = caught as LoansApiError;
-      if (error.status === 401) return logout();
-      setMutationError(errorMessage(error));
+      if (error.status === 401) logout();
+      else setMutationError(errorMessage(error));
+      return null;
     } finally {
       setDetailLoading(false);
     }
+  }
+
+  async function payNow(loan: LoanObligation) {
+    const next = (await openDetail(loan))?.find(
+      (item) => !['paid', 'cancelled'].includes(item.status),
+    );
+    if (next) openPayment(loan, next);
   }
 
   function eligibleAccounts(loan: LoanObligation): FinancialAccount[] {
@@ -1272,32 +1296,47 @@ export function LoansWorkspace() {
     );
   }
 
-  const visibleLoans =
-    activeTab === 'borrowed' ? currentBorrowed : activeTab === 'lent' ? currentLent : activeLoans;
   const focusedView = selectedLoan !== null;
 
   return (
     <CategoryCreatedContext.Provider value={addCategory}>
-      <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-5">
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h1 className="text-[26px] font-semibold tracking-tight text-foreground">
+      <div className={PAGE}>
+        {focusedView ? (
+          <header>
+            <button
+              type="button"
+              onClick={() => setSelectedLoanId(null)}
+              className={`-ml-1.5 mb-1 inline-flex items-center gap-1 pr-2 ${BUTTON_TEXT}`}
+            >
+              <ChevronIcon back className="h-5 w-5" aria-hidden="true" />
+              Volver
+            </button>
+            <h1 className="text-3xl font-semibold tracking-tight text-foreground lg:text-4xl">
               Deudas y préstamos
             </h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              Organiza lo que debes y el dinero que has prestado.
-            </p>
-          </div>
-          {!focusedView && (
-            <Button
-              primary
-              className="self-start sm:self-auto"
-              onClick={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
-            >
-              + Agregar
-            </Button>
-          )}
-        </header>
+          </header>
+        ) : (
+          <PageHeader
+            title="Deudas y préstamos"
+            subtitle={cardsLoading ? 'Sumando lo que debes…' : totalsLine(owedTotal, lentTotal)}
+            says={cardsLoading || cardDebts.error ? null : mascotLine}
+            underMore
+            actions={
+              <>
+                <button type="button" onClick={openOldDebt} className={BUTTON_PRIMARY}>
+                  Anotar una deuda
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreate('lent')}
+                  className={`${BUTTON_SECONDARY} max-sm:hidden`}
+                >
+                  Le presté a alguien
+                </button>
+              </>
+            }
+          />
+        )}
 
         {success && (
           <p
@@ -1316,7 +1355,30 @@ export function LoansWorkspace() {
           </p>
         )}
 
-        {!focusedView && <TabList active={activeTab} onChange={setActiveTab} />}
+        {oldDebtOpen && token && (
+          <OldDebtDialog
+            token={token}
+            today={localToday()}
+            draftKey={`${user?.id}:debt`}
+            onFullForm={(direction) => {
+              setOldDebtOpen(false);
+              openCreate(direction);
+            }}
+            institutions={institutions}
+            counterparties={counterparties}
+            errorMessage={errorMessage}
+            onUnauthorized={logout}
+            onClose={(changed) => {
+              setOldDebtOpen(false);
+              if (changed) void reload(false);
+            }}
+            onSaved={(message) => {
+              setOldDebtOpen(false);
+              setSuccess(message);
+              void reload(false);
+            }}
+          />
+        )}
 
         {loanForm.mode !== 'closed' && (
           <LoanForm
@@ -1330,74 +1392,82 @@ export function LoansWorkspace() {
               (category) => category.deleted_at === null && category.type === 'expense',
             )}
             creditBooks={creditBooks.books}
-            initialCardKey={formCardKey}
             onCardPurchaseSaved={() => {
               setLoanForm(emptyLoanForm());
               setSchedulePreview(null);
-              setFormCardKey('');
               setCardReloadKey((value) => value + 1);
+              // The purchase may have left someone owing a part of it.
+              void reload(false);
               setSuccess(
                 'Compra registrada en la tarjeta. Suma a su deuda y se paga desde Cuentas y tarjetas.',
               );
             }}
             nameRef={nameRef}
+            onOldDebt={openOldDebt}
             onChange={updateForm}
             onCancel={() => {
               setLoanForm(emptyLoanForm());
               setSchedulePreview(null);
-              setFormCardKey('');
             }}
             onSubmit={reviewSchedule}
             onActivate={() => void activateDraft()}
           />
         )}
 
-        {!focusedView && activeTab === 'overview' && (
-          <OverviewMetrics
-            borrowed={sumByCurrency(currentBorrowed)}
-            lent={sumByCurrency(currentLent)}
-            borrowedCount={currentBorrowed.length}
-            lentCount={currentLent.length}
-            nextLoan={nextLoan}
+        {payingCard && token && (
+          <CardPaymentDialog
+            token={token}
+            card={payingCard.option.card}
+            book={payingCard.option.book}
+            cycles={payingCard.cycles}
+            accounts={accounts}
+            today={localToday()}
+            onClose={closeCardPayment}
+            onPaid={(message) => {
+              setPayingCard(null);
+              setCardReloadKey((value) => value + 1);
+              setSuccess(message);
+            }}
+            onUnauthorized={logout}
           />
-        )}
-
-        {!focusedView && activeTab === 'borrowed' && creditBooks.books.length > 0 && (
-          <>
-            <CreditCardDebts
-              books={creditBooks.books}
-              reloadKey={cardReloadKey}
-              onRegister={(key) => {
-                openCreate('borrowed');
-                setFormCardKey(key);
-              }}
-            />
-            <h2 className="mt-2 text-xs font-extrabold uppercase tracking-wide text-muted-foreground">
-              Personas y bancos
-            </h2>
-          </>
         )}
 
         {!focusedView && (
-          <LoanList
-            tab={activeTab}
-            loans={visibleLoans}
-            history={
-              activeTab === 'borrowed'
-                ? borrowedLoans.filter(
-                    (loan) => loan.status === 'paid' || loan.status === 'cancelled',
-                  )
-                : activeTab === 'lent'
-                  ? lentLoans.filter(
-                      (loan) => loan.status === 'paid' || loan.status === 'cancelled',
-                    )
-                  : []
-            }
-            institutionById={institutionById}
-            counterpartyById={counterpartyById}
-            onCreate={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
-            onOpen={(loan) => void openDetail(loan)}
-          />
+          <>
+            <DebtsOverview
+              loans={activeLoans}
+              cards={cardsLoading ? null : cardDebts.debts}
+              cardsError={cardsError}
+              today={localToday()}
+              institutionById={institutionById}
+              counterpartyById={counterpartyById}
+              onRetryCards={() =>
+                creditBooks.error
+                  ? setBooksAttempt((value) => value + 1)
+                  : setCardReloadKey((value) => value + 1)
+              }
+              onOpen={(loan) => void openDetail(loan)}
+              onPay={(loan) => void payNow(loan)}
+              onContinueDraft={editDraft}
+              onPayCard={(debt) => {
+                clearMessages();
+                setPayingCard(debt);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => openCreate('lent')}
+              className={`${BUTTON_SECONDARY} sm:hidden`}
+            >
+              Le presté a alguien
+            </button>
+            <DebtHistory
+              loans={activeLoans.filter(
+                (loan) => loan.status === 'paid' || loan.status === 'cancelled',
+              )}
+              onOpen={(loan) => void openDetail(loan)}
+            />
+          </>
         )}
 
         {selectedLoan && (
@@ -1412,7 +1482,6 @@ export function LoansWorkspace() {
             prepaymentForm={prepaymentForm}
             prepaymentResult={prepaymentResult}
             busyKey={busyKey}
-            onClose={() => setSelectedLoanId(null)}
             onOpenDisbursement={() => openDisbursement(selectedLoan)}
             onDisbursementChange={(patch) =>
               setDisbursementForm((current) => ({
@@ -1515,9 +1584,9 @@ function LoanForm({
   accounts,
   categories,
   creditBooks,
-  initialCardKey,
   onCardPurchaseSaved,
   nameRef,
+  onOldDebt,
   onChange,
   onCancel,
   onSubmit,
@@ -1529,9 +1598,9 @@ function LoanForm({
   accounts: FinancialAccount[];
   categories: FinancialCategory[];
   creditBooks: CreditBookOption[];
-  initialCardKey: string;
   onCardPurchaseSaved: () => void;
   nameRef: React.RefObject<HTMLInputElement | null>;
+  onOldDebt: () => void;
   onChange: (patch: Partial<LoanFormState>) => void;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
@@ -1539,8 +1608,8 @@ function LoanForm({
 }) {
   const { token } = useAuth();
   const addCategory = useContext(CategoryCreatedContext);
-  const [cardOrigin, setCardOrigin] = useState(Boolean(initialCardKey));
-  const [cardKey, setCardKey] = useState(initialCardKey || creditBooks[0]?.key || '');
+  const [cardOrigin, setCardOrigin] = useState(false);
+  const [cardKey, setCardKey] = useState(creditBooks[0]?.key ?? '');
   const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({ amount: null, installments: 1 });
   const canUseCard =
     form.mode === 'create' && form.direction === 'borrowed' && creditBooks.length > 0;
@@ -1617,9 +1686,18 @@ function LoanForm({
         <div className="mb-5 flex items-start justify-between gap-4 border-b border-border/70 pb-4">
           <div>
             <h2 id="loan-form-title" className="text-[19px] font-semibold text-foreground">
-              {form.direction === 'borrowed' ? 'Nueva deuda' : 'Nueva cuenta por cobrar'}
+              {form.direction === 'borrowed' ? 'Nueva deuda' : 'Le presté a alguien'}
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">Los campos con * son obligatorios.</p>
+            {form.mode === 'create' && (
+              <button
+                type="button"
+                onClick={onOldDebt}
+                className="mt-1 min-h-9 rounded text-left text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300"
+              >
+                ¿Es una deuda que ya venías pagando? Regístrala acá
+              </button>
+            )}
           </div>
           <Button aria-label="Cerrar formulario" onClick={onCancel} disabled={form.submitting}>
             ×
@@ -2612,117 +2690,6 @@ function SchedulePreview({ schedule }: { schedule: LoanSchedule }) {
   );
 }
 
-function OverviewMetrics({
-  borrowed,
-  lent,
-  borrowedCount,
-  lentCount,
-  nextLoan,
-}: {
-  borrowed: Array<[CurrencyCode, string]>;
-  lent: Array<[CurrencyCode, string]>;
-  borrowedCount: number;
-  lentCount: number;
-  nextLoan: LoanObligation | null;
-}) {
-  return (
-    <section aria-label="Resumen" className="grid gap-3 min-[821px]:grid-cols-3">
-      <MoneyMetric
-        label="Yo debo"
-        count={borrowedCount}
-        countLabel={borrowedCount === 1 ? 'deuda activa' : 'deudas activas'}
-        amounts={borrowed}
-        tone="outgoing"
-      />
-      <MoneyMetric
-        label="Me deben"
-        count={lentCount}
-        countLabel={lentCount === 1 ? 'préstamo activo' : 'préstamos activos'}
-        amounts={lent}
-        tone="incoming"
-      />
-      <div className="rounded-xl border border-border/70 bg-card px-4 py-3.5">
-        <p className="text-xs font-medium text-muted-foreground">Próximo vencimiento</p>
-        {nextLoan?.next_installment ? (
-          <>
-            <p className="mt-0.5 text-[22px] font-semibold tabular-nums text-foreground">
-              {formatDate(nextLoan.next_installment.due_on)}
-            </p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-              {nextLoan.name} ·{' '}
-              {formatAmount(nextLoan.next_installment.remaining_amount, nextLoan.currency)}
-            </p>
-          </>
-        ) : (
-          <>
-            <p className="mt-0.5 text-[22px] font-semibold text-foreground">—</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">Sin cuotas pendientes</p>
-          </>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function MoneyMetric({
-  label,
-  count,
-  countLabel,
-  amounts,
-  tone,
-}: {
-  label: string;
-  count: number;
-  countLabel: string;
-  amounts: Array<[CurrencyCode, string]>;
-  tone: 'outgoing' | 'incoming';
-}) {
-  return (
-    <div className="rounded-xl border border-border/70 bg-card px-4 py-3.5">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      {amounts.length === 0 ? (
-        <p
-          className={`mt-0.5 text-[22px] font-semibold tabular-nums ${tone === 'outgoing' ? 'text-rose-700 dark:text-rose-300' : 'text-primary'}`}
-        >
-          {formatAmount('0', 'CLP')}
-        </p>
-      ) : (
-        <div className="mt-0.5 space-y-0.5">
-          {amounts.map(([currency, amount]) => (
-            <p
-              key={currency}
-              className={`text-[22px] font-semibold tabular-nums ${tone === 'outgoing' ? 'text-rose-700 dark:text-rose-300' : 'text-primary'}`}
-            >
-              {formatAmount(amount, currency)}
-            </p>
-          ))}
-        </div>
-      )}
-      <p className="mt-0.5 text-xs text-muted-foreground">
-        {count} {countLabel}
-      </p>
-    </div>
-  );
-}
-
-type LoanGroupMode = 'party' | 'none';
-
-type LoanGroup = {
-  key: string;
-  name: string;
-  kind: string;
-  loans: LoanObligation[];
-  totals: Array<[CurrencyCode, string]>;
-  overdueCount: number;
-};
-
-function unitsToAmount(units: bigint, currency: CurrencyCode): string {
-  if (currency === 'CLP') return units.toString();
-  const negative = units < 0n;
-  const absolute = negative ? -units : units;
-  return `${negative ? '-' : ''}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
-}
-
 function CardPurchaseSummary({
   option,
   snapshot,
@@ -2787,415 +2754,11 @@ function CardPurchaseSummary({
   );
 }
 
-type CardDebt = {
-  option: CreditBookOption;
-  obligation: string;
-  nextCycle: CardBillingCycle | null;
-  nextAmount: string | null;
-};
-
-function CreditCardDebts({
-  books,
-  reloadKey,
-  onRegister,
-}: {
-  books: CreditBookOption[];
-  reloadKey: number;
-  onRegister: (key: string) => void;
-}) {
-  const { token } = useAuth();
-  const [debts, setDebts] = useState<CardDebt[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-    Promise.all(
-      books.map(async (option) => {
-        const { card, book } = option;
-        const [total, cycles] = await Promise.all([
-          getCardObligation(token, card.id, book.id),
-          listAllBillingCycles(token, card.id, book.id),
-        ]);
-        const nextCycle =
-          [...cycles]
-            .filter((cycle) => cycle.status !== 'paid')
-            .sort((left, right) => left.due_on.localeCompare(right.due_on))[0] ?? null;
-        const next = nextCycle
-          ? await getCardObligation(token, card.id, book.id, nextCycle.id)
-          : null;
-        return {
-          option,
-          obligation: total.obligation,
-          nextCycle,
-          nextAmount: next?.obligation ?? null,
-        };
-      }),
-    )
-      .then((items) => {
-        if (cancelled) return;
-        setDebts(items);
-        setError(null);
-      })
-      .catch((caught: CardsApiError) => {
-        if (!cancelled) setError(caught.message ?? 'No se pudo cargar la deuda de las tarjetas.');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token, books, reloadKey]);
-
-  return (
-    <section aria-labelledby="card-debts-title" className="flex flex-col gap-3">
-      <h2
-        id="card-debts-title"
-        className="text-xs font-extrabold uppercase tracking-wide text-muted-foreground"
-      >
-        Tarjetas de crédito
-      </h2>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {!debts && !error && (
-        <p className="text-sm text-muted-foreground">Cargando deuda de tarjetas…</p>
-      )}
-      {debts?.map(({ option, obligation, nextCycle, nextAmount }) => {
-        const { card, book } = option;
-        const limit = book.credit_limit;
-        const used = amountUnits(obligation, book.currency);
-        const limitUnits = limit ? amountUnits(limit, book.currency) : 0n;
-        const percent = limitUnits > 0n ? Math.min(100, Number((used * 100n) / limitUnits)) : 0;
-        const hasNext = nextCycle && nextAmount && amountUnits(nextAmount, book.currency) > 0n;
-        return (
-          <article
-            key={option.key}
-            className="overflow-hidden rounded-[14px] border border-border bg-card"
-          >
-            <header className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3.5 border-b border-border bg-muted/30 px-5 py-4">
-              <span
-                aria-hidden="true"
-                className="flex h-7 w-10 items-center justify-center rounded-md bg-teal-700 text-[10px] font-bold text-white"
-              >
-                {book.currency}
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-[15px] font-bold text-foreground">{option.label}</h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {[card.network, card.last_four ? `•${card.last_four}` : null]
-                    .filter(Boolean)
-                    .join(' ')}
-                  {limit
-                    ? ` · usado ${formatAmount(obligation, book.currency)} de ${formatAmount(limit, book.currency)}`
-                    : ''}
-                </p>
-                {limit && (
-                  <div
-                    role="meter"
-                    aria-label="Cupo usado"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={percent}
-                    className="mt-1.5 h-1.5 max-w-[280px] overflow-hidden rounded-full bg-muted"
-                  >
-                    <div
-                      className={`h-full rounded-full ${percent >= 80 ? 'bg-amber-500' : 'bg-teal-600'}`}
-                      style={{ width: `${percent}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-              <div className="text-right">
-                <p className="text-lg font-bold tabular-nums text-foreground">
-                  {formatAmount(obligation, book.currency)}
-                </p>
-                <p className="text-xs text-muted-foreground">deuda registrada</p>
-              </div>
-            </header>
-            {hasNext && nextCycle && nextAmount && (
-              <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4 border-b border-border/60 py-3.5 pl-[74px] pr-5">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    Próximo pago de la tarjeta
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Ciclo que cierra {formatDate(nextCycle.closing_on)}
-                  </p>
-                </div>
-                <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  Pagar hasta {formatDate(nextCycle.due_on)}
-                </p>
-                <p className="text-right text-sm font-semibold tabular-nums text-foreground">
-                  {formatAmount(nextAmount, book.currency)}
-                </p>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-3 py-3 pl-[74px] pr-5 text-[13px]">
-              <span className="text-muted-foreground">
-                Incluye cuotas futuras ya registradas. No estima pago mínimo.
-              </span>
-              <span className="flex gap-3 font-semibold">
-                <button
-                  type="button"
-                  onClick={() => onRegister(option.key)}
-                  className="text-primary hover:underline"
-                >
-                  Registrar compra
-                </button>
-                <Link to="/bancos-tarjetas" className="text-primary hover:underline">
-                  Pagar en Cuentas y tarjetas
-                </Link>
-              </span>
-            </div>
-          </article>
-        );
-      })}
-    </section>
-  );
-}
-
-function LoanList({
-  tab,
-  loans,
-  history,
-  institutionById,
-  counterpartyById,
-  onCreate,
-  onOpen,
-}: {
-  tab: TabId;
-  loans: LoanObligation[];
-  history: LoanObligation[];
-  institutionById: Map<number, FinancialInstitution>;
-  counterpartyById: Map<number, FinancialCounterparty>;
-  onCreate: () => void;
-  onOpen: (loan: LoanObligation) => void;
-}) {
-  const [groupMode, setGroupMode] = useState<LoanGroupMode>('party');
-  const groupable = tab === 'borrowed' || tab === 'lent';
-  const empty =
-    tab === 'borrowed'
-      ? {
-          icon: '💳',
-          title: 'No tienes deudas registradas',
-          description:
-            'Registra un crédito o una compra en cuotas para llevar el control de lo que debes.',
-          action: 'Agregar una deuda',
-        }
-      : tab === 'lent'
-        ? {
-            icon: '🤝',
-            title: 'Nadie te debe dinero por ahora',
-            description:
-              'Si le prestas plata a alguien, regístralo y te ayudamos a recordar los cobros.',
-            action: 'Registrar un préstamo',
-          }
-        : {
-            icon: '🧾',
-            title: 'Aún no registras deudas ni préstamos',
-            description:
-              'Agrega una deuda o un préstamo y verás aquí cuánto queda por pagar y cuándo vence cada cuota.',
-            action: 'Agregar el primero',
-          };
-  const rowProps = { institutionById, counterpartyById, onOpen };
-
-  if (loans.length === 0 && history.length === 0) {
-    return (
-      <Card className="overflow-hidden rounded-[14px] p-0">
-        <div className="px-5 py-12 text-center">
-          <div aria-hidden="true" className="text-[34px]">
-            {empty.icon}
-          </div>
-          <h2 className="mt-2 text-base font-semibold text-foreground">{empty.title}</h2>
-          <p className="mx-auto mt-1 max-w-[42ch] text-sm text-muted-foreground">
-            {empty.description}
-          </p>
-          <Button primary className="mt-4" onClick={onCreate}>
-            {empty.action}
-          </Button>
-        </div>
-      </Card>
-    );
-  }
-
-  const groups =
-    groupable && groupMode === 'party'
-      ? groupLoansByParty(loans, institutionById, counterpartyById)
-      : null;
-  const partyNoun =
-    tab === 'borrowed'
-      ? groups?.length === 1
-        ? 'acreedor'
-        : 'acreedores'
-      : groups?.length === 1
-        ? 'deudor'
-        : 'deudores';
-
-  return (
-    <div className="flex flex-col gap-3.5">
-      {groupable && loans.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span id="loan-group-label">Agrupar por</span>
-          <div role="group" aria-labelledby="loan-group-label" className="flex gap-1.5">
-            {(
-              [
-                ['party', 'Persona o institución'],
-                ['none', 'Sin agrupar'],
-              ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={groupMode === mode}
-                onClick={() => setGroupMode(mode)}
-                className={`min-h-8 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${groupMode === mode ? 'border-transparent bg-primary/10 text-primary' : 'bg-card text-muted-foreground hover:text-foreground'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <span className="ml-auto tabular-nums">
-            {groups ? `${groups.length} ${partyNoun} · ` : ''}
-            {loans.length} {loans.length === 1 ? 'activa' : 'activas'}
-          </span>
-        </div>
-      )}
-
-      {loans.length === 0 ? (
-        <Card className="rounded-[14px] px-5 py-8 text-center text-sm text-muted-foreground">
-          No hay obligaciones activas en esta vista.
-        </Card>
-      ) : groups ? (
-        groups.map((group) => (
-          <Card key={group.key} className="overflow-hidden rounded-[14px] p-0">
-            <section aria-labelledby={`loan-group-${group.key}`}>
-              <header className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3.5 border-b bg-muted/30 px-5 py-4">
-                <div
-                  aria-hidden="true"
-                  className={`grid h-10 w-10 place-items-center rounded-full font-semibold ${tab === 'borrowed' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-primary/10 text-primary'}`}
-                >
-                  {group.name.charAt(0).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <h2
-                    id={`loan-group-${group.key}`}
-                    className="truncate text-[15px] font-semibold text-foreground"
-                  >
-                    {group.name}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {group.kind} · {group.loans.length}{' '}
-                    {tab === 'borrowed'
-                      ? group.loans.length === 1
-                        ? 'deuda'
-                        : 'deudas'
-                      : group.loans.length === 1
-                        ? 'préstamo'
-                        : 'préstamos'}
-                    {group.overdueCount > 0 && (
-                      <span className="font-semibold text-rose-700 dark:text-rose-300">
-                        {' '}
-                        · {group.overdueCount} con cuota vencida
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <div className="text-right tabular-nums">
-                  {group.totals.map(([currency, amount]) => (
-                    <p
-                      key={currency}
-                      className="text-lg font-semibold leading-tight text-foreground"
-                    >
-                      {formatAmount(amount, currency)}
-                    </p>
-                  ))}
-                  <p className="text-xs text-muted-foreground">
-                    por {tab === 'borrowed' ? 'pagar' : 'cobrar'}
-                  </p>
-                </div>
-              </header>
-              <div className="divide-y">
-                {group.loans.map((loan) => (
-                  <LoanRow key={loan.id} loan={loan} nested {...rowProps} />
-                ))}
-              </div>
-            </section>
-          </Card>
-        ))
-      ) : (
-        <Card className="overflow-hidden rounded-[14px] p-0">
-          <div className="divide-y">
-            {loans.map((loan) => (
-              <LoanRow key={loan.id} loan={loan} {...rowProps} />
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {history.length > 0 && (
-        <details className="rounded-[14px] border bg-card">
-          <summary className="cursor-pointer px-5 py-3.5 text-sm font-semibold text-foreground">
-            Pagadas y cerradas ({history.length})
-          </summary>
-          <div className="divide-y border-t">
-            {history.map((loan) => (
-              <LoanRow key={loan.id} loan={loan} {...rowProps} />
-            ))}
-          </div>
-        </details>
-      )}
-    </div>
-  );
-}
-
-function groupLoansByParty(
-  loans: LoanObligation[],
-  institutionById: Map<number, FinancialInstitution>,
-  counterpartyById: Map<number, FinancialCounterparty>,
-): LoanGroup[] {
-  const groups = new Map<string, LoanGroup>();
-  for (const loan of loans) {
-    const key = loan.institution_id
-      ? `institution-${loan.institution_id}`
-      : loan.counterparty_id
-        ? `person-${loan.counterparty_id}`
-        : 'none';
-    let group = groups.get(key);
-    if (!group) {
-      group = {
-        key,
-        name: loan.institution_id
-          ? (institutionById.get(loan.institution_id)?.name ?? 'Institución')
-          : loan.counterparty_id
-            ? (counterpartyById.get(loan.counterparty_id)?.alias ?? 'Persona')
-            : 'Sin contraparte',
-        kind: loan.institution_id
-          ? 'Institución'
-          : loan.counterparty_id
-            ? 'Persona'
-            : 'Sin contraparte',
-        loans: [],
-        totals: [],
-        overdueCount: 0,
-      };
-      groups.set(key, group);
-    }
-    group.loans.push(loan);
-    if (loan.is_overdue) group.overdueCount += 1;
-  }
-  const result = [...groups.values()];
-  for (const group of result) group.totals = sumByCurrency(group.loans);
-  // Largest pending amount first, comparing only within the same currency (CLP, USD, EUR order).
-  return result.sort((left, right) => {
-    const [leftCurrency, leftAmount] = left.totals[0] ?? ['EUR', '0'];
-    const [rightCurrency, rightAmount] = right.totals[0] ?? ['EUR', '0'];
-    const currencyOrder = CURRENCIES.indexOf(leftCurrency) - CURRENCIES.indexOf(rightCurrency);
-    if (currencyOrder !== 0) return currencyOrder;
-    const difference =
-      amountUnits(rightAmount, rightCurrency) - amountUnits(leftAmount, leftCurrency);
-    return difference > 0n ? 1 : difference < 0n ? -1 : left.name.localeCompare(right.name, 'es');
-  });
+function unitsToAmount(units: bigint, currency: CurrencyCode): string {
+  if (currency === 'CLP') return units.toString();
+  const negative = units < 0n;
+  const absolute = negative ? -units : units;
+  return `${negative ? '-' : ''}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
 }
 
 function amountUnits(value: string, currency: CurrencyCode): bigint {
@@ -3205,117 +2768,6 @@ function amountUnits(value: string, currency: CurrencyCode): bigint {
     BigInt(whole) * 10n ** BigInt(scale) +
     BigInt(fraction.padEnd(scale, '0').slice(0, scale) || '0')
   );
-}
-
-function LoanRow({
-  loan,
-  nested = false,
-  institutionById,
-  counterpartyById,
-  onOpen,
-}: {
-  loan: LoanObligation;
-  nested?: boolean;
-  institutionById: Map<number, FinancialInstitution>;
-  counterpartyById: Map<number, FinancialCounterparty>;
-  onOpen: (loan: LoanObligation) => void;
-}) {
-  const source = loan.institution_id
-    ? institutionById.get(loan.institution_id)?.name
-    : loan.counterparty_id
-      ? counterpartyById.get(loan.counterparty_id)?.alias
-      : null;
-  const progress = Math.min(
-    100,
-    Math.round((loan.paid_installment_count / loan.installment_count) * 100),
-  );
-  return (
-    <article
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(loan)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onOpen(loan);
-        }
-      }}
-      className={`grid cursor-pointer items-center gap-4 py-4 pr-5 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-        nested
-          ? 'grid-cols-[minmax(0,1fr)] pl-5 min-[821px]:grid-cols-[minmax(0,1fr)_11.875rem_auto] min-[821px]:pl-[4.625rem]'
-          : 'grid-cols-[2.5rem_minmax(0,1fr)] pl-5 min-[821px]:grid-cols-[2.5rem_minmax(0,1fr)_11.875rem_auto]'
-      }`}
-    >
-      {!nested && (
-        <div
-          aria-hidden="true"
-          className={`grid h-10 w-10 place-items-center rounded-full text-lg font-semibold ${loan.direction === 'borrowed' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'bg-primary/10 text-primary'}`}
-        >
-          {loan.direction === 'borrowed' ? '↓' : '↑'}
-        </div>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-foreground">{loan.name}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {nested
-            ? loanStatusLabel(loan)
-            : `${loan.direction === 'borrowed' ? 'Le debes a' : 'Te debe'} ${source || 'Sin contraparte'}`}
-        </p>
-      </div>
-      <div className={nested ? '' : 'col-span-2 min-[821px]:col-span-1'}>
-        {loan.first_due_on === null ? (
-          <p className="text-xs text-muted-foreground">Sin fecha de pago definida</p>
-        ) : (
-          <>
-            <p className="text-xs tabular-nums text-muted-foreground">
-              Cuota {loan.paid_installment_count} de {loan.installment_count}
-            </p>
-            <div
-              role="progressbar"
-              aria-label={`Progreso de ${loan.name}`}
-              aria-valuemin={0}
-              aria-valuemax={loan.installment_count}
-              aria-valuenow={loan.paid_installment_count}
-              className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
-            >
-              <div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} />
-            </div>
-            <p
-              className={`mt-1 text-xs tabular-nums ${loan.is_overdue ? 'font-semibold text-rose-700 dark:text-rose-300' : 'text-muted-foreground'}`}
-            >
-              {loan.next_installment?.due_on
-                ? `${loan.is_overdue ? 'Vencida' : 'Próxima'}: ${formatDate(loan.next_installment.due_on)}`
-                : 'Sin cuotas pendientes'}
-            </p>
-          </>
-        )}
-      </div>
-      <div
-        className={`tabular-nums ${nested ? 'text-left min-[821px]:text-right' : 'col-span-2 text-left min-[821px]:col-span-1 min-[821px]:text-right'}`}
-      >
-        <p className="text-sm font-semibold text-foreground">
-          {formatAmount(
-            loan.status === 'active' ? loan.outstanding_principal : loan.principal,
-            loan.currency,
-          )}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {loan.status === 'active'
-            ? `por ${loan.direction === 'borrowed' ? 'pagar' : 'cobrar'}`
-            : loanStatusLabel(loan)}
-        </p>
-      </div>
-    </article>
-  );
-}
-
-function loanStatusLabel(loan: LoanObligation): string {
-  if (loan.status === 'paid') return 'Pagada';
-  if (loan.status === 'cancelled') return 'Cancelada';
-  if (loan.status === 'draft') return 'Borrador';
-  return loan.first_due_on === null
-    ? 'Sin fecha de pago'
-    : `${loan.installment_count} ${loan.installment_count === 1 ? 'cuota' : 'cuotas'}`;
 }
 
 function LoanDetail({
@@ -3329,7 +2781,6 @@ function LoanDetail({
   prepaymentForm,
   prepaymentResult,
   busyKey,
-  onClose,
   onOpenDisbursement,
   onDisbursementChange,
   onSubmitDisbursement,
@@ -3358,7 +2809,6 @@ function LoanDetail({
   prepaymentForm: PrepaymentFormState;
   prepaymentResult: LoanPrepaymentPreview | null;
   busyKey: string | null;
-  onClose: () => void;
   onOpenDisbursement: () => void;
   onDisbursementChange: (patch: Partial<DisbursementFormState>) => void;
   onSubmitDisbursement: (event: React.FormEvent) => void;
@@ -3403,7 +2853,6 @@ function LoanDetail({
             {methodLabel(loan)}
           </p>
         </div>
-        <Button onClick={onClose}>Cerrar</Button>
       </div>
       {loan.status === 'active' && !disbursementOpen && !paymentOpen && !prepaymentOpen && (
         <div className="mt-4 flex flex-wrap gap-2 rounded-lg bg-muted/30 p-2">
@@ -3784,40 +3233,12 @@ function PaymentForm({
         </select>
       </Field>
       <MoneyField
-        label="Abono al capital"
+        label={hasCosts ? 'Abono al capital' : 'Monto'}
         help="Parte del pago que reduce directamente el saldo de la deuda. No se considera gasto ni ingreso."
         currency={loan.currency}
         value={form.principal}
         onChange={(value) => onChange({ principal: value })}
         required
-      />
-      <MoneyField
-        label="Interés"
-        help="Parte del pago cobrada por el uso del dinero. En una deuda propia se registra como gasto."
-        currency={loan.currency}
-        value={form.interest}
-        onChange={(value) => onChange({ interest: value })}
-      />
-      <MoneyField
-        label="Seguro"
-        help="Monto del seguro incluido en este pago, según el contrato o la cartola."
-        currency={loan.currency}
-        value={form.insurance}
-        onChange={(value) => onChange({ insurance: value })}
-      />
-      <MoneyField
-        label="Comisión"
-        help="Comisión cobrada específicamente en este pago. Si no corresponde, déjala en cero."
-        currency={loan.currency}
-        value={form.fee}
-        onChange={(value) => onChange({ fee: value })}
-      />
-      <MoneyField
-        label="Otros cobros"
-        help="Otros cargos conocidos del pago que no corresponden a capital, interés, seguro o comisión."
-        currency={loan.currency}
-        value={form.other}
-        onChange={(value) => onChange({ other: value })}
       />
       <Field
         label="Fecha del pago"
@@ -3831,6 +3252,44 @@ function PaymentForm({
           className={inputClass}
         />
       </Field>
+      <details
+        open={hasCosts || undefined}
+        className="rounded-lg border bg-background px-3 py-2 md:col-span-2 xl:col-span-3"
+      >
+        <summary className="cursor-pointer py-1 text-sm font-semibold text-foreground">
+          Agregar interés, seguro o comisión
+        </summary>
+        <div className="grid gap-3 pb-2 pt-3 md:grid-cols-2">
+          <MoneyField
+            label="Interés"
+            help="Parte del pago cobrada por el uso del dinero. En una deuda propia se registra como gasto."
+            currency={loan.currency}
+            value={form.interest}
+            onChange={(value) => onChange({ interest: value })}
+          />
+          <MoneyField
+            label="Seguro"
+            help="Monto del seguro incluido en este pago, según el contrato o la cartola."
+            currency={loan.currency}
+            value={form.insurance}
+            onChange={(value) => onChange({ insurance: value })}
+          />
+          <MoneyField
+            label="Comisión"
+            help="Comisión cobrada específicamente en este pago. Si no corresponde, déjala en cero."
+            currency={loan.currency}
+            value={form.fee}
+            onChange={(value) => onChange({ fee: value })}
+          />
+          <MoneyField
+            label="Otros cobros"
+            help="Otros cargos conocidos del pago que no corresponden a capital, interés, seguro o comisión."
+            currency={loan.currency}
+            value={form.other}
+            onChange={(value) => onChange({ other: value })}
+          />
+        </div>
+      </details>
       {hasCosts && (
         <Field
           label="Categoría del gasto o ingreso"
@@ -4152,34 +3611,6 @@ function InstallmentTable({
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-function TabList({ active, onChange }: { active: TabId; onChange: (tab: TabId) => void }) {
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: 'overview', label: 'Resumen' },
-    { id: 'borrowed', label: 'Yo debo' },
-    { id: 'lent', label: 'Me deben' },
-  ];
-  return (
-    <div
-      role="tablist"
-      aria-label="Deudas y préstamos"
-      className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-xl bg-muted p-1"
-    >
-      {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          role="tab"
-          aria-selected={active === tab.id}
-          onClick={() => onChange(tab.id)}
-          className={`h-9 shrink-0 rounded-[9px] px-4 text-sm font-semibold transition-colors ${active === tab.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-        >
-          {tab.label}
-        </button>
-      ))}
     </div>
   );
 }

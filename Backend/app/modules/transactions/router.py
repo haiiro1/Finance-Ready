@@ -110,6 +110,7 @@ def list_events(
     loans_only: bool = Query(default=False),
     reconciled: bool | None = Query(default=None),
     include_deleted: bool = Query(default=False),
+    q: str | None = Query(default=None, max_length=100),
     limit: int = Query(default=50, ge=1, le=100),
     cursor: str | None = Query(default=None),
     current_user: User = Depends(get_financial_user),
@@ -133,6 +134,7 @@ def list_events(
             loans_only=loans_only,
             reconciled=reconciled,
             include_deleted=include_deleted,
+            q=q.strip() if q else None,
             limit=limit,
             cursor=cursor,
         )

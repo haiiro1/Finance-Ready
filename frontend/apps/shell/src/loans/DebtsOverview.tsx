@@ -1,0 +1,274 @@
+import type {
+  FinancialCounterparty,
+  FinancialInstitution,
+  LoanObligation,
+} from '@finance-ready/shared-types';
+import { formatShortDate, isPositiveAmount } from '../cards/cardReadings';
+import { BUTTON_ROW, BUTTON_TEXT } from '../shell/classes';
+import { ItemRow, ProgressBar, RowList, SectionCard } from '../shell/SectionCard';
+import { formatMoney } from '../transactions/money';
+import type { CardDebt } from './cardDebts';
+import { installmentLine, moneyTotal, type Money } from './debtSummary';
+
+type Names = {
+  institutionById: Map<number, FinancialInstitution>;
+  counterpartyById: Map<number, FinancialCounterparty>;
+};
+
+type RowData = {
+  key: string;
+  title: string;
+  detail: string;
+  late: boolean;
+  dueOn: string | null;
+  money: Money;
+  progress?: { line: string; paid: number; total: number };
+  action: { label: string; onClick: () => void };
+  onOpen?: () => void;
+};
+
+/** Active debts and drafts, soonest to pay first; the ones without a date go last. */
+export function DebtsOverview({
+  loans,
+  cards,
+  cardsError,
+  today,
+  institutionById,
+  counterpartyById,
+  onRetryCards,
+  onOpen,
+  onPay,
+  onContinueDraft,
+  onPayCard,
+}: Names & {
+  loans: LoanObligation[];
+  cards: CardDebt[] | null;
+  cardsError: string | null;
+  today: string;
+  onRetryCards: () => void;
+  onOpen: (loan: LoanObligation) => void;
+  onPay: (loan: LoanObligation) => void;
+  onContinueDraft: (loan: LoanObligation) => void;
+  onPayCard: (debt: CardDebt) => void;
+}) {
+  const loanRow = (loan: LoanObligation): RowData => {
+    const borrowed = loan.direction === 'borrowed';
+    const party = loanParty(loan, { institutionById, counterpartyById });
+    const next = loan.next_installment;
+    const dueOn = loan.status === 'active' ? (next?.due_on ?? null) : null;
+    const draft = loan.status === 'draft';
+    const undelivered = loan.status === 'active' && !isPositiveAmount(loan.outstanding_principal);
+    const line = installmentLine(loan);
+    const when = draft
+      ? 'borrador, todavía no cuenta'
+      : undelivered
+        ? 'falta anotar la entrega del dinero'
+        : dueOn
+          ? `${line ? 'próxima cuota' : 'se paga'} el ${formatShortDate(dueOn)}`
+          : 'sin fecha de pago';
+    const late = loan.is_overdue && dueOn !== null;
+    const about = borrowed ? party : party ? loan.name : null;
+    const status = late ? `venció el ${formatShortDate(dueOn)}` : when;
+    return {
+      key: `loan-${loan.id}`,
+      title: borrowed ? loan.name : (party ?? loan.name),
+      detail: about ? `${about}, ${status}` : status.charAt(0).toUpperCase() + status.slice(1),
+      late,
+      dueOn,
+      money: {
+        amount: draft || undelivered ? loan.principal : loan.outstanding_principal,
+        currency: loan.currency,
+      },
+      progress: line
+        ? { line, paid: loan.paid_installment_count, total: loan.installment_count }
+        : undefined,
+      action: draft
+        ? { label: 'Continuar', onClick: () => onContinueDraft(loan) }
+        : undelivered
+          ? { label: 'Completar', onClick: () => onOpen(loan) }
+          : {
+              label: borrowed ? (line ? 'Pagar cuota' : 'Pagar') : 'Ya me pagó',
+              onClick: () => onPay(loan),
+            },
+      onOpen: () => onOpen(loan),
+    };
+  };
+  const cardRow = (debt: CardDebt): RowData => {
+    const { card, book, key } = debt.option;
+    const bank = institutionById.get(card.institution_id)?.name;
+    const late = debt.dueOn !== null && debt.dueOn < today;
+    const when = debt.dueOn
+      ? `${late ? 'venció' : 'se paga'} el ${formatShortDate(debt.dueOn)}`
+      : 'sin período abierto';
+    return {
+      key: `card-${key}`,
+      title: card.alias,
+      detail: bank ? `${bank}, ${when}` : when.charAt(0).toUpperCase() + when.slice(1),
+      late,
+      dueOn: debt.dueOn,
+      money: { amount: debt.obligation, currency: book.currency },
+      action: { label: 'Pagar', onClick: () => onPayCard(debt) },
+    };
+  };
+  const active = (direction: LoanObligation['direction']) =>
+    loans.filter((loan) => loan.direction === direction && loan.status === 'active');
+  const rows = (direction: LoanObligation['direction'], extra: RowData[]) =>
+    [
+      ...extra,
+      ...loans
+        .filter(
+          (loan) =>
+            loan.direction === direction && (loan.status === 'active' || loan.status === 'draft'),
+        )
+        .map(loanRow),
+    ].sort((left, right) => (left.dueOn ?? '9999').localeCompare(right.dueOn ?? '9999'));
+
+  const owedRows = rows('borrowed', (cards ?? []).map(cardRow));
+  const lentRows = rows('lent', []);
+
+  return (
+    <>
+      <SectionCard
+        title="Lo que debes"
+        value={
+          moneyTotal([...active('borrowed').map(loanMoney), ...(cards ?? []).map(cardMoney)]) ||
+          undefined
+        }
+      >
+        {cardsError ? (
+          <p role="alert" className="border-t py-3">
+            No pudimos cargar tus tarjetas, así que no están en este total.{' '}
+            <button type="button" onClick={onRetryCards} className={BUTTON_TEXT}>
+              Reintentar
+            </button>
+          </p>
+        ) : cards ? null : (
+          <p role="status" className="border-t py-4 text-muted-foreground">
+            Cargando tus tarjetas…
+          </p>
+        )}
+        <DebtRows rows={owedRows} empty={cards ? 'No tienes deudas anotadas.' : null} />
+      </SectionCard>
+      <SectionCard
+        title="Lo que te deben"
+        value={moneyTotal(active('lent').map(loanMoney)) || undefined}
+      >
+        <DebtRows rows={lentRows} empty="Nadie te debe por ahora." />
+      </SectionCard>
+    </>
+  );
+}
+
+function loanParty(loan: LoanObligation, names: Names): string | null {
+  if (loan.institution_id) return names.institutionById.get(loan.institution_id)?.name ?? null;
+  return loan.counterparty_id
+    ? (names.counterpartyById.get(loan.counterparty_id)?.alias ?? null)
+    : null;
+}
+
+const loanMoney = (loan: LoanObligation): Money => ({
+  amount: loan.outstanding_principal,
+  currency: loan.currency,
+});
+const cardMoney = (debt: CardDebt): Money => ({
+  amount: debt.obligation,
+  currency: debt.option.book.currency,
+});
+
+function DebtRows({ rows, empty }: { rows: RowData[]; empty: string | null }) {
+  if (rows.length === 0) {
+    return empty && <p className="border-t py-5 text-muted-foreground">{empty}</p>;
+  }
+  return (
+    <RowList>
+      {rows.map(({ key, title, detail, late, money, progress, action, onOpen }) => (
+        <ItemRow
+          key={key}
+          title={
+            onOpen ? (
+              <button
+                type="button"
+                onClick={onOpen}
+                className="rounded-sm text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {title}
+              </button>
+            ) : (
+              title
+            )
+          }
+          detail={
+            late ? (
+              <span className="font-semibold text-rose-700 dark:text-rose-300">{detail}</span>
+            ) : (
+              detail
+            )
+          }
+          amount={formatMoney(money.amount, money.currency)}
+          action={
+            <button
+              type="button"
+              onClick={action.onClick}
+              aria-label={`${action.label}: ${title}`}
+              className={`${BUTTON_ROW} sm:w-36`}
+            >
+              {action.label}
+            </button>
+          }
+        >
+          {progress && (
+            <>
+              <ProgressBar percent={(progress.paid / progress.total) * 100} label={progress.line} />
+              <p aria-hidden="true" className="mt-2 text-sm text-muted-foreground sm:text-[15px]">
+                {progress.line}
+              </p>
+            </>
+          )}
+        </ItemRow>
+      ))}
+    </RowList>
+  );
+}
+
+/** Paid and cancelled debts, out of the way but still one tap from their schedule. */
+export function DebtHistory({
+  loans,
+  onOpen,
+}: {
+  loans: LoanObligation[];
+  onOpen: (loan: LoanObligation) => void;
+}) {
+  if (loans.length === 0) return null;
+  return (
+    <details className="rounded-2xl bg-card px-5 sm:px-8">
+      <summary className="cursor-pointer rounded-sm py-4 font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        Pagadas y canceladas ({loans.length})
+      </summary>
+      <ul className="divide-y border-t">
+        {loans.map((loan) => (
+          <li key={loan.id}>
+            <button
+              type="button"
+              onClick={() => onOpen(loan)}
+              className="flex w-full items-center justify-between gap-4 rounded-sm py-4 text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="min-w-0 wrap-anywhere">
+                <span className="block font-semibold text-foreground">{loan.name}</span>
+                <span className="block text-[15px] text-muted-foreground">
+                  {loan.status === 'cancelled'
+                    ? 'Cancelada'
+                    : loan.direction === 'borrowed'
+                      ? 'La pagaste completa'
+                      : 'Te la pagaron completa'}
+                </span>
+              </span>
+              <span className="whitespace-nowrap font-semibold tabular-nums text-muted-foreground">
+                {formatMoney(loan.principal, loan.currency)}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}

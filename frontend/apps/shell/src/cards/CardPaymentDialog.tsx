@@ -6,7 +6,8 @@ import type {
   FinancialAccount,
   FinancialCard,
 } from '@finance-ready/shared-types';
-import { DialogShell } from '../shell/DialogShell';
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, INPUT } from '../shell/classes';
+import { DialogActions, DialogShell } from '../shell/DialogShell';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
@@ -173,9 +174,9 @@ export function CardPaymentDialog({
           Esta tarjeta no tiene montos pendientes en {currency}.
         </p>
       ) : (
-        <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-5">
+        <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-6">
           <fieldset>
-            <legend className="mb-2 text-xs font-bold text-foreground">¿Qué período pagas?</legend>
+            <legend className="mb-2 font-semibold text-foreground">¿Qué período pagas?</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {options.map((option) => {
                 const active = option.cycle.id === cycleId;
@@ -187,14 +188,14 @@ export function CardPaymentDialog({
                     aria-pressed={active}
                     disabled={submitting}
                     onClick={() => chooseCycle(option)}
-                    className={`rounded-lg border px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                      active ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'
+                    className={`rounded-[10px] border-2 bg-card px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      active ? 'border-primary' : 'border-border hover:border-input'
                     }`}
                   >
-                    <span className="block text-sm font-bold text-foreground">
+                    <span className="block font-semibold text-foreground">
                       {billed ? 'Facturado' : 'Por facturar'}
                     </span>
-                    <span className="block text-xs text-muted-foreground">
+                    <span className="block text-sm text-muted-foreground">
                       {formatMoney(option.pending, currency)},{' '}
                       {billed
                         ? `paga hasta el ${formatShortDate(option.cycle.due_on)}`
@@ -206,8 +207,8 @@ export function CardPaymentDialog({
             </div>
           </fieldset>
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="pay-account" className="text-xs font-bold text-foreground">
+          <div className="flex min-w-0 flex-col gap-2">
+            <label htmlFor="pay-account" className="font-semibold text-foreground">
               ¿Desde qué cuenta pagas?
             </label>
             <select
@@ -215,7 +216,7 @@ export function CardPaymentDialog({
               value={accountId}
               disabled={submitting || payAccounts.length === 0}
               onChange={(event) => setAccountId(Number(event.target.value))}
-              className={FIELD}
+              className={INPUT}
             >
               {payAccounts.map((account) => (
                 <option key={account.id} value={account.id}>
@@ -223,7 +224,7 @@ export function CardPaymentDialog({
                 </option>
               ))}
             </select>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {payAccounts.length === 0
                 ? `No tienes cuentas activas en ${currency}. Agrega una para pagar esta tarjeta.`
                 : `Solo cuentas en ${currency}, la moneda de esta tarjeta.`}
@@ -231,8 +232,8 @@ export function CardPaymentDialog({
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="pay-amount" className="text-xs font-bold text-foreground">
+            <div className="flex min-w-0 flex-col gap-2">
+              <label htmlFor="pay-amount" className="font-semibold text-foreground">
                 Monto
               </label>
               <input
@@ -250,25 +251,25 @@ export function CardPaymentDialog({
                   setAmountError(null);
                 }}
                 onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
-                className={`${FIELD} font-bold`}
+                className={INPUT}
               />
               {amountError && (
                 <p
                   id="pay-amount-error"
                   role="alert"
-                  className="text-xs font-semibold text-rose-700 dark:text-rose-300"
+                  className="text-sm font-medium text-rose-700 dark:text-rose-300"
                 >
                   {amountError}
                 </p>
               )}
-              <p id="pay-amount-hint" className="text-xs text-muted-foreground">
+              <p id="pay-amount-hint" className="text-sm text-muted-foreground">
                 {selected
                   ? `Pendiente: ${formatMoney(selected.pending, currency)}. Puedes pagar menos.`
                   : ''}
               </p>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="pay-date" className="text-xs font-bold text-foreground">
+            <div className="flex min-w-0 flex-col gap-2">
+              <label htmlFor="pay-date" className="font-semibold text-foreground">
                 Fecha del pago
               </label>
               <input
@@ -277,13 +278,13 @@ export function CardPaymentDialog({
                 value={occurredOn}
                 disabled={submitting}
                 onChange={(event) => setOccurredOn(event.target.value)}
-                className={FIELD}
+                className={INPUT}
               />
             </div>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="pay-description" className="text-xs font-bold text-foreground">
+          <div className="flex min-w-0 flex-col gap-2">
+            <label htmlFor="pay-description" className="font-semibold text-foreground">
               Descripción
             </label>
             <input
@@ -292,41 +293,35 @@ export function CardPaymentDialog({
               maxLength={200}
               disabled={submitting}
               onChange={(event) => setDescription(event.target.value)}
-              className={FIELD}
+              className={INPUT}
             />
           </div>
 
           {error && (
-            <p
-              role="alert"
-              className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
-            >
+            <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
               {error}
             </p>
           )}
 
-          <div className="flex justify-end gap-2">
+          <DialogActions>
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+              className={`max-sm:hidden ${BUTTON_SECONDARY}`}
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={submitting || payAccounts.length === 0}
-              className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className={BUTTON_PRIMARY}
             >
               {submitting ? 'Pagando…' : 'Registrar pago'}
             </button>
-          </div>
+          </DialogActions>
         </form>
       )}
     </DialogShell>
   );
 }
-
-const FIELD =
-  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';

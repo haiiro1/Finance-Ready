@@ -17,6 +17,8 @@ const VerifyEmailPage = named(() => import('./auth/VerifyEmailPage'), 'VerifyEma
 const ForgotPasswordPage = named(() => import('./auth/ForgotPasswordPage'), 'ForgotPasswordPage');
 const ResetPasswordPage = named(() => import('./auth/ResetPasswordPage'), 'ResetPasswordPage');
 const ShellLayout = named(() => import('./shell/ShellLayout'), 'ShellLayout');
+const MorePage = named(() => import('./shell/MorePage'), 'MorePage');
+const FirstStepsPage = named(() => import('./onboarding/FirstStepsPage'), 'FirstStepsPage');
 const DashboardPage = named(() => import('./dashboard/DashboardPage'), 'DashboardPage');
 const FinanzasPage = named(() => import('./finanzas/FinanzasPage'), 'FinanzasPage');
 const BancosTarjetasPage = named(
@@ -61,6 +63,7 @@ function App() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route element={<ProtectedRoute />}>
             <Route element={<ShellLayout />}>
+              <Route path="/primeros-pasos" element={<FirstStepsPage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/finanzas" element={<FinanzasPage />} />
               <Route path="/bancos-tarjetas" element={<BancosTarjetasPage />} />
@@ -68,6 +71,7 @@ function App() {
               <Route path="/suscripciones" element={<SuscripcionesPage />} />
               <Route path="/reportes" element={<ReportesPage />} />
               <Route path="/configuracion" element={<ConfiguracionPage />} />
+              <Route path="/mas" element={<MorePage />} />
             </Route>
           </Route>
           <Route path="*" element={<NotFoundPage />} />
