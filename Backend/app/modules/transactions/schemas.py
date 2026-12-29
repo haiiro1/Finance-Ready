@@ -100,6 +100,7 @@ class EventKind(str, Enum):
     card_payment = "card_payment"
     loan_disbursement = "loan_disbursement"
     loan_payment = "loan_payment"
+    opening_debt = "opening_debt"
     refund = "refund"
     reversal = "reversal"
     adjustment = "adjustment"
@@ -143,6 +144,24 @@ def clean_text(value: str, field: str, maximum: int) -> str:
     return cleaned
 
 
+class SharedPart(SQLModel):
+    """The part of an expense that someone else will pay back."""
+
+    model_config = ConfigDict(extra="forbid")
+    person: str
+    amount: Decimal
+
+    @field_validator("person")
+    @classmethod
+    def validate_person(cls, value: str) -> str:
+        return clean_text(value, "person", 120)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal:
+        return parse_money(value, "amount")
+
+
 class ManualEventCreate(SQLModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -159,6 +178,7 @@ class ManualEventCreate(SQLModel):
     note: str | None = None
     # Optional so older clients keep working; a retry with the same key returns the same event.
     idempotency_key: str | None = None
+    shared: SharedPart | None = None
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -209,6 +229,12 @@ class ManualEventCreate(SQLModel):
             raise ValueError("manual income and expense require account_id and category_id")
         elif self.source_account_id is not None or self.target_account_id is not None:
             raise ValueError("manual income and expense do not accept transfer accounts")
+        if self.shared is not None:
+            if self.kind != EventKind.manual_expense:
+                raise ValueError("only expenses can be shared")
+            validate_scale(self.currency, self.shared.amount, "shared")
+            if self.shared.amount > self.amount:
+                raise ValueError("shared amount cannot exceed the expense")
         return self
 
 
@@ -410,6 +436,7 @@ class CardPurchaseCreate(SQLModel):
     rate_source: str | None = None
     rate_observed_at: datetime | None = None
     converted_at: datetime | None = None
+    shared: SharedPart | None = None
 
     @field_validator(
         "billed_amount", "interest_amount", "fee_amount", "original_amount", mode="before"
@@ -465,7 +492,29 @@ class CardPurchaseCreate(SQLModel):
             value is not None for value in conversion
         ):
             raise ValueError("conversion fields must be provided together")
+        if self.shared is not None and self.shared.amount > self.billed_amount:
+            raise ValueError("shared amount cannot exceed the purchase")
         return self
+
+
+class CardOpeningDebtCreate(SQLModel):
+    """What the card already owed before its movements were recorded here."""
+
+    model_config = ConfigDict(extra="forbid")
+    card_currency_book_id: int
+    amount: Decimal
+    description: str = "Deuda anterior de la tarjeta"
+    idempotency_key: str
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal:
+        return parse_money(value, "amount")
+
+    @field_validator("description", "idempotency_key")
+    @classmethod
+    def validate_texts(cls, value: str, info) -> str:
+        return clean_text(value, info.field_name, 200 if info.field_name == "description" else 120)
 
 
 class CardPaymentCreate(SQLModel):
@@ -490,6 +539,7 @@ class CardPaymentCreate(SQLModel):
 class LoanDisbursementMode(str, Enum):
     cash = "cash"
     purchase = "purchase"
+    opening = "opening"
 
 
 class LoanDisbursementCreate(SQLModel):
@@ -497,6 +547,9 @@ class LoanDisbursementCreate(SQLModel):
     mode: LoanDisbursementMode = LoanDisbursementMode.cash
     account_id: int | None = None
     category_id: int | None = None
+    # Only for debts that were already being paid before they were recorded here.
+    paid_installments: int = 0
+    next_due_on: date | None = None
     occurred_on: date
     description: str
     idempotency_key: str
@@ -508,6 +561,14 @@ class LoanDisbursementCreate(SQLModel):
 
     @model_validator(mode="after")
     def validate_mode(self) -> "LoanDisbursementCreate":
+        if self.mode == LoanDisbursementMode.opening:
+            if self.account_id is not None or self.category_id is not None:
+                raise ValueError("opening debts do not accept account_id or category_id")
+            if self.paid_installments < 0:
+                raise ValueError("paid_installments cannot be negative")
+            return self
+        if self.paid_installments != 0 or self.next_due_on is not None:
+            raise ValueError("only opening debts accept paid_installments or next_due_on")
         if self.mode == LoanDisbursementMode.cash:
             if self.account_id is None or self.category_id is not None:
                 raise ValueError("cash disbursements require only account_id")

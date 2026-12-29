@@ -1,14 +1,16 @@
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
 from app.modules.banks.models import FinancialAccount
 from app.modules.cards import service as cards_service
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook, FinancialCard
 from app.modules.loans import service as loans_service
+from app.modules.loans.amortization import due_date
 from app.modules.loans.models import (
     LoanInstallment,
     LoanObligation,
@@ -21,6 +23,7 @@ from app.modules.transactions.ledger import (
     InvalidEventValueError,
     active_account,
     active_category,
+    add_shared_debt,
     audit_event,
     decimal_string,
     event_response,
@@ -37,10 +40,12 @@ from app.modules.transactions.models import (
 )
 from app.modules.transactions.schemas import (
     CardCashAdvanceCreate,
+    CardOpeningDebtCreate,
     CardPaymentCreate,
     CardPurchaseCreate,
     EventResponse,
     LoanDisbursementCreate,
+    LoanDisbursementMode,
     LoanPaymentCreate,
     LoanPrepaymentCreate,
     ReverseRequest,
@@ -240,19 +245,29 @@ def create_card_purchase(
     book = _owned_active_book(session, user_id, card_id, data.card_currency_book_id)
     active_category(session, user_id, data.category_id, "expense")
 
+    if data.shared:
+        try:
+            validate_scale(book.currency, data.shared.amount, "shared")
+        except ValueError as exc:
+            raise InvalidEventValueError("invalid_currency_scale", str(exc), "shared") from None
+
     def add_principal(event: FinancialEvent) -> None:
-        session.add(
-            ResultPosting(
-                user_id=user_id,
-                event_id=event.id,
-                category_id=data.category_id,
-                type="expense",
-                direction="increase",
-                component="purchase",
-                amount=data.billed_amount,
-                currency=book.currency,
+        own_amount = data.billed_amount - (data.shared.amount if data.shared else Decimal("0"))
+        if own_amount > 0:
+            session.add(
+                ResultPosting(
+                    user_id=user_id,
+                    event_id=event.id,
+                    category_id=data.category_id,
+                    type="expense",
+                    direction="increase",
+                    component="purchase",
+                    amount=own_amount,
+                    currency=book.currency,
+                )
             )
-        )
+        if data.shared:
+            add_shared_debt(session, event, book.currency, data.shared)
 
     return _create_card_charge(
         session,
@@ -455,6 +470,84 @@ def _create_card_charge(
         raise
 
 
+def create_card_opening_debt(
+    session: Session, user_id: int, card_id: int, data: CardOpeningDebtCreate
+) -> EventResponse:
+    """Debt the card already had: it is owed, but it is not an expense of this month.
+
+    It may exceed the credit limit, because it states a fact instead of asking for credit.
+    """
+    fingerprint = payload_hash({"card_id": card_id, **data.model_dump(mode="json")})
+    existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
+    if existing is not None:
+        return event_response(session, existing)
+    book = _owned_active_book(session, user_id, card_id, data.card_currency_book_id)
+    if book.book_type != "credit":
+        raise EventStateError("credit_book_required", "Only credit books can have opening debt")
+    try:
+        validate_scale(book.currency, data.amount, "amount")
+    except ValueError as exc:
+        raise InvalidEventValueError("invalid_currency_scale", str(exc), "amount") from None
+    # Also locks the book, so two requests cannot both pass the check below.
+    cards_service._ensure_cycles(session, book)
+    correction = aliased(FinancialEvent)
+    if (
+        session.exec(
+            select(FinancialEvent.id)
+            .join(CardPosting, CardPosting.event_id == FinancialEvent.id)
+            .where(
+                FinancialEvent.user_id == user_id,
+                FinancialEvent.kind == "opening_debt",
+                FinancialEvent.deleted_at.is_(None),
+                CardPosting.card_currency_book_id == book.id,
+                ~select(correction.id)
+                .where(
+                    correction.original_event_id == FinancialEvent.id,
+                    correction.deleted_at.is_(None),
+                )
+                .exists(),
+            )
+        ).first()
+        is not None
+    ):
+        raise EventStateError("opening_debt_exists", "This card already has an opening debt")
+    cycle = session.exec(
+        select(CardBillingCycle)
+        .where(
+            CardBillingCycle.card_currency_book_id == book.id,
+            CardBillingCycle.status == "open",
+        )
+        .order_by(CardBillingCycle.closing_on, CardBillingCycle.id)
+    ).first()
+    event = FinancialEvent(
+        user_id=user_id,
+        kind="opening_debt",
+        occurred_on=cards_service._today(session, user_id),
+        description=data.description,
+        idempotency_key=data.idempotency_key,
+        payload_hash=fingerprint,
+    )
+    session.add(event)
+    try:
+        session.flush()
+        session.add(
+            CardPosting(
+                user_id=user_id,
+                event_id=event.id,
+                card_currency_book_id=book.id,
+                billing_cycle_id=cycle.id,
+                direction="increase",
+                amount=data.amount,
+                currency=book.currency,
+            )
+        )
+        return _finish_idempotent(session, event, data.idempotency_key, fingerprint)
+    except Exception:
+        if session.in_transaction():
+            session.rollback()
+        raise
+
+
 def pay_card_cycle(
     session: Session,
     user_id: int,
@@ -545,6 +638,39 @@ def pay_card_cycle(
         raise
 
 
+def _settle_past_installments(
+    session: Session, user_id: int, loan: LoanObligation, paid: int, next_due_on: date | None
+) -> Decimal:
+    """Mark the installments paid before this app and return the principal still owed."""
+    if paid >= loan.installment_count:
+        raise InvalidEventValueError(
+            "invalid_paid_installments",
+            "At least one installment must remain to be paid",
+            "paid_installments",
+        )
+    if next_due_on is not None and loan.first_due_on is None:
+        raise InvalidEventValueError(
+            "loan_without_schedule", "Obligation has no payment dates", "next_due_on"
+        )
+    now = datetime.now(timezone.utc)
+    remaining = Decimal("0")
+    for item in session.exec(
+        select(LoanInstallment).where(
+            LoanInstallment.user_id == user_id, LoanInstallment.loan_id == loan.id
+        )
+    ).all():
+        if item.sequence <= paid:
+            item.paid_amount = item.total_amount
+            item.status = "paid"
+        else:
+            remaining += item.principal_amount
+            if next_due_on is not None:
+                item.due_on = due_date(next_due_on, item.sequence - paid - 1)
+        item.updated_at = now
+        session.add(item)
+    return remaining
+
+
 def disburse_loan(
     session: Session,
     user_id: int,
@@ -565,7 +691,7 @@ def disburse_loan(
                 "Account and obligation must use the same currency",
                 "account_id",
             )
-    else:
+    elif data.mode == LoanDisbursementMode.purchase:
         if loan.direction != "borrowed":
             raise InvalidEventValueError(
                 "purchase_requires_borrowed",
@@ -575,9 +701,14 @@ def disburse_loan(
         active_category(session, user_id, data.category_id, "expense")
     if _loan_outstanding(session, user_id, loan.id) != 0:
         raise EventStateError("loan_already_disbursed", "Obligation already has a disbursement")
+    principal = loan.principal
+    if data.mode == LoanDisbursementMode.opening:
+        principal = _settle_past_installments(
+            session, user_id, loan, data.paid_installments, data.next_due_on
+        )
     event = FinancialEvent(
         user_id=user_id,
-        kind="loan_disbursement",
+        kind=("opening_debt" if data.mode == LoanDisbursementMode.opening else "loan_disbursement"),
         occurred_on=data.occurred_on,
         description=data.description,
         idempotency_key=data.idempotency_key,
@@ -597,7 +728,7 @@ def disburse_loan(
                     currency=loan.currency,
                 )
             )
-        else:
+        elif data.mode == LoanDisbursementMode.purchase:
             session.add(
                 ResultPosting(
                     user_id=user_id,
@@ -616,7 +747,7 @@ def disburse_loan(
                 event_id=event.id,
                 loan_id=loan.id,
                 direction="increase",
-                principal_amount=loan.principal,
+                principal_amount=principal,
                 currency=loan.currency,
             )
         )

@@ -1164,8 +1164,30 @@ def cancel_loan(session: Session, user_id: int, loan_id: int) -> LoanResponse:
             )
         ).all()
     )
-    if any(item.paid_amount > 0 for item in installments):
+    paid_ids = [item.id for item in installments if item.paid_amount > 0]
+    # Installments paid before this app have no posting and do not block the cancellation.
+    if (
+        paid_ids
+        and session.exec(
+            select(LoanPosting.id).where(LoanPosting.installment_id.in_(paid_ids))
+        ).first()
+        is not None
+    ):
         raise LoanStateError("loan_has_payments", "An obligation with payments cannot be cancelled")
+    if (
+        session.exec(
+            select(FinancialEvent.id)
+            .join(LoanPosting, LoanPosting.event_id == FinancialEvent.id)
+            .where(
+                LoanPosting.loan_id == loan.id,
+                FinancialEvent.kind.in_(("manual_expense", "card_purchase")),
+            )
+        ).first()
+        is not None
+    ):
+        raise LoanStateError(
+            "shared_debt_from_purchase", "Undo the shared expense to cancel this obligation"
+        )
     before = _loan_snapshot(loan)
     now = datetime.now(timezone.utc)
     loan.status = "cancelled"
