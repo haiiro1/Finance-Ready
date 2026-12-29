@@ -86,12 +86,14 @@ def _purge_user(user: User, session: Session) -> None:
     if user.id is None:
         return
     account_reference = _account_reference(user.id)
-    if user.avatar_key:
-        avatars.discard(user.avatar_key, session)
+    avatar_key = user.avatar_key
     for model in _USER_OWNED_DELETE_ORDER:
         session.exec(delete(model).where(model.user_id == user.id))
     session.delete(user)
     session.commit()
+    # After the commit: discard() ends the transaction, which would release the row lock early.
+    if avatar_key:
+        avatars.discard(avatar_key, session)
     logger.info("auth.account_purged account_ref=%s", account_reference)
 
 
@@ -100,15 +102,14 @@ def purge_expired_accounts(session: Session, limit: int = 100) -> tuple[int, int
     if limit < 1:
         raise ValueError("limit must be greater than zero")
     now = datetime.now(timezone.utc)
+    # An active account is never purged, even if it still carries an expired date.
+    is_due = (User.deletion_scheduled_for <= now, User.is_active.is_(False))
     last_id = 0
     purged = 0
     failed = 0
     while True:
         candidate_ids = session.exec(
-            select(User.id)
-            .where(User.id > last_id, User.deletion_scheduled_for <= now)
-            .order_by(User.id)
-            .limit(limit)
+            select(User.id).where(User.id > last_id, *is_due).order_by(User.id).limit(limit)
         ).all()
         session.rollback()
         if not candidate_ids:
@@ -118,7 +119,7 @@ def purge_expired_accounts(session: Session, limit: int = 100) -> tuple[int, int
             try:
                 user = session.exec(
                     select(User)
-                    .where(User.id == user_id, User.deletion_scheduled_for <= now)
+                    .where(User.id == user_id, *is_due)
                     .with_for_update(skip_locked=True)
                     .execution_options(populate_existing=True)
                 ).first()

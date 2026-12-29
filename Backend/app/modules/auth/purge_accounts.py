@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import json
 import logging
 import time
@@ -10,6 +11,10 @@ from app.database.session import engine
 from app.modules.auth.account_deletion import purge_expired_accounts
 
 HEALTH_FILE = Path("/tmp/finance-ready-account-purge.json")
+DAY_SECONDS = 24 * 60 * 60
+
+# uvicorn only prints its own loggers at INFO; the daily result must show up in Render's logs.
+logger = logging.getLogger("uvicorn.error")
 
 
 def run_once(limit: int) -> bool:
@@ -17,10 +22,17 @@ def run_once(limit: int) -> bool:
         with Session(engine) as session:
             purged, failed = purge_expired_accounts(session, limit=limit)
     except Exception as exc:
-        logging.error("auth.account_purge_unavailable error_type=%s", type(exc).__name__)
+        logger.error("auth.account_purge_unavailable error_type=%s", type(exc).__name__)
         purged, failed = 0, 1
-    logging.info("auth.account_purge_finished purged=%s failed=%s", purged, failed)
+    logger.info("auth.account_purge_finished purged=%s failed=%s", purged, failed)
     return failed == 0
+
+
+async def run_daily() -> None:
+    """Purge on startup and once a day after that, off the event loop."""
+    while True:
+        await asyncio.to_thread(run_once, 100)
+        await asyncio.sleep(DAY_SECONDS)
 
 
 def healthy() -> bool:

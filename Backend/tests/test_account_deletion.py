@@ -9,10 +9,16 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from sqlmodel.pool import StaticPool
 
 from app.core.config import settings
-from app.database.models import AuthSession, EmailVerificationCode, PasswordRecoveryCode, User
+from app.database.models import (
+    AuthSession,
+    EmailVerificationCode,
+    PasswordRecoveryCode,
+    StoredObject,
+    User,
+)
 from app.database.session import get_session
 from app.main import app
-from app.modules.auth import account_deletion, service
+from app.modules.auth import account_deletion, avatars, service
 from app.modules.auth.schemas import AccountDeletionRequest
 from app.modules.auth.security import hash_password
 from app.modules.banks.models import FinancialAccount, FinancialInstitution
@@ -308,6 +314,54 @@ def test_purge_keeps_other_users_and_unexpired_accounts(session):
         session.exec(select(FinancialAccount).where(FinancialAccount.user_id == other_id)).first()
         is not None
     )
+
+
+def test_account_reactivated_in_time_keeps_everything(session, monkeypatch):
+    user = make_user(session)
+    user.avatar_key = "a" * 32
+    session.add(StoredObject(key=avatars.object_key(user.avatar_key), data=b"x", content_type="x"))
+    ensure_financial_defaults(session, user.id)
+    accounts = select(FinancialAccount).where(FinancialAccount.user_id == user.id)
+    before = len(session.exec(accounts).all())
+    request = AccountDeletionRequest(**suspend_request(user, 30))
+    service.request_account_deletion(request, user, session)
+    service.authenticate_user(user.email, PASSWORD, session, reactivate_account=True)
+    session.commit()
+
+    class NextYear(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(days=365)
+
+    monkeypatch.setattr(account_deletion, "datetime", NextYear)
+    assert account_deletion.purge_expired_accounts(session) == (0, 0)
+    assert user.is_active
+    assert before and len(session.exec(accounts).all()) == before
+    assert session.get(StoredObject, avatars.object_key(user.avatar_key)) is not None
+
+
+def test_active_account_is_never_purged_even_with_an_expired_date(session):
+    user = make_user(session, expired=True)
+    user.is_active = True
+    session.add(user)
+    session.commit()
+    assert account_deletion.purge_expired_accounts(session) == (0, 0)
+    assert session.get(User, user.id) is not None
+
+
+def test_purge_removes_the_avatar_only_with_its_account(session, monkeypatch):
+    user = make_user(session, expired=True)
+    user.avatar_key = "b" * 32
+    key = avatars.object_key(user.avatar_key)
+    session.add(StoredObject(key=key, data=b"x", content_type="x"))
+    session.add(user)
+    session.commit()
+    with monkeypatch.context() as patch:
+        patch.setattr(session, "delete", lambda _: (_ for _ in ()).throw(RuntimeError("fail")))
+        assert account_deletion.purge_expired_accounts(session) == (0, 1)
+    assert session.get(StoredObject, key) is not None
+    assert account_deletion.purge_expired_accounts(session) == (1, 0)
+    assert session.get(StoredObject, key) is None
 
 
 def test_failure_rolls_back_and_does_not_starve_later_batches(session, monkeypatch):

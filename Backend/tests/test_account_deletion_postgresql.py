@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from threading import Event
 from uuid import uuid4
 
@@ -54,5 +55,44 @@ def test_concurrent_close_refreshes_previously_loaded_user():
         with Session(engine) as cleanup:
             for model in account_deletion._USER_OWNED_DELETE_ORDER:
                 cleanup.execute(delete(model).where(model.user_id == user_id))
+            cleanup.execute(delete(User).where(User.id == user_id))
+            cleanup.commit()
+
+
+@pytest.mark.postgresql
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="Requires PostgreSQL")
+def test_purge_skips_an_account_that_is_being_reactivated(monkeypatch):
+    email = f"reactivation-race-{uuid4()}@example.com"
+    now = datetime.now(timezone.utc)
+    with Session(engine) as setup:
+        user = User(
+            email=email,
+            hashed_password=hash_password("Pass1234"),
+            email_verified=True,
+            is_active=False,
+            deletion_requested_at=now - timedelta(days=1),
+            deletion_scheduled_for=now + timedelta(days=1),
+        )
+        setup.add(user)
+        setup.commit()
+        user_id = user.id
+
+    class AfterDeadline(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now + timedelta(days=2)
+
+    monkeypatch.setattr(account_deletion, "datetime", AfterDeadline)
+    try:
+        with Session(engine) as login, Session(engine) as purge:
+            # The login holds the row lock and has not committed yet.
+            service.authenticate_user(email, "Pass1234", login, reactivate_account=True)
+            assert account_deletion.purge_expired_accounts(purge) == (0, 0)
+            login.commit()
+            assert account_deletion.purge_expired_accounts(purge) == (0, 0)
+        with Session(engine) as check:
+            assert check.get(User, user_id).is_active
+    finally:
+        with Session(engine) as cleanup:
             cleanup.execute(delete(User).where(User.id == user_id))
             cleanup.commit()
