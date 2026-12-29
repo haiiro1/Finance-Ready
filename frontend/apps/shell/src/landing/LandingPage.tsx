@@ -1,156 +1,158 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { usePageTitle } from '../seo/usePageTitle';
-
-const CAPACITIES = [
-  {
-    label: 'Movimientos observados',
-    description:
-      'Finance Ready busca permitir el registro de ingresos y gastos para entender qué ocurrió con tu dinero.',
-  },
-  {
-    label: 'Productos financieros',
-    description:
-      'Espacio previsto para reunir cuentas bancarias, tarjetas y préstamos en un solo lugar.',
-  },
-  {
-    label: 'Obligaciones y vencimientos',
-    description:
-      'El producto busca centralizar deudas y suscripciones para que conozcas tus compromisos activos.',
-  },
-  {
-    label: 'Proyecciones explicables',
-    description:
-      'Área prevista para visualizar el comportamiento futuro de tus compromisos financieros.',
-  },
-];
+import { Mascot } from '../shell/Mascot';
+import { SiteFooter } from './SiteFooter';
+import { SiteHeader } from './SiteHeader';
 
 export function LandingPage() {
   usePageTitle();
-  const { isAuthenticated, isLoading } = useAuth();
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      {/* Header */}
-      <header className="flex items-center justify-between border-b border-border px-6 py-4">
-        <Link to="/" aria-label="Finance Ready — inicio" className="flex items-center gap-2">
-          <img
-            src="/logo.webp"
-            width={28}
-            height={28}
-            alt=""
-            aria-hidden="true"
-            className="h-7 w-auto"
-          />
-          <span className="whitespace-nowrap text-base font-bold tracking-tight">Finance Ready</span>
-        </Link>
-
-        <nav aria-label="Navegación principal">
-          {isLoading ? (
-            /* Placeholder estable — evita flash de acciones incorrectas */
-            <div className="h-9 w-32 animate-pulse rounded-lg bg-muted" aria-hidden="true" />
-          ) : isAuthenticated ? (
-            <Link
-              to="/dashboard"
-              className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:opacity-90"
-            >
-              Ir al dashboard
-            </Link>
-          ) : (
-            <div className="flex items-center gap-4">
-              {/* En móvil el hero ya muestra "Iniciar sesión": se oculta aquí para no apretar el header */}
-              <Link
-                to="/login"
-                className="hidden whitespace-nowrap text-sm font-semibold text-muted-foreground hover:text-foreground sm:inline"
-              >
-                Iniciar sesión
-              </Link>
-              <Link
-                to="/register"
-                className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:opacity-90"
-              >
-                Crear cuenta
-              </Link>
-            </div>
-          )}
-        </nav>
-      </header>
-
-      {/* Hero */}
-      <main id="main-content">
-        <section className="mx-auto flex max-w-2xl flex-col items-center px-6 py-20 text-center">
-          <h1 className="text-4xl font-extrabold leading-tight tracking-tight text-foreground sm:text-5xl">
-            Entiende tus movimientos y compromisos financieros
-          </h1>
-          <p className="mt-6 max-w-xl text-base text-muted-foreground sm:text-lg">
-            Finance Ready busca reunir ingresos, gastos, productos y obligaciones para ayudarte a
-            comprender qué ocurrió, qué debes y qué viene después.
-          </p>
-
-          <div className="mt-10 flex flex-wrap justify-center gap-3">
-            {isLoading ? (
-              <div className="h-11 w-40 animate-pulse rounded-lg bg-muted" aria-hidden="true" />
-            ) : isAuthenticated ? (
-              <Link
-                to="/dashboard"
-                className="inline-flex h-11 items-center rounded-lg bg-primary px-6 text-sm font-bold text-primary-foreground hover:opacity-90"
-              >
-                Ir al dashboard
-              </Link>
-            ) : (
-              <>
-                <Link
-                  to="/register"
-                  className="inline-flex h-11 items-center rounded-lg bg-primary px-6 text-sm font-bold text-primary-foreground hover:opacity-90"
-                >
-                  Crear cuenta
-                </Link>
-                <Link
-                  to="/login"
-                  className="inline-flex h-11 items-center rounded-lg border border-border px-6 text-sm font-semibold text-foreground hover:bg-muted"
-                >
-                  Iniciar sesión
-                </Link>
-              </>
-            )}
+      <div className="bg-primary text-primary-foreground">
+        <SiteHeader onPrimary />
+        <section className="mx-auto flex w-full max-w-292 flex-col items-center gap-10 px-5 pb-12 pt-8 sm:px-8 md:flex-row md:gap-12 md:pb-14 md:pt-10">
+          <div className="flex flex-col items-start gap-6 md:flex-1">
+            <h1 className="text-[clamp(2.5rem,5.6vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.01em] text-balance">
+              Que la cuota no te pille de sorpresa
+            </h1>
+            <p className="max-w-115 text-lg sm:text-[21px]">
+              Anota lo que tienes, lo que debes y lo que te deben. El mapache te dice si te alcanza.
+            </p>
+            <StartLink className="h-14 bg-straw px-8 text-lg text-straw-foreground hover:bg-straw/90 focus-visible:ring-primary-foreground focus-visible:ring-offset-primary" />
           </div>
+          <img
+            src="/mapache.webp"
+            width={477}
+            height={418}
+            alt="El mapache de Finance Ready, con sombrero de paja y una moneda"
+            fetchPriority="high"
+            className="h-auto w-56 sm:w-72 md:w-[40%] md:max-w-110"
+          />
         </section>
+      </div>
 
-        {/* Capacity blocks */}
-        <section
-          aria-labelledby="capacities-heading"
-          className="border-t border-border bg-muted/30 px-6 py-14"
+      <main
+        id="main-content"
+        className="mx-auto flex w-full max-w-292 flex-col gap-16 px-5 py-16 sm:px-8 md:gap-24 md:py-24"
+      >
+        <Question
+          title="¿Qué se viene?"
+          text="Tarjeta, cuotas y suscripciones en una sola lista, ordenadas por fecha."
         >
-          <h2
-            id="capacities-heading"
-            className="mb-8 text-center text-sm font-bold uppercase tracking-widest text-muted-foreground"
-          >
-            Propósito del producto
-          </h2>
-          <ul className="mx-auto grid max-w-3xl gap-4 sm:grid-cols-2">
-            {CAPACITIES.map((c) => (
-              <li key={c.label} className="rounded-xl border border-border bg-card p-5">
-                <p className="text-sm font-bold text-foreground">{c.label}</p>
-                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                  {c.description}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
+          <Example
+            rows={[
+              ['5 ene', 'Gimnasio', 'Sale de tu CuentaRUT', '$\u00a024.900'],
+              ['10 ene', 'Pago de la tarjeta', 'Visa, Banco de Chile', '$\u00a0186.000'],
+              ['15 ene', 'Computador', 'Cuota 4 de 12', '$\u00a041.600'],
+            ]}
+          />
+        </Question>
+
+        <Question
+          title="¿Me alcanza?"
+          text="A lo que tienes en tus cuentas le restamos el próximo pago de la tarjeta."
+          reversed
+        >
+          <Example
+            rows={[
+              [
+                null,
+                'Tienes en tus cuentas',
+                'CuentaRUT, cuenta corriente y efectivo',
+                '$\u00a0412.300',
+              ],
+              [null, 'Pago de la tarjeta', 'El 10 de enero', '−\u00a0$\u00a0186.000'],
+            ]}
+          />
+          <div className="flex justify-end border-t py-4">
+            <Mascot text={'Te alcanza y te quedan $\u00a0226.300.'} />
+          </div>
+        </Question>
+
+        <Question
+          title="¿Quién me debe?"
+          text="Le prestaste plata a alguien. Lo anotas una vez y queda pendiente hasta que te pague."
+        >
+          <Example rows={[[null, 'Cami', 'Entradas para el concierto', '$\u00a045.000']]} />
+        </Question>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-border px-6 py-4 text-center text-xs text-muted-foreground">
-        <span>© {new Date().getFullYear()} Finance Ready · </span>
-        <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
-          Privacidad
-        </Link>
-        <span> · </span>
-        <Link to="/terms" className="underline underline-offset-2 hover:text-foreground">
-          Términos
-        </Link>
-      </footer>
+      <section className="bg-straw text-straw-foreground">
+        <div className="mx-auto flex w-full max-w-292 flex-col items-start gap-6 px-5 py-12 sm:px-8 md:flex-row md:items-center md:justify-between md:py-14">
+          <h2 className="max-w-160 text-[26px] font-semibold leading-[1.15] text-balance sm:text-[34px]">
+            Nunca te pedimos la clave del banco. Tú anotas, nadie se conecta a tus cuentas.
+          </h2>
+          <StartLink className="h-14 flex-none bg-primary px-6 text-primary-foreground hover:bg-primary/90 focus-visible:ring-primary focus-visible:ring-offset-straw" />
+        </div>
+      </section>
+
+      <SiteFooter />
     </div>
+  );
+}
+
+function StartLink({ className }: { className: string }) {
+  const { isAuthenticated, isLoading } = useAuth();
+  return (
+    <Link
+      to={isAuthenticated ? '/dashboard' : '/register'}
+      className={`inline-flex items-center justify-center whitespace-nowrap rounded-[10px] font-semibold no-underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+        isLoading ? 'invisible' : ''
+      } ${className}`}
+    >
+      {isAuthenticated ? 'Ir a mi cuenta' : 'Crear cuenta'}
+    </Link>
+  );
+}
+
+function Question({
+  title,
+  text,
+  reversed = false,
+  children,
+}: {
+  title: string;
+  text: string;
+  reversed?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className={`flex flex-col gap-6 md:items-center md:gap-18 ${reversed ? 'md:flex-row-reverse' : 'md:flex-row'}`}
+    >
+      <div className="flex flex-col gap-3 md:flex-1">
+        <h2 className="text-3xl font-semibold leading-[1.1] md:text-[40px]">{title}</h2>
+        <p className="max-w-110 text-[17px] text-muted-foreground md:text-[19px]">{text}</p>
+      </div>
+      <div className="min-w-0 rounded-2xl bg-card px-5 py-3 sm:px-7 md:flex-[1.25]">{children}</div>
+    </section>
+  );
+}
+
+type ExampleRow = [date: string | null, title: string, detail: string, amount: string];
+
+function Example({ rows }: { rows: ExampleRow[] }) {
+  return (
+    <ul className="divide-y">
+      {rows.map(([date, title, detail, amount]) => (
+        <li key={title} className="flex items-center gap-3 py-4 sm:gap-5">
+          {date && (
+            <span className="w-14 flex-none text-[15px] font-semibold sm:w-18 sm:text-base">
+              {date}
+            </span>
+          )}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="font-semibold sm:text-[17px]">{title}</span>
+            <span className="text-[15px] text-muted-foreground">{detail}</span>
+          </span>
+          <span className="flex-none whitespace-nowrap font-semibold tabular-nums sm:text-lg">
+            {amount}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
