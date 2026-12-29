@@ -17,6 +17,7 @@ const VerifyEmailPage = named(() => import('./auth/VerifyEmailPage'), 'VerifyEma
 const ForgotPasswordPage = named(() => import('./auth/ForgotPasswordPage'), 'ForgotPasswordPage');
 const ResetPasswordPage = named(() => import('./auth/ResetPasswordPage'), 'ResetPasswordPage');
 const ShellLayout = named(() => import('./shell/ShellLayout'), 'ShellLayout');
+const MorePage = named(() => import('./shell/MorePage'), 'MorePage');
 const DashboardPage = named(() => import('./dashboard/DashboardPage'), 'DashboardPage');
 const FinanzasPage = named(() => import('./finanzas/FinanzasPage'), 'FinanzasPage');
 const BancosTarjetasPage = named(
@@ -68,6 +69,7 @@ function App() {
               <Route path="/suscripciones" element={<SuscripcionesPage />} />
               <Route path="/reportes" element={<ReportesPage />} />
               <Route path="/configuracion" element={<ConfiguracionPage />} />
+              <Route path="/mas" element={<MorePage />} />
             </Route>
           </Route>
           <Route path="*" element={<NotFoundPage />} />

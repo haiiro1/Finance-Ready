@@ -14,6 +14,7 @@ const PRIVATE_PREFIXES = [
   '/suscripciones',
   '/reportes',
   '/configuracion',
+  '/mas',
   '/verify-email',
   '/reset-password',
   '/forgot-password',

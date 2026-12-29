@@ -107,7 +107,8 @@ export function OnboardingGuide({
                   Las secciones de la app
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Las encuentras siempre en el menú de la izquierda.
+                  Las encuentras siempre en el menú. En el celular está abajo y “Más” guarda el
+                  resto.
                 </p>
               </div>
               <ul className="grid gap-2 sm:grid-cols-2">

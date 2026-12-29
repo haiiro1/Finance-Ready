@@ -22,7 +22,7 @@ export function CookieNotice() {
     <section
       role="region"
       aria-label="Aviso de cookies"
-      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-2xl rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg sm:inset-x-6 sm:bottom-6"
+      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-2xl rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg sm:inset-x-6 sm:bottom-6 max-lg:[body:has(#tab-bar)_&]:bottom-24"
     >
       <p className="m-0 text-sm leading-relaxed">
         {analyticsConfigured
