@@ -617,6 +617,11 @@ def _shift_month(source: date, months: int, requested_day: int) -> date:
     return _clamped_date(year, zero_based_month + 1, requested_day)
 
 
+def _due_date(closing_on: date, due_day: int) -> date:
+    due_on = _clamped_date(closing_on.year, closing_on.month, due_day)
+    return due_on if due_on > closing_on else _shift_month(closing_on, 1, due_day)
+
+
 def _today(session: Session, user_id: int) -> date:
     preferences = session.exec(
         select(FinancialPreferences).where(FinancialPreferences.user_id == user_id)
@@ -629,14 +634,13 @@ def _new_initial_cycle(book: CardCurrencyBook, today: date) -> CardBillingCycle:
     if today > closing_on:
         closing_on = _shift_month(closing_on, 1, book.closing_day)
     previous_closing = _shift_month(closing_on, -1, book.closing_day)
-    due_on = _shift_month(closing_on, 1, book.due_day)
     return CardBillingCycle(
         user_id=book.user_id,
         card_currency_book_id=book.id,
         period_start=previous_closing + timedelta(days=1),
         period_end=closing_on,
         closing_on=closing_on,
-        due_on=due_on,
+        due_on=_due_date(closing_on, book.due_day),
     )
 
 
@@ -648,7 +652,7 @@ def _next_cycle(book: CardCurrencyBook, previous: CardBillingCycle) -> CardBilli
         period_start=previous.closing_on + timedelta(days=1),
         period_end=closing_on,
         closing_on=closing_on,
-        due_on=_shift_month(closing_on, 1, book.due_day),
+        due_on=_due_date(closing_on, book.due_day),
     )
 
 
