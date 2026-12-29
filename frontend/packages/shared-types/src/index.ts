@@ -388,12 +388,15 @@ export type LoanPaymentRequest = {
   idempotency_key: string;
 };
 
-export type LoanDisbursementMode = 'cash' | 'purchase';
+export type LoanDisbursementMode = 'cash' | 'purchase' | 'opening';
 
 export type LoanDisbursementRequest = {
   mode?: LoanDisbursementMode;
   account_id: number | null;
   category_id?: number | null;
+  /** Only with mode `opening`: installments paid before the debt was recorded here. */
+  paid_installments?: number;
+  next_due_on?: string | null;
   occurred_on: string;
   description: string;
   idempotency_key: string;
@@ -423,6 +426,7 @@ export type FinancialEventKind =
   | 'card_payment'
   | 'loan_disbursement'
   | 'loan_payment'
+  | 'opening_debt'
   | 'refund'
   | 'reversal'
   | 'adjustment';
@@ -545,6 +549,16 @@ export type AccountPosition = {
   source: string;
 };
 
+/** The part of an expense that someone else will pay back. */
+export type SharedPart = { person: string; amount: string };
+
+export type CardOpeningDebtRequest = {
+  card_currency_book_id: number;
+  amount: string;
+  description?: string;
+  idempotency_key: string;
+};
+
 export type CardPurchaseRequest = {
   card_currency_book_id: number;
   billing_cycle_id: number;
@@ -563,6 +577,7 @@ export type CardPurchaseRequest = {
   rate_source?: string | null;
   rate_observed_at?: string | null;
   converted_at?: string | null;
+  shared?: SharedPart;
 };
 
 export type CardCashAdvanceRequest = {
@@ -651,6 +666,7 @@ export type ManualFinancialEventCreateRequest = {
   occurred_on: string;
   description: string;
   note?: string | null;
+  shared?: SharedPart;
 };
 
 export type AccountTransferCreateRequest = {

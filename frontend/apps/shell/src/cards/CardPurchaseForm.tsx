@@ -13,6 +13,8 @@ import {
   formatMoneyInput,
   normalizeMoneyInput,
 } from '../transactions/money';
+import { SharedPartFields } from '../transactions/SharedPartFields';
+import { EMPTY_SHARED_PART, parseSharedPart } from '../transactions/sharedPart';
 import { createCardPurchase, listAllBillingCycles, type CardsApiError } from './cardsApi';
 import { currentOpenCycle, type CreditBookOption } from './creditBooks';
 
@@ -105,6 +107,7 @@ export function CardPurchaseForm({
     : (categories[0]?.id ?? 0);
   const [occurredOn, setOccurredOn] = useState(localToday());
   const [description, setDescription] = useState(defaultDescription);
+  const [sharedPart, setSharedPart] = useState(EMPTY_SHARED_PART);
   const [interest, setInterest] = useState('');
   const [fee, setFee] = useState('');
   const [costCategoryId, setCostCategoryId] = useState(0);
@@ -157,6 +160,8 @@ export function CardPurchaseForm({
     if (!categoryId) return setError('Selecciona la categoría del gasto.');
     const billed = canonicalMoney(amount, currency);
     if (!billed.value) return setError(billed.error);
+    const { shared, error: sharedError } = parseSharedPart(sharedPart, billed.value, currency);
+    if (sharedError) return setError(sharedError);
     const count = Number.parseInt(installments, 10);
     if (!Number.isInteger(count) || count < 1 || count > 60)
       return setError('Las cuotas deben estar entre 1 y 60.');
@@ -211,6 +216,7 @@ export function CardPurchaseForm({
         description: finalDescription,
         idempotency_key: idempotencyKey,
         ...conversion,
+        ...(shared && { shared }),
       });
       onSaved(saved);
     } catch (caught) {
@@ -254,6 +260,7 @@ export function CardPurchaseForm({
             onChange={(event) => {
               onSelectedKeyChange?.(event.target.value);
               setAmount('');
+              setSharedPart((current) => ({ ...current, amount: '' }));
               touch();
             }}
             className={fieldClass}
@@ -383,6 +390,17 @@ export function CardPurchaseForm({
           />
         </Labeled>
       )}
+      <SharedPartFields
+        token={token}
+        draft={sharedPart}
+        total={amount}
+        currency={currency}
+        disabled={submitting}
+        onChange={(next) => {
+          setSharedPart(next);
+          touch();
+        }}
+      />
       <details
         className="rounded-lg border border-border px-3 py-2.5 text-sm"
         open={Boolean(interest || fee) || undefined}

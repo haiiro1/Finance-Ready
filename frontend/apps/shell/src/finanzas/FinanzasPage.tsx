@@ -7,6 +7,7 @@ import type {
   CurrencyCode,
   FinancialAccount,
   FinancialCard,
+  FinancialCounterparty,
   FinancialCategory,
   FinancialEvent,
   FinancialEventKind,
@@ -21,14 +22,17 @@ import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards, listCurrencyBooks } from '../cards/cardsApi';
 import { CardPurchaseForm } from '../cards/CardPurchaseForm';
+import { sumAmounts } from '../cards/cardReadings';
 import { useCreditBooks } from '../cards/creditBooks';
-import { listAllLoans } from '../loans/loansApi';
+import { listAllCounterparties, listAllLoans } from '../loans/loansApi';
 import { DialogShell } from '../shell/DialogShell';
 import { ExpenseCategories, MonthlyEvolution } from './AnalysisCards';
 import { formatMonth } from './analysisMath';
 import { getFinancialPreferences } from '../settings/settingsApi';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
+import { SharedPartFields } from '../transactions/SharedPartFields';
+import { EMPTY_SHARED_PART, parseSharedPart } from '../transactions/sharedPart';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,
@@ -55,6 +59,7 @@ type References = {
   cards: FinancialCard[];
   books: CardCurrencyBook[];
   loans: LoanObligation[];
+  people: FinancialCounterparty[];
 };
 
 type Filters = {
@@ -68,6 +73,8 @@ type Filters = {
   reconciled: '' | 'true' | 'false';
 };
 
+type NewEntry = 'income' | 'expense' | 'transfer';
+
 type CorrectionAction = 'reverse' | 'refund' | 'adjust';
 
 const EMPTY_REFERENCES: References = {
@@ -76,6 +83,7 @@ const EMPTY_REFERENCES: References = {
   cards: [],
   books: [],
   loans: [],
+  people: [],
 };
 
 const EMPTY_FILTERS: Filters = {
@@ -98,6 +106,7 @@ const KIND_LABELS: Record<FinancialEventKind, string> = {
   card_payment: 'Pago de tarjeta',
   loan_disbursement: 'Desembolso de préstamo',
   loan_payment: 'Pago de préstamo',
+  opening_debt: 'Deuda anterior',
   refund: 'Devolución',
   reversal: 'Reverso',
   adjustment: 'Ajuste',
@@ -216,14 +225,22 @@ function selectedMonth(filters: Filters): string | null {
 }
 
 async function loadReferences(token: string): Promise<References> {
-  const [accounts, categories, cards, loans] = await Promise.all([
+  const [accounts, categories, cards, loans, people] = await Promise.all([
     listAllAccounts(token),
     listAllCategories(token),
     listAllCards(token),
     listAllLoans(token),
+    listAllCounterparties(token),
   ]);
   const bookPages = await Promise.all(cards.map((card) => listCurrencyBooks(token, card.id)));
-  return { accounts, categories, cards, loans, books: bookPages.flatMap((page) => page.items) };
+  return {
+    accounts,
+    categories,
+    cards,
+    loans,
+    people,
+    books: bookPages.flatMap((page) => page.items),
+  };
 }
 
 function createRequestKey(): string {
@@ -258,7 +275,7 @@ export function FinanzasPage() {
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [editor, setEditor] = useState<'create' | 'transfer' | FinancialEvent | null>(null);
+  const [editor, setEditor] = useState<NewEntry | FinancialEvent | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<FinancialEvent | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -266,8 +283,9 @@ export function FinanzasPage() {
 
   const filterKey = JSON.stringify(filters);
 
-  // The setup guide (?registrar=1) and Cuentas y tarjetas (?registrar=transferencia) link here to
-  // open the movement form once the references load; the parameter leaves the URL right away.
+  // The setup guide (?registrar=1), Inicio (?registrar=ingreso or gasto) and Cuentas y tarjetas
+  // (?registrar=transferencia) link here to open the movement form once the references load; the
+  // parameter leaves the URL right away.
   const [searchParams, setSearchParams] = useSearchParams();
   const createRequest = useRef(searchParams.get('registrar'));
   useEffect(() => {
@@ -292,7 +310,13 @@ export function FinanzasPage() {
         const requested = createRequest.current;
         createRequest.current = null;
         if (requested && loaded.accounts.some((account) => account.archived_at === null)) {
-          setEditor(requested === 'transferencia' ? 'transfer' : 'create');
+          setEditor(
+            requested === 'transferencia'
+              ? 'transfer'
+              : requested === 'gasto'
+                ? 'expense'
+                : 'income',
+          );
         }
       })
       .catch((caught: unknown) => {
@@ -453,6 +477,7 @@ export function FinanzasPage() {
           );
       createAttemptRef.current = null;
       setEditor(null);
+      if (sharedDebt(saved)) setReferencesAttempt((value) => value + 1);
       refreshAfterMutation(
         saved.duplicate_warning
           ? 'Movimiento guardado. El servidor detectó otro posible duplicado; revisa ambos registros.'
@@ -536,6 +561,7 @@ export function FinanzasPage() {
               idempotency_key: data.idempotency_key ?? createRequestKey(),
             });
       setSelectedEvent(null);
+      if (result.loan_postings.length) setReferencesAttempt((value) => value + 1);
       refreshAfterMutation(
         action === 'reconcile'
           ? 'Movimiento marcado como revisado.'
@@ -651,7 +677,7 @@ export function FinanzasPage() {
         <button
           ref={createTriggerRef}
           type="button"
-          onClick={() => setEditor('create')}
+          onClick={() => setEditor('income')}
           disabled={referencesLoading || !canCreate}
           title={
             !canCreate && !referencesLoading ? 'Necesitas al menos una cuenta activa' : undefined
@@ -826,7 +852,7 @@ export function FinanzasPage() {
       {editor && (
         <ManualEventDialog
           event={typeof editor === 'string' ? null : editor}
-          startAsTransfer={editor === 'transfer'}
+          start={typeof editor === 'string' ? editor : 'income'}
           references={references}
           onClose={() => {
             setEditor(null);
@@ -840,8 +866,9 @@ export function FinanzasPage() {
               categories: [...current.categories, category],
             }))
           }
-          onCardPurchaseSaved={() => {
+          onCardPurchaseSaved={(saved) => {
             setEditor(null);
+            if (sharedDebt(saved)) setReferencesAttempt((value) => value + 1);
             refreshAfterMutation('Compra con tarjeta registrada. Aumenta la deuda de la tarjeta.');
           }}
         />
@@ -1293,6 +1320,7 @@ function EventRow({
   const money = primaryMoney(event);
   const flow = eventFlow(event);
   const loan = loanLabel(event);
+  const shared = sharedLabel(event, references);
   const tone =
     flow === 'inflow'
       ? 'text-emerald-700 dark:text-emerald-300'
@@ -1346,6 +1374,9 @@ function EventRow({
             {loan ?? categoryLabel(event, references)}
           </span>
           <span className="max-w-full truncate">{instrumentLabel(event, references)}</span>
+          {shared && (
+            <span className="font-semibold text-primary dark:text-teal-300">{shared}</span>
+          )}
           {event.reconciliation_status !== 'reconciled' && (
             <span className="font-semibold text-amber-700 dark:text-amber-300">
               Pendiente de revisar
@@ -1375,7 +1406,27 @@ function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+/** The debt born from an expense that was partly someone else's. */
+function sharedDebt(event: FinancialEvent) {
+  return event.kind === 'manual_expense' || event.kind === 'card_purchase'
+    ? event.loan_postings[0]
+    : undefined;
+}
+
+function sharedLabel(event: FinancialEvent, references: References): string | null {
+  const posting = sharedDebt(event);
+  const loan = posting && references.loans.find((item) => item.id === posting.loan_id);
+  if (!loan) return null;
+  const person =
+    references.people.find((item) => item.id === loan.counterparty_id)?.alias ?? 'Otra persona';
+  if (loan.status === 'paid') return `${person} ya te pagó su parte`;
+  return loan.status === 'active'
+    ? `${person} te debe ${formatMoney(loan.outstanding_principal, loan.currency)}`
+    : null;
+}
+
 function loanLabel(event: FinancialEvent): string | null {
+  if (event.kind === 'opening_debt') return 'Deuda anterior';
   const account = event.account_postings[0];
   // A financed purchase moves no account and is a real expense, so it keeps the expense look.
   if (!account) return null;
@@ -1423,7 +1474,7 @@ function formatGroupDate(value: string): string {
 
 function ManualEventDialog({
   event,
-  startAsTransfer,
+  start,
   references,
   onClose,
   onCheckDuplicate,
@@ -1432,7 +1483,7 @@ function ManualEventDialog({
   onCardPurchaseSaved,
 }: {
   event: FinancialEvent | null;
-  startAsTransfer: boolean;
+  start: NewEntry;
   references: References;
   onCategoryCreated: (category: FinancialCategory) => void;
   onClose: () => void;
@@ -1444,11 +1495,11 @@ function ManualEventDialog({
     data: CreateFinancialEventRequest | ManualFinancialEventUpdateRequest,
     eventId: number | null,
   ) => Promise<FinancialEvent>;
-  onCardPurchaseSaved: () => void;
+  onCardPurchaseSaved: (event: FinancialEvent) => void;
 }) {
   const { token } = useAuth();
   const [entry, setEntry] = useState<'account' | 'card' | 'transfer'>(
-    startAsTransfer || event?.kind === 'account_transfer' ? 'transfer' : 'account',
+    start === 'transfer' || event?.kind === 'account_transfer' ? 'transfer' : 'account',
   );
   const isCard = entry === 'card';
   const isTransfer = entry === 'transfer';
@@ -1458,7 +1509,8 @@ function ManualEventDialog({
   const expenseCategories = references.categories.filter(
     (category) => category.deleted_at === null && category.type === 'expense',
   );
-  const initialKind = event?.kind === 'manual_expense' ? 'manual_expense' : 'manual_income';
+  const initialKind =
+    event?.kind === 'manual_expense' || start === 'expense' ? 'manual_expense' : 'manual_income';
   // For transfers the outflow posting is the source account.
   const initialAccountId =
     (
@@ -1483,6 +1535,7 @@ function ManualEventDialog({
   const [occurredOn, setOccurredOn] = useState(event?.occurred_on ?? localToday());
   const [description, setDescription] = useState(event?.description ?? '');
   const [note, setNote] = useState(event?.note ?? '');
+  const [sharedPart, setSharedPart] = useState(EMPTY_SHARED_PART);
   const [error, setError] = useState<string | null>(null);
   // Transfer errors from the backend, shown next to the field they belong to.
   const [fieldError, setFieldError] = useState<{
@@ -1526,6 +1579,9 @@ function ManualEventDialog({
           ? formatCanonicalMoneyInput(parsed.value, nextCurrency)
           : '',
       );
+    }
+    if (nextCurrency && nextCurrency !== currency) {
+      setSharedPart((current) => ({ ...current, amount: '' }));
     }
     setAccountId(nextAccountId);
   };
@@ -1589,6 +1645,14 @@ function ManualEventDialog({
       }
       return;
     }
+    const { shared, error: sharedError } =
+      event || kind === 'manual_income'
+        ? {}
+        : parseSharedPart(sharedPart, parsed.value, selectedAccount.currency);
+    if (sharedError) {
+      setError(sharedError);
+      return;
+    }
     const payload: ManualFinancialEventCreateRequest = {
       kind,
       account_id: accountId,
@@ -1598,6 +1662,7 @@ function ManualEventDialog({
       occurred_on: occurredOn,
       description: description.trim(),
       note: note.trim() || null,
+      ...(shared && { shared }),
     };
     setSubmitting(true);
     try {
@@ -1922,6 +1987,16 @@ function ManualEventDialog({
                 className={FIELD_CLASS}
               />
             </FormField>
+            {!event && !isTransfer && !isIncome && (
+              <SharedPartFields
+                token={token}
+                draft={sharedPart}
+                total={amount}
+                currency={currency}
+                disabled={submitting}
+                onChange={setSharedPart}
+              />
+            )}
             <FormField label="Detalle adicional (opcional)" htmlFor="event-note">
               <textarea
                 id="event-note"
@@ -2008,6 +2083,7 @@ function EventDetailDialog({
   );
   const canEdit =
     isManual &&
+    !sharedDebt(event) &&
     event.reconciliation_status === 'unreconciled' &&
     accountIsActive &&
     categoryIsActive;
@@ -2048,6 +2124,7 @@ function EventDetailDialog({
   };
 
   const money = primaryMoney(event);
+  const shared = sharedLabel(event, references);
   const resultType = event.result_postings[0]?.type;
   const eventLabel =
     resultType === 'income'
@@ -2115,6 +2192,7 @@ function EventDetailDialog({
           <DetailTerm label="Fecha" value={formatDate(event.occurred_on)} />
           <DetailTerm label="Cuenta o producto" value={instrumentLabel(event, references)} />
           <DetailTerm label="Categoría" value={categoryLabel(event, references)} />
+          {shared && <DetailTerm label="Parte de otra persona" value={shared} />}
           {event.note && <DetailTerm label="Nota" value={event.note} />}
         </dl>
 
@@ -2344,7 +2422,13 @@ function EventDetailDialog({
             {event.loan_postings.map((posting) => (
               <ComponentRow
                 key={`loan-${posting.id}`}
-                label={posting.direction === 'increase' ? 'Aumenta la deuda' : 'Disminuye la deuda'}
+                label={
+                  sharedDebt(event)
+                    ? 'Lo que te deben'
+                    : posting.direction === 'increase'
+                      ? 'Aumenta la deuda'
+                      : 'Disminuye la deuda'
+                }
                 detail={
                   references.loans.find((loan) => loan.id === posting.loan_id)?.name ??
                   `Préstamo #${posting.loan_id}`
@@ -2426,6 +2510,17 @@ function primaryMoney(
   if (!event) return null;
   const account = event.account_postings[0];
   const result = event.result_postings[0];
+  const shared = sharedDebt(event);
+  if (shared) {
+    // The whole expense, not only the part that is mine.
+    const own = event.result_postings.filter(
+      (item) => item.component === 'manual' || item.component === 'purchase',
+    );
+    return {
+      amount: sumAmounts([shared.principal_amount, ...own.map((item) => item.amount)]),
+      currency: shared.currency,
+    };
+  }
   if (
     (event.kind === 'manual_income' ||
       event.kind === 'manual_expense' ||
@@ -2433,6 +2528,13 @@ function primaryMoney(
     result
   ) {
     return { amount: result.amount, currency: result.currency };
+  }
+  if (event.kind === 'reversal' && event.card_postings.length && event.loan_postings.length) {
+    // Undoes a shared purchase: the whole amount, like the purchase itself.
+    return {
+      amount: sumAmounts(event.card_postings.map((item) => item.amount)),
+      currency: event.card_postings[0].currency,
+    };
   }
   if (account) return { amount: account.amount, currency: account.currency };
   if (result) return { amount: result.amount, currency: result.currency };
@@ -2456,7 +2558,8 @@ function instrumentLabel(event: FinancialEvent, references: References): string 
     ...event.card_postings.map((posting) =>
       cardBookLabel(posting.card_currency_book_id, references),
     ),
-    ...event.loan_postings.map(
+    // The debt of a shared expense repeats its description, so the row shows the person instead.
+    ...(sharedDebt(event) ? [] : event.loan_postings).map(
       (posting) =>
         references.loans.find((item) => item.id === posting.loan_id)?.name ??
         `Préstamo #${posting.loan_id}`,
@@ -2483,6 +2586,8 @@ function categoryLabel(event: FinancialEvent, references: References): string {
 
 function impactLabel(event: FinancialEvent): string {
   if (event.kind === 'card_payment') return 'Caja y obligación; no es gasto';
+  if (event.kind === 'opening_debt') return 'Deuda que ya existía; no es gasto';
+  if (sharedDebt(event)) return 'Tu parte es gasto; el resto te lo deben';
   if (event.kind === 'loan_disbursement') {
     return event.result_postings.length
       ? 'Gasto financiado con deuda'
@@ -2518,6 +2623,11 @@ function conflictMessage(code: string): string {
     reconciled_event_locked:
       'Un registro revisado ya no se puede editar. Crea una corrección para mantener el historial.',
     specialized_event_locked: 'Este registro debe corregirse desde las opciones disponibles.',
+    shared_event_locked:
+      'Este gasto tiene una parte de otra persona. Anúlalo y regístralo de nuevo.',
+    shared_debt_has_payments:
+      'La otra persona ya te pagó algo. Anula primero ese pago y después este gasto.',
+    opening_debt_locked: 'Para sacar esta deuda, cancélala en Deudas y préstamos.',
     event_already_reconciled: 'El registro ya fue marcado como revisado.',
     event_already_corrected: 'El registro ya tiene una corrección asociada.',
     event_not_refundable: 'Este registro no permite crear una devolución.',

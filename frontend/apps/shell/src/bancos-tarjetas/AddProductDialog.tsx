@@ -25,9 +25,11 @@ import {
   normalizeBankName,
 } from '../banks/bankBrands';
 import { BankLogo } from '../banks/BankLogo';
-import { createCard, createCurrencyBook } from '../cards/cardsApi';
+import { createCard, createCardOpeningDebt, createCurrencyBook } from '../cards/cardsApi';
 import { DialogShell } from '../shell/DialogShell';
 import { DisclosureIcon } from '../shell/DisclosureIcon';
+import { Field, Pills } from '../shell/FormControls';
+import { inputClass, primaryClass } from '../shell/formClasses';
 import {
   canonicalMoney,
   formatMoneyInput,
@@ -130,6 +132,7 @@ export function AddProductDialog({
   const [amount, setAmount] = useState('');
   const [openingOn, setOpeningOn] = useState(localToday);
   const [limit, setLimit] = useState('');
+  const [debt, setDebt] = useState('');
   const [closingDay, setClosingDay] = useState('');
   const [dueDay, setDueDay] = useState('');
   const [linkedAccountId, setLinkedAccountId] = useState('');
@@ -141,6 +144,8 @@ export function AddProductDialog({
   // What a failed attempt already saved, so trying again does not repeat it.
   const savedBankIds = useRef(new Map<string, number>());
   const [savedCard, setSavedCard] = useState<{ id: number; institutionId: number } | null>(null);
+  const [savedBookId, setSavedBookId] = useState<number | null>(null);
+  const debtKey = useRef(crypto.randomUUID());
   const changed = useRef(false);
 
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
@@ -211,6 +216,7 @@ export function AddProductDialog({
     edit(() => {
       setAmount((value) => reformatMoneyInput(value, currency, next, true));
       setLimit((value) => reformatMoneyInput(value, currency, next));
+      setDebt((value) => reformatMoneyInput(value, currency, next, true));
       setCurrency(next);
     });
   }
@@ -256,6 +262,8 @@ export function AddProductDialog({
     if (!limit.trim()) return 'Escribe cuánto cupo tiene.';
     const limitError = canonicalMoney(limit, currency).error;
     if (limitError) return limitError;
+    const debtError = debt.trim() ? canonicalMoney(debt, currency, true).error : null;
+    if (debtError) return debtError;
     return isDay(closingDay) && isDay(dueDay)
       ? null
       : 'Escribe el día en que cierra y el día en que se paga, entre 1 y 31.';
@@ -305,12 +313,25 @@ export function AddProductDialog({
     }
     if (cardType !== 'debit') {
       const credit = cardType === 'credit';
-      await createCurrencyBook(token, card.id, {
-        currency,
-        credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
-        closing_day: credit ? Number(closingDay) : null,
-        due_day: credit ? Number(dueDay) : null,
-      });
+      let bookId = savedBookId;
+      if (bookId === null) {
+        const book = await createCurrencyBook(token, card.id, {
+          currency,
+          credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
+          closing_day: credit ? Number(closingDay) : null,
+          due_day: credit ? Number(dueDay) : null,
+        });
+        bookId = book.id;
+        setSavedBookId(bookId);
+      }
+      const owed = credit ? canonicalMoney(debt, currency).value : null;
+      if (owed) {
+        await createCardOpeningDebt(token, card.id, {
+          card_currency_book_id: bookId,
+          amount: owed,
+          idempotency_key: debtKey.current,
+        });
+      }
     }
     return { kind: 'card', institutionId: card.institutionId };
   }
@@ -336,6 +357,7 @@ export function AddProductDialog({
   }
 
   const locked = submitting || savedCard !== null;
+  const termsLocked = submitting || savedBookId !== null;
   const { title, description } = STEP_COPY[step];
   return (
     <DialogShell
@@ -446,21 +468,45 @@ export function AddProductDialog({
 
           {step === 'card' && cardType === 'credit' && (
             <>
-              <Field label="¿Cuánto cupo tiene?" htmlFor="add-limit">
-                <input
-                  id="add-limit"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  value={limit}
-                  disabled={submitting}
-                  onChange={(event) =>
-                    edit(() => setLimit(formatMoneyInput(event.target.value, currency)))
-                  }
-                  onBlur={() => setLimit((value) => normalizeMoneyInput(value, currency))}
-                  className={inputClass}
-                  placeholder={currency === 'CLP' ? '800.000' : '2.500,00'}
-                />
-              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="¿Cuánto cupo tiene?" htmlFor="add-limit">
+                  <input
+                    id="add-limit"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={limit}
+                    disabled={termsLocked}
+                    onChange={(event) =>
+                      edit(() => setLimit(formatMoneyInput(event.target.value, currency)))
+                    }
+                    onBlur={() => setLimit((value) => normalizeMoneyInput(value, currency))}
+                    className={inputClass}
+                    placeholder={currency === 'CLP' ? '800.000' : '2.500,00'}
+                  />
+                </Field>
+                <Field
+                  label="¿Cuánto debes hoy?"
+                  htmlFor="add-debt"
+                  hint="Si no debes nada, déjalo vacío. No cuenta como gasto."
+                >
+                  <input
+                    id="add-debt"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={debt}
+                    disabled={submitting}
+                    onChange={(event) =>
+                      edit(() => {
+                        setDebt(formatMoneyInput(event.target.value, currency));
+                        debtKey.current = crypto.randomUUID();
+                      })
+                    }
+                    onBlur={() => setDebt((value) => normalizeMoneyInput(value, currency, true))}
+                    className={inputClass}
+                    placeholder="0"
+                  />
+                </Field>
+              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field
                   label="¿Qué día cierra?"
@@ -470,7 +516,7 @@ export function AddProductDialog({
                   <DayInput
                     id="add-closing"
                     value={closingDay}
-                    disabled={submitting}
+                    disabled={termsLocked}
                     placeholder="28"
                     onChange={(value) => edit(() => setClosingDay(value))}
                   />
@@ -479,7 +525,7 @@ export function AddProductDialog({
                   <DayInput
                     id="add-due"
                     value={dueDay}
-                    disabled={submitting}
+                    disabled={termsLocked}
                     placeholder="10"
                     onChange={(value) => edit(() => setDueDay(value))}
                   />
@@ -543,7 +589,7 @@ export function AddProductDialog({
                       <select
                         id="add-currency"
                         value={currency}
-                        disabled={submitting}
+                        disabled={termsLocked}
                         onChange={(event) => changeCurrency(event.target.value as CurrencyCode)}
                         className={inputClass}
                       >
@@ -609,7 +655,7 @@ export function AddProductDialog({
               {error && (
                 <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
                   {savedCard
-                    ? `La tarjeta quedó guardada, pero falta ${cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
+                    ? `La tarjeta quedó guardada, pero falta ${savedBookId !== null ? 'anotar lo que debes' : cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
                     : error}
                 </p>
               )}
@@ -672,39 +718,6 @@ export function ProductChoices({ onChoose }: { onChoose: (step: AddStep) => void
   );
 }
 
-function Pills<Value extends string>({
-  options,
-  value,
-  disabled,
-  onChange,
-}: {
-  options: { value: Value; label: string }[];
-  value: Value;
-  disabled: boolean;
-  onChange: (value: Value) => void;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={option.value === value}
-          disabled={disabled}
-          onClick={() => onChange(option.value)}
-          className={`h-11 rounded-full border px-5 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-            option.value === value
-              ? 'border-foreground bg-foreground text-background'
-              : 'border-input bg-card text-foreground hover:bg-muted'
-          }`}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function DayInput({
   onChange,
   ...props
@@ -742,33 +755,5 @@ function Group({
   );
 }
 
-function Field({
-  label,
-  htmlFor,
-  hint,
-  className = '',
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  hint?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`flex min-w-0 flex-col gap-2 ${className}`}>
-      <label htmlFor={htmlFor} className="font-semibold text-foreground">
-        {label}
-      </label>
-      {children}
-      {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
-    </div>
-  );
-}
-
-const inputClass =
-  'h-12 w-full rounded-[10px] border border-input bg-card px-4 font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
 const tileClass =
   'flex h-20 min-w-0 flex-col items-center justify-center gap-1.5 rounded-[10px] border-2 bg-card px-2 text-sm font-semibold text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
-const primaryClass =
-  'inline-flex h-12 items-center justify-center rounded-[10px] bg-primary px-6 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';

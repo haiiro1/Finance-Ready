@@ -71,6 +71,7 @@ import {
   updateLoan,
   type LoansApiError,
 } from './loansApi';
+import { OldDebtDialog } from './OldDebtDialog';
 
 type TabId = 'overview' | 'borrowed' | 'lent';
 type LoadPhase = 'loading' | 'loaded' | 'error';
@@ -370,6 +371,9 @@ function errorMessage(error: LoansApiError): string {
       'Primero revierte los pagos posteriores a este prepago.',
     currency_mismatch: 'La cuenta debe usar la misma moneda que la obligación.',
     idempotency_conflict: 'La operación ya fue enviada con datos diferentes.',
+    loan_has_payments: 'Esta deuda ya tiene pagos. Anúlalos en Movimientos antes de cancelarla.',
+    shared_debt_from_purchase:
+      'Esta deuda nació de un gasto tuyo. Para sacarla, anula ese gasto en Movimientos.',
   };
   return messages[error.code] ?? error.message;
 }
@@ -425,6 +429,7 @@ export function LoansWorkspace() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const creditBooks = useCreditBooks(token);
+  const [oldDebtOpen, setOldDebtOpen] = useState(false);
   const [formCardKey, setFormCardKey] = useState('');
   const [cardReloadKey, setCardReloadKey] = useState(0);
 
@@ -552,6 +557,13 @@ export function LoansWorkspace() {
       institutionId: activeInstitutions[0] ? String(activeInstitutions[0].id) : '',
       disbursementAccountId: firstAccountId(initial.currency),
     });
+  }
+
+  function openOldDebt() {
+    clearMessages();
+    setLoanForm(emptyLoanForm());
+    setSchedulePreview(null);
+    setOldDebtOpen(true);
   }
 
   function updateForm(patch: Partial<LoanFormState>) {
@@ -1289,13 +1301,15 @@ export function LoansWorkspace() {
             </p>
           </div>
           {!focusedView && (
-            <Button
-              primary
-              className="self-start sm:self-auto"
-              onClick={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
-            >
-              + Agregar
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={openOldDebt}>Deuda antigua</Button>
+              <Button
+                primary
+                onClick={() => openCreate(activeTab === 'lent' ? 'lent' : 'borrowed')}
+              >
+                + Agregar
+              </Button>
+            </div>
           )}
         </header>
 
@@ -1318,6 +1332,28 @@ export function LoansWorkspace() {
 
         {!focusedView && <TabList active={activeTab} onChange={setActiveTab} />}
 
+        {oldDebtOpen && token && (
+          <OldDebtDialog
+            token={token}
+            today={localToday()}
+            initialDirection={activeTab === 'lent' ? 'lent' : 'borrowed'}
+            institutions={institutions}
+            counterparties={counterparties}
+            errorMessage={errorMessage}
+            onUnauthorized={logout}
+            onClose={(changed) => {
+              setOldDebtOpen(false);
+              if (changed) void reload(false);
+            }}
+            onSaved={(loan, message) => {
+              setOldDebtOpen(false);
+              setActiveTab(loan.direction);
+              setSuccess(message);
+              void reload(false);
+            }}
+          />
+        )}
+
         {loanForm.mode !== 'closed' && (
           <LoanForm
             form={loanForm}
@@ -1336,11 +1372,14 @@ export function LoansWorkspace() {
               setSchedulePreview(null);
               setFormCardKey('');
               setCardReloadKey((value) => value + 1);
+              // The purchase may have left someone owing a part of it.
+              void reload(false);
               setSuccess(
                 'Compra registrada en la tarjeta. Suma a su deuda y se paga desde Cuentas y tarjetas.',
               );
             }}
             nameRef={nameRef}
+            onOldDebt={openOldDebt}
             onChange={updateForm}
             onCancel={() => {
               setLoanForm(emptyLoanForm());
@@ -1518,6 +1557,7 @@ function LoanForm({
   initialCardKey,
   onCardPurchaseSaved,
   nameRef,
+  onOldDebt,
   onChange,
   onCancel,
   onSubmit,
@@ -1532,6 +1572,7 @@ function LoanForm({
   initialCardKey: string;
   onCardPurchaseSaved: () => void;
   nameRef: React.RefObject<HTMLInputElement | null>;
+  onOldDebt: () => void;
   onChange: (patch: Partial<LoanFormState>) => void;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
@@ -1620,6 +1661,15 @@ function LoanForm({
               {form.direction === 'borrowed' ? 'Nueva deuda' : 'Nueva cuenta por cobrar'}
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">Los campos con * son obligatorios.</p>
+            {form.mode === 'create' && (
+              <button
+                type="button"
+                onClick={onOldDebt}
+                className="mt-1 min-h-9 rounded text-left text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300"
+              >
+                ¿Es una deuda que ya venías pagando? Regístrala acá
+              </button>
+            )}
           </div>
           <Button aria-label="Cerrar formulario" onClick={onCancel} disabled={form.submitting}>
             ×
