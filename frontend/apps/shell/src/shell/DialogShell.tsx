@@ -1,7 +1,12 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { BUTTON_TEXT } from './classes';
+import { ChevronIcon } from './icons';
 
-/** Modal dialog with focus on open, Escape and backdrop close, and body scroll lock. */
+/**
+ * Modal dialog with focus on open, Escape and backdrop close, and body scroll lock.
+ * On phones it takes the whole screen; end the form with `DialogActions` to keep its button in view.
+ */
 export function DialogShell({
   title,
   description,
@@ -39,7 +44,7 @@ export function DialogShell({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !closeDisabled) onClose();
       }}
@@ -47,49 +52,51 @@ export function DialogShell({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-popover p-5 text-popover-foreground shadow-sm focus:outline-none sm:p-7 ${wide ? 'max-w-3xl' : 'max-w-xl'}`}
+        className={`flex h-dvh w-full flex-col overflow-y-auto bg-background p-5 text-popover-foreground focus:outline-none sm:block sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:bg-popover sm:px-10 sm:pb-8 sm:pt-6 ${wide ? 'sm:max-w-3xl' : 'sm:max-w-xl'}`}
       >
-        <div className="mb-5 flex items-start justify-between gap-3">
-          <div>
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                disabled={closeDisabled}
-                className="-ml-2 mb-1 h-9 rounded-lg px-2 font-semibold text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:text-teal-300"
-              >
-                Volver
-              </button>
-            )}
-            <h2 id={titleId} className="text-2xl font-semibold text-popover-foreground">
-              {title}
-            </h2>
-            <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-          </div>
+        <div className="-mt-2 flex flex-none items-center justify-between sm:mt-0">
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              disabled={closeDisabled}
+              className={`-ml-1.5 inline-flex items-center gap-1 pr-2 ${BUTTON_TEXT}`}
+            >
+              <ChevronIcon back className="h-5 w-5" aria-hidden="true" />
+              Volver
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}
             disabled={closeDisabled}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-            aria-label="Cerrar"
+            className={`-mr-2 px-2 ${BUTTON_TEXT}`}
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
+            Cerrar
           </button>
         </div>
-        {children}
+        <div className="mb-5 mt-1 flex-none sm:mb-6">
+          <h2 id={titleId} className="text-3xl font-semibold leading-tight tracking-tight">
+            {title}
+          </h2>
+          <p className="mt-1.5 text-muted-foreground sm:text-[17px]">{description}</p>
+        </div>
+        <div className="flex flex-1 flex-col [&>form]:flex-1 sm:block">{children}</div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Buttons that end a dialog's form, the main one last. On phones they stay at the bottom of the
+ * screen, full width and with the main one on top. Put it as the last child of a flex column form.
+ */
+export function DialogActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-5 -mx-5 -mb-5 mt-auto flex flex-col-reverse gap-3 bg-background px-5 pb-5 pt-3 sm:static sm:m-0 sm:flex-row sm:justify-end sm:bg-transparent sm:p-0 sm:only:[&>*]:flex-1">
+      {children}
     </div>
   );
 }
