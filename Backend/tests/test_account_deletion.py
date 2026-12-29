@@ -23,6 +23,7 @@ from app.modules.auth.schemas import AccountDeletionRequest
 from app.modules.auth.security import hash_password
 from app.modules.banks.models import FinancialAccount, FinancialInstitution
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook, FinancialCard
+from app.modules.goals.models import FinancialGoal, GoalContribution
 from app.modules.loans.models import (
     FinancialCounterparty,
     LoanInstallment,
@@ -621,6 +622,27 @@ def test_purge_account_with_every_persisted_domain(session):
             event_id=reimbursement_event.id,
             amount=Decimal("4995"),
             idempotency_key="reimbursement-1",
+            payload_hash="hash",
+        )
+    )
+    goal = persist(
+        FinancialGoal(
+            user_id=user_id,
+            name="Viaje",
+            target_amount=Decimal("1000"),
+            currency="CLP",
+            account_id=account.id,
+        )
+    )
+    persist(
+        GoalContribution(
+            user_id=user_id,
+            goal_id=goal.id,
+            kind="deposit",
+            amount=Decimal("100"),
+            occurred_on=today,
+            event_id=original.id,
+            idempotency_key="contribution-1",
             payload_hash="hash",
         )
     )
