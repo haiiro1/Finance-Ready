@@ -58,6 +58,12 @@ class ProjectedCommitment(SQLModel):
     currency: str
     direction: str  # payable: you pay it; receivable: someone pays you
     overdue: bool  # due before the cutoff and still unpaid
+    name: str  # the loan, card or subscription on its own, without the installment number
+    installment_number: int | None = None  # loans only
+    installment_count: int | None = None  # loans only
+    charged_to: str | None = None  # subscriptions only: account name or card alias
+    charged_to_kind: str | None = None  # account | card
+    shared_with: list[str] = []  # subscriptions only: who shares the cost
 
 
 class ProjectedTotals(SQLModel):

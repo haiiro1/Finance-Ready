@@ -165,3 +165,55 @@ def test_validation_ownership_and_partial_failure(client, session, monkeypatch):
     partial = client.get(_PROJ, headers=_auth(token)).json()
     assert "cards" in partial["errors"] and "cards" not in partial["sources"]
     assert {item["source"] for item in partial["items"]} == {"subscription_renewal"}
+
+
+def test_items_say_where_they_come_from(client, session):
+    _, token = _user(session, "detail@example.com")
+    _, other = _user(session, "detail-other@example.com")
+    today = _today(client, token)
+    loan = _loan(client, token, "borrowed", today + timedelta(days=10))
+    account = _account(client, token, "CuentaRUT")
+    card, *_ = _card_setup(client, token)
+    plain = _subscription(client, token, today + timedelta(days=1), name="Gimnasio")
+    from_account = _subscription(
+        client, token, today + timedelta(days=2), name="Internet", account_id=account
+    )
+    shared = _subscription(client, token, today + timedelta(days=3), name="Streaming", card_id=card)
+    people = [
+        client.post(
+            "/api/v1/subscriptions/participants", json={"alias": alias}, headers=_auth(token)
+        ).json()["id"]
+        for alias in ("Cami", "Beto")
+    ]
+    response = client.put(
+        f"/api/v1/subscriptions/{shared}/shares",
+        json={
+            "owner_weight": 1,
+            "shares": [{"participant_id": person, "weight": 1} for person in people],
+        },
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+
+    items = client.get(_PROJ, params={"horizon_months": 1}, headers=_auth(token)).json()["items"]
+    first = {}
+    for item in items:
+        first.setdefault((item["source"], item["parent_id"]), item)
+    installment = first[("loan_installment", loan)]
+    assert installment["name"] == f"borrowed {today + timedelta(days=10)}"
+    assert (installment["installment_number"], installment["installment_count"]) == (1, 1)
+
+    def charge(subscription_id):
+        item = first[("subscription_renewal", subscription_id)]
+        return item["name"], item["charged_to_kind"], item["shared_with"]
+
+    assert charge(plain) == ("Gimnasio", None, [])
+    assert charge(from_account) == ("Internet", "account", [])
+    assert charge(shared) == ("Streaming", "card", ["Beto", "Cami"])
+    for subscription_id, name in (
+        (plain, None),
+        (from_account, "CuentaRUT"),
+        (shared, "Visa libro"),
+    ):
+        assert first[("subscription_renewal", subscription_id)]["charged_to"] == name
+    assert client.get(_PROJ, headers=_auth(other)).json()["items"] == []

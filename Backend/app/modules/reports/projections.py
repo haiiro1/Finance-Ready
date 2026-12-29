@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import case, func
 from sqlmodel import Session, select
 
+from app.modules.banks.models import FinancialAccount
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook, FinancialCard
 from app.modules.loans.models import LoanInstallment, LoanObligation
 from app.modules.reports.schemas import (
@@ -23,7 +24,11 @@ from app.modules.reports.schemas import (
     ProjectionResponse,
 )
 from app.modules.subscriptions import schedule
-from app.modules.subscriptions.models import FinancialSubscription
+from app.modules.subscriptions.models import (
+    FinancialSubscription,
+    SubscriptionParticipant,
+    SubscriptionShare,
+)
 from app.modules.transactions import operational
 from app.modules.transactions.models import CardPosting, FinancialEvent
 
@@ -78,6 +83,9 @@ def _loans(session: Session, user_id: int, end: date) -> list[ProjectedCommitmen
             currency=loan.currency,
             direction="payable" if loan.direction == "borrowed" else "receivable",
             overdue=False,
+            name=loan.name,
+            installment_number=installment.sequence,
+            installment_count=loan.installment_count,
         )
         for installment, loan in rows
     ]
@@ -141,6 +149,7 @@ def _cards(session: Session, user_id: int, cutoff: date, end: date) -> list[Proj
             currency=currency,
             direction="payable",
             overdue=False,
+            name=alias,
         )
         for cycle_id, due_on, currency, card_id, alias, total in rows
         if total > ZERO
@@ -148,8 +157,19 @@ def _cards(session: Session, user_id: int, cutoff: date, end: date) -> list[Proj
 
 
 def _subscriptions(session: Session, user_id: int, end: date) -> list[ProjectedCommitment]:
-    items = session.exec(
-        select(FinancialSubscription).where(
+    rows = session.exec(
+        select(FinancialSubscription, FinancialAccount.name, FinancialCard.alias)
+        .outerjoin(
+            FinancialAccount,
+            (FinancialAccount.id == FinancialSubscription.account_id)
+            & (FinancialAccount.user_id == user_id),
+        )
+        .outerjoin(
+            FinancialCard,
+            (FinancialCard.id == FinancialSubscription.card_id)
+            & (FinancialCard.user_id == user_id),
+        )
+        .where(
             FinancialSubscription.user_id == user_id,
             FinancialSubscription.archived_at.is_(None),
             FinancialSubscription.status == "active",
@@ -157,8 +177,25 @@ def _subscriptions(session: Session, user_id: int, end: date) -> list[ProjectedC
             FinancialSubscription.next_renewal_on <= end,
         )
     ).all()
+    if not rows:
+        return []
+    shared_with: dict[int, list[str]] = defaultdict(list)
+    for subscription_id, alias in session.exec(
+        select(SubscriptionShare.subscription_id, SubscriptionParticipant.alias)
+        .join(
+            SubscriptionParticipant,
+            SubscriptionParticipant.id == SubscriptionShare.participant_id,
+        )
+        .where(
+            SubscriptionShare.user_id == user_id,
+            SubscriptionParticipant.user_id == user_id,
+            SubscriptionShare.subscription_id.in_([item.id for item, _, _ in rows]),
+        )
+        .order_by(SubscriptionParticipant.alias, SubscriptionParticipant.id)
+    ).all():
+        shared_with[subscription_id].append(alias)
     result = []
-    for item in items:
+    for item, account_name, card_alias in rows:
         due_on = item.next_renewal_on
         while due_on <= end:
             result.append(
@@ -172,6 +209,10 @@ def _subscriptions(session: Session, user_id: int, end: date) -> list[ProjectedC
                     currency=item.currency,
                     direction="payable",
                     overdue=False,
+                    name=item.name,
+                    charged_to=card_alias or account_name,
+                    charged_to_kind="card" if card_alias else "account" if account_name else None,
+                    shared_with=shared_with[item.id],
                 )
             )
             due_on = schedule.next_after(
