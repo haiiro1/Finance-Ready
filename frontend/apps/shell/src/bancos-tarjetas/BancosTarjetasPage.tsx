@@ -28,6 +28,7 @@ import { CardsPanel } from '../cards/CardsPanel';
 import type { CardsView } from '../cards/CardsPanel';
 import { DialogShell } from '../shell/DialogShell';
 import { DisclosureIcon } from '../shell/DisclosureIcon';
+import { Mascot } from '../shell/Mascot';
 import { SetupSteps } from '../onboarding/SetupSteps';
 import { nextSetupStep, parseSetupStep } from '../onboarding/setupSteps';
 import type { SetupStep } from '../onboarding/setupSteps';
@@ -168,6 +169,18 @@ export function BancosTarjetasPage() {
   );
   // The form of the step the page opens with appears once the first load ends.
   const initialSetupStep = useRef(setupStep);
+  // Inicio links here with ?agregar=1 to open the add dialog; the parameter leaves the URL at once.
+  const addRequested = useRef(searchParams.has('agregar'));
+  useEffect(() => {
+    if (!searchParams.has('agregar')) return;
+    setSearchParams(
+      (current) => {
+        current.delete('agregar');
+        return current;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
@@ -256,6 +269,8 @@ export function BancosTarjetasPage() {
         initialSetupStep.current = null;
         if (requested === 'cuenta') setAdding({ step: 'account', institutionId: null });
         else if (requested === 'tarjeta') setAdding({ step: 'card', institutionId: null });
+        else if (addRequested.current) setAdding({ step: 'choose', institutionId: null });
+        addRequested.current = false;
       })
       .catch((error: BanksApiError) => {
         if (cancelled) return;
@@ -904,19 +919,6 @@ function cashGroupName(accounts: FinancialAccount[]): string {
   const cash = accounts.some((account) => account.kind === 'cash');
   const wallets = accounts.some((account) => account.kind !== 'cash');
   return cash && wallets ? 'Efectivo y billeteras' : wallets ? 'Billeteras' : 'Efectivo';
-}
-
-function Mascot({ text }: { text: string | null }) {
-  return (
-    <div className="flex items-center gap-2">
-      {text && (
-        <p className="max-w-60 rounded-2xl rounded-br bg-straw px-4 py-3 font-semibold text-straw-foreground">
-          {text}
-        </p>
-      )}
-      <img src="/logo.webp" alt="" width={128} height={128} className="h-20 w-20 flex-none" />
-    </div>
-  );
 }
 
 function ProductGroup({

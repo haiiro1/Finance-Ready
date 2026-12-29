@@ -989,6 +989,17 @@ export type ProjectedCommitment = {
   /** payable: you pay it; receivable: someone pays you. */
   direction: 'payable' | 'receivable';
   overdue: boolean;
+  /**
+   * The loan, card or subscription on its own, without the installment number. This and the
+   * fields below are optional because the web can be deployed before the API that sends them.
+   */
+  name?: string;
+  installment_number?: number | null;
+  installment_count?: number | null;
+  /** Account or card a subscription is charged to. */
+  charged_to?: string | null;
+  charged_to_kind?: 'account' | 'card' | null;
+  shared_with?: string[];
 };
 
 export type ProjectedTotals = { currency: CurrencyCode; payable: string; receivable: string };
