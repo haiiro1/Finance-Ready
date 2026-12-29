@@ -19,10 +19,12 @@ import {
   parseSharedPart,
   type SharedPartDraft,
 } from '../transactions/sharedPart';
+import { ChoicePills } from '../shell/ChoicePills';
 import { DialogActions } from '../shell/DialogShell';
 import { BUTTON_PRIMARY, INPUT } from '../shell/classes';
 import { createCardPurchase, listAllBillingCycles, type CardsApiError } from './cardsApi';
-import { currentOpenCycle, type CreditBookOption } from './creditBooks';
+import { formatShortDate } from './cardReadings';
+import { currentOpenCycle, unpaidStatement, type CreditBookOption } from './creditBooks';
 
 /** What a card purchase shares with any other expense. */
 export type PurchaseFields = {
@@ -33,13 +35,18 @@ export type PurchaseFields = {
   sharedPart: SharedPartDraft;
 };
 
-export type CardPurchaseDraft = { amount: string | null; installments: number };
+export type CardPurchaseDraft = {
+  amount: string | null;
+  installments: number;
+  /** When the first installment is due. */
+  dueOn: string | null;
+};
 
 type CardPurchaseBody = Parameters<typeof createCardPurchase>[2];
 
 const ERROR_MESSAGES: Record<string, string> = {
   billing_cycle_locked:
-    'El ciclo de la tarjeta ya no está abierto. Revisa sus ciclos en Cuentas y tarjetas.',
+    'Ese estado de cuenta ya está pagado. Elige el siguiente o revisa los períodos en Cuentas y tarjetas.',
   purchase_outside_cycle: 'La fecha de compra no puede ser posterior al cierre del ciclo actual.',
   credit_limit_exceeded: 'La compra supera el cupo disponible de la tarjeta.',
   credit_book_required: 'Solo se pueden registrar compras en cuotas en tarjetas de crédito.',
@@ -113,9 +120,10 @@ export function CardPurchaseForm({
   const currency = selected?.book.currency ?? 'CLP';
   const [cycleResult, setCycleResult] = useState<{
     key: string;
-    cycle: CardBillingCycle | null;
+    current: CardBillingCycle | null;
+    statement: CardBillingCycle | null;
   } | null>(null);
-  const cycle = selected && cycleResult?.key === selected.key ? cycleResult.cycle : null;
+  const loadedCycles = selected && cycleResult?.key === selected.key ? cycleResult : null;
   const cycleLoading = Boolean(token && selected) && cycleResult?.key !== selected?.key;
   const [ownAmount, setAmount] = useState('');
   const amount = fields?.amount ?? ownAmount;
@@ -128,6 +136,18 @@ export function CardPurchaseForm({
     : (categories[0]?.id ?? 0);
   const [ownOccurredOn, setOccurredOn] = useState(localToday());
   const occurredOn = fields?.occurredOn ?? ownOccurredOn;
+  // A statement already closed but not due yet still takes the purchases the bank put in it.
+  const [chosenPeriod, setChosenPeriod] = useState<'statement' | 'current' | null>(null);
+  const currentCycle = loadedCycles?.current ?? null;
+  const statement =
+    loadedCycles?.statement &&
+    loadedCycles.statement.due_on >= localToday() &&
+    occurredOn <= loadedCycles.statement.closing_on
+      ? loadedCycles.statement
+      : null;
+  const period =
+    chosenPeriod ?? (statement && occurredOn >= statement.period_start ? 'statement' : 'current');
+  const cycle = statement && period === 'statement' ? statement : currentCycle;
   const [ownDescription, setDescription] = useState(defaultDescription);
   const description = fields?.description ?? ownDescription;
   const [ownSharedPart, setSharedPart] = useState(EMPTY_SHARED_PART);
@@ -152,10 +172,15 @@ export function CardPurchaseForm({
     let cancelled = false;
     listAllBillingCycles(token, cycleCardId, cycleBookId)
       .then((cycles) => {
-        if (!cancelled) setCycleResult({ key: cycleKey, cycle: currentOpenCycle(cycles) });
+        if (!cancelled)
+          setCycleResult({
+            key: cycleKey,
+            current: currentOpenCycle(cycles),
+            statement: unpaidStatement(cycles),
+          });
       })
       .catch(() => {
-        if (!cancelled) setCycleResult({ key: cycleKey, cycle: null });
+        if (!cancelled) setCycleResult({ key: cycleKey, current: null, statement: null });
       });
     return () => {
       cancelled = true;
@@ -166,10 +191,11 @@ export function CardPurchaseForm({
     onDraftChange?.({
       amount: amount.trim() ? canonicalMoney(amount, currency).value : null,
       installments: Number.parseInt(installments, 10) || 0,
+      dueOn: cycle?.due_on ?? null,
     });
     // onDraftChange is expected to be a stable state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, installments, currency]);
+  }, [amount, installments, currency, cycle?.due_on]);
 
   const submit = async (formEvent?: FormEvent) => {
     formEvent?.preventDefault();
@@ -291,6 +317,7 @@ export function CardPurchaseForm({
             disabled={submitting || booksLoading}
             onChange={(event) => {
               onSelectedKeyChange?.(event.target.value);
+              setChosenPeriod(null);
               setAmount('');
               setSharedPart((current) => ({ ...current, amount: '' }));
             }}
@@ -310,10 +337,31 @@ export function CardPurchaseForm({
           </select>
         </Labeled>
       )}
+      {statement && currentCycle && (
+        <div className="flex flex-col gap-2">
+          <p className="font-semibold text-foreground">¿Cuándo pagas esta compra?</p>
+          <ChoicePills
+            label="¿Cuándo pagas esta compra?"
+            options={[
+              { value: 'statement', label: `El ${formatShortDate(statement.due_on)}` },
+              { value: 'current', label: `El ${formatShortDate(currentCycle.due_on)}` },
+            ]}
+            value={period}
+            disabled={submitting}
+            onChange={setChosenPeriod}
+          />
+        </div>
+      )}
       {selected && (
         <p role="status" className="text-muted-foreground">
           {cycleLoading ? (
             'Buscando el ciclo de facturación actual…'
+          ) : cycle && cycle === statement ? (
+            <>
+              Sale en el estado de cuenta que cerró el{' '}
+              <strong>{formatDate(cycle.closing_on)}</strong>. Si ya anotaste el total de ese
+              estado, no la agregues: quedaría dos veces.
+            </>
           ) : cycle ? (
             <>
               Se factura en el ciclo actual: cierra el{' '}
@@ -392,7 +440,7 @@ export function CardPurchaseForm({
                 id={`${id}-date`}
                 type="date"
                 value={occurredOn}
-                max={cycle?.closing_on}
+                max={currentCycle?.closing_on}
                 disabled={submitting}
                 onChange={(event) => {
                   setOccurredOn(event.target.value);

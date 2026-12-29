@@ -427,7 +427,7 @@ def update_billing_cycle(
     except BillingCycleLockedError:
         _domain_error(
             "billing_cycle_locked",
-            "Only the first open cycle can be adjusted",
+            "Only the current period and the due date of an unpaid one can be adjusted",
         )
     except InvalidCardValueError as exc:
         _domain_error(exc.code, exc.message, exc.field, 422)

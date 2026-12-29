@@ -92,6 +92,14 @@ export function currentOpenCycle(cycles: CardBillingCycle[]): CardBillingCycle |
   );
 }
 
+/** The last statement the bank closed, unless it is already paid. */
+export function unpaidStatement(cycles: CardBillingCycle[]): CardBillingCycle | null {
+  const last = cycles
+    .filter((cycle) => cycle.status !== 'open')
+    .sort((left, right) => right.closing_on.localeCompare(left.closing_on))[0];
+  return last?.status === 'closed' ? last : null;
+}
+
 export type CardSnapshot = { obligation: string; cycle: CardBillingCycle | null };
 
 /** Registered debt and current open cycle per credit book, for choosing a card. */

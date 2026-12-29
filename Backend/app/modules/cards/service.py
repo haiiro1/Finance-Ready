@@ -665,57 +665,78 @@ def _lock_book(session: Session, book_id: int) -> None:
         )
 
 
+def _previous_cycle(book: CardCurrencyBook, first: CardBillingCycle) -> CardBillingCycle:
+    """The statement before the first one, already closed when the card was added."""
+    closing_on = first.period_start - timedelta(days=1)
+    return CardBillingCycle(
+        user_id=book.user_id,
+        card_currency_book_id=book.id,
+        period_start=_shift_month(closing_on, -1, book.closing_day) + timedelta(days=1),
+        period_end=closing_on,
+        closing_on=closing_on,
+        due_on=_due_date(closing_on, book.due_day),
+        status="closed",
+        closed_at=datetime.now(timezone.utc),
+    )
+
+
+def _add_cycle(session: Session, cycle: CardBillingCycle) -> CardBillingCycle:
+    session.add(cycle)
+    session.flush()
+    add_financial_audit_event(
+        session,
+        user_id=cycle.user_id,
+        entity_type="card_billing_cycle",
+        entity_id=cycle.id,
+        action="create",
+        before_data=None,
+        after_data=_cycle_snapshot(cycle),
+    )
+    return cycle
+
+
+def _close_cycle(session: Session, cycle: CardBillingCycle) -> None:
+    before = _cycle_snapshot(cycle)
+    cycle.status = "closed"
+    cycle.closed_at = datetime.now(timezone.utc)
+    cycle.updated_at = cycle.closed_at
+    session.add(cycle)
+    add_financial_audit_event(
+        session,
+        user_id=cycle.user_id,
+        entity_type="card_billing_cycle",
+        entity_id=cycle.id,
+        action="close",
+        before_data=before,
+        after_data=_cycle_snapshot(cycle),
+    )
+
+
 def _ensure_cycles(session: Session, book: CardCurrencyBook) -> None:
     if book.book_type != "credit":
         return
     _lock_book(session, book.id)
     today = _today(session, book.user_id)
+    of_book = select(CardBillingCycle).where(CardBillingCycle.card_currency_book_id == book.id)
+    # Installments create later cycles, so the one that just ended may not be the latest.
+    for ended in session.exec(
+        of_book.where(CardBillingCycle.status == "open", CardBillingCycle.closing_on < today)
+    ).all():
+        _close_cycle(session, ended)
     latest = session.exec(
-        select(CardBillingCycle)
-        .where(CardBillingCycle.card_currency_book_id == book.id)
-        .order_by(CardBillingCycle.closing_on.desc(), CardBillingCycle.id.desc())
+        of_book.order_by(CardBillingCycle.closing_on.desc(), CardBillingCycle.id.desc()).limit(1)
     ).first()
     if latest is None:
-        latest = _new_initial_cycle(book, today)
-        session.add(latest)
-        session.flush()
-        add_financial_audit_event(
-            session,
-            user_id=book.user_id,
-            entity_type="card_billing_cycle",
-            entity_id=latest.id,
-            action="create",
-            before_data=None,
-            after_data=_cycle_snapshot(latest),
-        )
+        latest = _add_cycle(session, _new_initial_cycle(book, today))
     while latest.closing_on < today:
-        if latest.status == "open":
-            before = _cycle_snapshot(latest)
-            latest.status = "closed"
-            latest.closed_at = datetime.now(timezone.utc)
-            latest.updated_at = latest.closed_at
-            session.add(latest)
-            add_financial_audit_event(
-                session,
-                user_id=book.user_id,
-                entity_type="card_billing_cycle",
-                entity_id=latest.id,
-                action="close",
-                before_data=before,
-                after_data=_cycle_snapshot(latest),
-            )
-        latest = _next_cycle(book, latest)
-        session.add(latest)
-        session.flush()
-        add_financial_audit_event(
-            session,
-            user_id=book.user_id,
-            entity_type="card_billing_cycle",
-            entity_id=latest.id,
-            action="create",
-            before_data=None,
-            after_data=_cycle_snapshot(latest),
-        )
+        latest = _add_cycle(session, _next_cycle(book, latest))
+        if latest.closing_on < today:
+            _close_cycle(session, latest)
+    first = session.exec(
+        of_book.order_by(CardBillingCycle.closing_on, CardBillingCycle.id).limit(1)
+    ).first()
+    if first.status == "open" and first.period_start <= today:
+        _add_cycle(session, _previous_cycle(book, first))
 
 
 def create_currency_book(
@@ -975,7 +996,14 @@ def update_billing_cycle(
         )
         .order_by(CardBillingCycle.closing_on.asc(), CardBillingCycle.id.asc())
     ).first()
-    if cycle.status != "open" or first_cycle_id != cycle.id:
+    if cycle.status == "closed":
+        # The bank already closed it: only its due date can be corrected.
+        if any(
+            field in data.model_fields_set and getattr(data, field) != getattr(cycle, field)
+            for field in ("period_start", "closing_on")
+        ):
+            raise BillingCycleLockedError()
+    elif first_cycle_id != cycle.id:
         raise BillingCycleLockedError()
     period_start = (
         data.period_start if "period_start" in data.model_fields_set else cycle.period_start

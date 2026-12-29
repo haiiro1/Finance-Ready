@@ -554,6 +554,8 @@ export type SharedPart = { person: string; amount: string };
 
 export type CardOpeningDebtRequest = {
   card_currency_book_id: number;
+  /** The statement that bills it; without one, the current period. */
+  billing_cycle_id?: number;
   amount: string;
   description?: string;
   idempotency_key: string;

@@ -502,6 +502,8 @@ class CardOpeningDebtCreate(SQLModel):
 
     model_config = ConfigDict(extra="forbid")
     card_currency_book_id: int
+    # The statement that bills it; without one, the current period.
+    billing_cycle_id: int | None = None
     amount: Decimal
     description: str = "Deuda anterior de la tarjeta"
     idempotency_key: str

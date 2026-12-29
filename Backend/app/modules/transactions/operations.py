@@ -147,6 +147,45 @@ def _card_outstanding(
     )
 
 
+def _not_corrected():
+    """Condition: no reversal, refund or adjustment cancels the event."""
+    correction = aliased(FinancialEvent)
+    return (
+        ~select(correction.id)
+        .where(
+            correction.original_event_id == FinancialEvent.id,
+            correction.deleted_at.is_(None),
+        )
+        .exists()
+    )
+
+
+def _reject_paid_cycle(session: Session, user_id: int, cycle: CardBillingCycle) -> None:
+    """A closed statement accepts new charges until it is paid.
+
+    One paid in full before closing keeps the "closed" status, so its payments are checked too.
+    """
+    if cycle.status == "open":
+        return
+    if cycle.status == "closed":
+        if _card_outstanding(session, user_id, cycle.card_currency_book_id, cycle.id) > 0:
+            return
+        payment = session.exec(
+            select(FinancialEvent.id)
+            .join(CardPosting, CardPosting.event_id == FinancialEvent.id)
+            .where(
+                FinancialEvent.user_id == user_id,
+                FinancialEvent.kind == "card_payment",
+                FinancialEvent.deleted_at.is_(None),
+                CardPosting.billing_cycle_id == cycle.id,
+                _not_corrected(),
+            )
+        ).first()
+        if payment is None:
+            return
+    raise EventStateError("billing_cycle_locked", "Billing cycle is already paid")
+
+
 def _loan_outstanding(session: Session, user_id: int, loan_id: int) -> Decimal:
     postings = session.exec(
         select(LoanPosting)
@@ -346,8 +385,6 @@ def _create_card_charge(
             "credit_book_required", "Purchases in installments require a credit book"
         )
     cycle = _owned_cycle(session, user_id, book.id, data.billing_cycle_id)
-    if cycle.status != "open":
-        raise EventStateError("billing_cycle_locked", "First billing cycle must be open")
     if data.occurred_on > cycle.closing_on:
         raise InvalidEventValueError(
             "purchase_outside_cycle",
@@ -382,6 +419,8 @@ def _create_card_charge(
     )
     if not cycles or cycles[0].id != cycle.id:
         raise EventStateError("billing_cycle_locked", "First billing cycle must be current")
+    for used_cycle in cycles[: data.installments]:
+        _reject_paid_cycle(session, user_id, used_cycle)
     while len(cycles) < data.installments:
         next_cycle = cards_service._next_cycle(book, cycles[-1])
         session.add(next_cycle)
@@ -490,7 +529,18 @@ def create_card_opening_debt(
         raise InvalidEventValueError("invalid_currency_scale", str(exc), "amount") from None
     # Also locks the book, so two requests cannot both pass the check below.
     cards_service._ensure_cycles(session, book)
-    correction = aliased(FinancialEvent)
+    if data.billing_cycle_id is not None:
+        cycle = _owned_cycle(session, user_id, book.id, data.billing_cycle_id)
+        _reject_paid_cycle(session, user_id, cycle)
+    else:
+        cycle = session.exec(
+            select(CardBillingCycle)
+            .where(
+                CardBillingCycle.card_currency_book_id == book.id,
+                CardBillingCycle.status == "open",
+            )
+            .order_by(CardBillingCycle.closing_on, CardBillingCycle.id)
+        ).first()
     if (
         session.exec(
             select(FinancialEvent.id)
@@ -499,26 +549,13 @@ def create_card_opening_debt(
                 FinancialEvent.user_id == user_id,
                 FinancialEvent.kind == "opening_debt",
                 FinancialEvent.deleted_at.is_(None),
-                CardPosting.card_currency_book_id == book.id,
-                ~select(correction.id)
-                .where(
-                    correction.original_event_id == FinancialEvent.id,
-                    correction.deleted_at.is_(None),
-                )
-                .exists(),
+                CardPosting.billing_cycle_id == cycle.id,
+                _not_corrected(),
             )
         ).first()
         is not None
     ):
-        raise EventStateError("opening_debt_exists", "This card already has an opening debt")
-    cycle = session.exec(
-        select(CardBillingCycle)
-        .where(
-            CardBillingCycle.card_currency_book_id == book.id,
-            CardBillingCycle.status == "open",
-        )
-        .order_by(CardBillingCycle.closing_on, CardBillingCycle.id)
-    ).first()
+        raise EventStateError("opening_debt_exists", "This period already has an opening debt")
     event = FinancialEvent(
         user_id=user_id,
         kind="opening_debt",
