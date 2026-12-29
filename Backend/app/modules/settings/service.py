@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
+from sqlalchemy import and_, exists, func, or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlmodel import Session, select
 
@@ -64,6 +64,42 @@ def _lock_bootstrap(session: Session, user_id: int) -> None:
                 namespace=20402, user_id=user_id
             )
         )
+
+
+def _provisioned_preferences(session: Session, user_id: int) -> FinancialPreferences | None:
+    """The usual case in one read: everything is there, so there is nothing to lock or write."""
+    protected = [seed[0] for seed in CATEGORY_SEEDS if seed[4]]
+    unprotected = [seed[0] for seed in CATEGORY_SEEDS if not seed[4]]
+    seeded = (
+        select(func.count())
+        .select_from(FinancialCategory)
+        .where(
+            FinancialCategory.user_id == user_id,
+            or_(
+                and_(
+                    FinancialCategory.seed_key.in_(protected),
+                    FinancialCategory.is_protected.is_(True),
+                    FinancialCategory.deleted_at.is_(None),
+                ),
+                and_(
+                    FinancialCategory.seed_key.in_(unprotected),
+                    FinancialCategory.is_protected.is_(False),
+                ),
+            ),
+        )
+        .scalar_subquery()
+    )
+    has_cash = exists().where(
+        FinancialAccount.user_id == user_id,
+        FinancialAccount.seed_key == DEFAULT_CASH_SEED_KEY,
+    )
+    return session.exec(
+        select(FinancialPreferences).where(
+            FinancialPreferences.user_id == user_id,
+            seeded == len(CATEGORY_SEEDS),
+            has_cash,
+        )
+    ).first()
 
 
 def _provision_once(session: Session, user_id: int) -> FinancialPreferences:
@@ -142,6 +178,8 @@ def _provision_once(session: Session, user_id: int) -> FinancialPreferences:
 
 
 def ensure_financial_defaults(session: Session, user_id: int) -> FinancialPreferences:
+    if preferences := _provisioned_preferences(session, user_id):
+        return preferences
     for attempt in range(3):
         try:
             return _provision_once(session, user_id)
