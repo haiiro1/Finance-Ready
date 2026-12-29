@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   CardBillingCycle,
   CurrencyCode,
@@ -14,11 +14,28 @@ import {
   normalizeMoneyInput,
 } from '../transactions/money';
 import { SharedPartFields } from '../transactions/SharedPartFields';
-import { EMPTY_SHARED_PART, parseSharedPart } from '../transactions/sharedPart';
+import {
+  EMPTY_SHARED_PART,
+  parseSharedPart,
+  type SharedPartDraft,
+} from '../transactions/sharedPart';
+import { DialogActions } from '../shell/DialogShell';
+import { BUTTON_PRIMARY, INPUT } from '../shell/classes';
 import { createCardPurchase, listAllBillingCycles, type CardsApiError } from './cardsApi';
 import { currentOpenCycle, type CreditBookOption } from './creditBooks';
 
+/** What a card purchase shares with any other expense. */
+export type PurchaseFields = {
+  amount: string;
+  categoryId: number;
+  occurredOn: string;
+  description: string;
+  sharedPart: SharedPartDraft;
+};
+
 export type CardPurchaseDraft = { amount: string | null; installments: number };
+
+type CardPurchaseBody = Parameters<typeof createCardPurchase>[2];
 
 const ERROR_MESSAGES: Record<string, string> = {
   billing_cycle_locked:
@@ -31,8 +48,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   idempotency_conflict: 'Esta compra ya se envió con otros datos. Vuelve a intentarlo.',
 };
 
-const fieldClass =
-  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
+const fieldClass = INPUT;
 
 function localToday(): string {
   const today = new Date();
@@ -67,6 +83,7 @@ export function CardPurchaseForm({
   onCategoryCreated,
   onSaved,
   onCancel,
+  fields,
 }: {
   /** Adds a category created inline to the caller's list; without it the "+ Nueva categoría" link is hidden. */
   onCategoryCreated?: (category: FinancialCategory) => void;
@@ -87,6 +104,8 @@ export function CardPurchaseForm({
   onDraftChange?: (draft: CardPurchaseDraft) => void;
   onSaved: (event: FinancialEvent) => void;
   onCancel: () => void;
+  /** The form around this one already asks for these: only what is particular to a card is shown. */
+  fields?: PurchaseFields;
 }) {
   const { token, logout } = useAuth();
   const id = useId();
@@ -98,16 +117,21 @@ export function CardPurchaseForm({
   } | null>(null);
   const cycle = selected && cycleResult?.key === selected.key ? cycleResult.cycle : null;
   const cycleLoading = Boolean(token && selected) && cycleResult?.key !== selected?.key;
-  const [amount, setAmount] = useState('');
+  const [ownAmount, setAmount] = useState('');
+  const amount = fields?.amount ?? ownAmount;
   const [installments, setInstallments] = useState('1');
-  const [chosenCategoryId, setCategoryId] = useState(0);
+  const [ownCategoryId, setCategoryId] = useState(0);
+  const chosenCategoryId = fields?.categoryId ?? ownCategoryId;
   // Falls back to the first category until the person picks one that exists.
   const categoryId = categories.some((item) => item.id === chosenCategoryId)
     ? chosenCategoryId
     : (categories[0]?.id ?? 0);
-  const [occurredOn, setOccurredOn] = useState(localToday());
-  const [description, setDescription] = useState(defaultDescription);
-  const [sharedPart, setSharedPart] = useState(EMPTY_SHARED_PART);
+  const [ownOccurredOn, setOccurredOn] = useState(localToday());
+  const occurredOn = fields?.occurredOn ?? ownOccurredOn;
+  const [ownDescription, setDescription] = useState(defaultDescription);
+  const description = fields?.description ?? ownDescription;
+  const [ownSharedPart, setSharedPart] = useState(EMPTY_SHARED_PART);
+  const sharedPart = fields?.sharedPart ?? ownSharedPart;
   const [interest, setInterest] = useState('');
   const [fee, setFee] = useState('');
   const [costCategoryId, setCostCategoryId] = useState(0);
@@ -115,7 +139,8 @@ export function CardPurchaseForm({
   const [originalCurrency, setOriginalCurrency] = useState<CurrencyCode>('CLP');
   const [exchangeRate, setExchangeRate] = useState('');
   const [rateSource, setRateSource] = useState('');
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  // One body per distinct purchase: retrying it reuses its key, a changed one is a new purchase.
+  const attempt = useRef<{ payload: string; body: CardPurchaseBody } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -136,8 +161,6 @@ export function CardPurchaseForm({
       cancelled = true;
     };
   }, [token, cycleKey, cycleCardId, cycleBookId]);
-
-  const touch = () => setIdempotencyKey(crypto.randomUUID());
 
   useEffect(() => {
     onDraftChange?.({
@@ -191,33 +214,42 @@ export function CardPurchaseForm({
         return setError('Escribe el tipo de cambio con hasta 8 decimales.');
       }
       if (!rateSource.trim()) return setError('Indica la fuente del tipo de cambio.');
-      const now = new Date().toISOString();
       conversion = {
         original_amount: original.value,
         original_currency: originalCurrency,
         exchange_rate: exchangeRate.trim().replace(',', '.'),
         rate_source: rateSource.trim(),
-        rate_observed_at: now,
-        converted_at: now,
+      };
+    }
+    const purchase = {
+      card_currency_book_id: selected.book.id,
+      billing_cycle_id: cycle.id,
+      category_id: categoryId,
+      financial_cost_category_id: interestValue || feeValue ? costCategoryId : null,
+      billed_amount: billed.value,
+      interest_amount: interestValue?.value ?? null,
+      fee_amount: feeValue?.value ?? null,
+      installments: count,
+      occurred_on: occurredOn,
+      description: finalDescription,
+      ...conversion,
+      ...(shared && { shared }),
+    };
+    const payload = JSON.stringify(purchase);
+    if (attempt.current?.payload !== payload) {
+      const now = new Date().toISOString();
+      attempt.current = {
+        payload,
+        body: {
+          ...purchase,
+          ...('original_amount' in conversion && { rate_observed_at: now, converted_at: now }),
+          idempotency_key: crypto.randomUUID(),
+        },
       };
     }
     setSubmitting(true);
     try {
-      const saved = await createCardPurchase(token, selected.card.id, {
-        card_currency_book_id: selected.book.id,
-        billing_cycle_id: cycle.id,
-        category_id: categoryId,
-        financial_cost_category_id: interestValue || feeValue ? costCategoryId : null,
-        billed_amount: billed.value,
-        interest_amount: interestValue?.value ?? null,
-        fee_amount: feeValue?.value ?? null,
-        installments: count,
-        occurred_on: occurredOn,
-        description: finalDescription,
-        idempotency_key: idempotencyKey,
-        ...conversion,
-        ...(shared && { shared }),
-      });
+      const saved = await createCardPurchase(token, selected.card.id, attempt.current.body);
       onSaved(saved);
     } catch (caught) {
       const apiError = caught as CardsApiError;
@@ -261,7 +293,6 @@ export function CardPurchaseForm({
               onSelectedKeyChange?.(event.target.value);
               setAmount('');
               setSharedPart((current) => ({ ...current, amount: '' }));
-              touch();
             }}
             className={fieldClass}
           >
@@ -280,10 +311,7 @@ export function CardPurchaseForm({
         </Labeled>
       )}
       {selected && (
-        <p
-          role="status"
-          className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-200"
-        >
+        <p role="status" className="text-muted-foreground">
           {cycleLoading ? (
             'Buscando el ciclo de facturación actual…'
           ) : cycle ? (
@@ -298,21 +326,22 @@ export function CardPurchaseForm({
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Labeled id={`${id}-amount`} label={`Monto de la compra (${currency})`}>
-          <input
-            id={`${id}-amount`}
-            value={amount}
-            inputMode="decimal"
-            disabled={submitting}
-            onChange={(event) => {
-              setAmount(formatMoneyInput(event.target.value, currency));
-              touch();
-            }}
-            onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
-            placeholder={currency === 'CLP' ? '100.000' : '100,00'}
-            className={fieldClass}
-          />
-        </Labeled>
+        {!fields && (
+          <Labeled id={`${id}-amount`} label={`Monto de la compra (${currency})`}>
+            <input
+              id={`${id}-amount`}
+              value={amount}
+              inputMode="decimal"
+              disabled={submitting}
+              onChange={(event) => {
+                setAmount(formatMoneyInput(event.target.value, currency));
+              }}
+              onBlur={() => setAmount(normalizeMoneyInput(amount, currency))}
+              placeholder={currency === 'CLP' ? '100.000' : '100,00'}
+              className={fieldClass}
+            />
+          </Labeled>
+        )}
         <Labeled id={`${id}-installments`} label="Número de cuotas">
           <input
             id={`${id}-installments`}
@@ -323,58 +352,58 @@ export function CardPurchaseForm({
             disabled={submitting}
             onChange={(event) => {
               setInstallments(event.target.value);
-              touch();
             }}
             className={fieldClass}
           />
         </Labeled>
-        <Labeled id={`${id}-category`} label="Categoría del gasto">
-          <select
-            id={`${id}-category`}
-            value={categoryId || ''}
-            disabled={submitting}
-            onChange={(event) => {
-              setCategoryId(Number(event.target.value));
-              touch();
-            }}
-            className={fieldClass}
-          >
-            {categories.length === 0 && <option value="">No hay categorías de gasto</option>}
-            {categories.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          {onCategoryCreated && (
-            <NewCategoryInline
-              token={token}
-              type="expense"
-              disabled={submitting}
-              onCreated={(category) => {
-                onCategoryCreated(category);
-                setCategoryId(category.id);
-                touch();
-              }}
-            />
-          )}
-        </Labeled>
-        <Labeled id={`${id}-date`} label="Fecha de compra">
-          <input
-            id={`${id}-date`}
-            type="date"
-            value={occurredOn}
-            max={cycle?.closing_on}
-            disabled={submitting}
-            onChange={(event) => {
-              setOccurredOn(event.target.value);
-              touch();
-            }}
-            className={fieldClass}
-          />
-        </Labeled>
+        {!fields && (
+          <>
+            <Labeled id={`${id}-category`} label="Categoría del gasto">
+              <select
+                id={`${id}-category`}
+                value={categoryId || ''}
+                disabled={submitting}
+                onChange={(event) => {
+                  setCategoryId(Number(event.target.value));
+                }}
+                className={fieldClass}
+              >
+                {categories.length === 0 && <option value="">No hay categorías de gasto</option>}
+                {categories.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              {onCategoryCreated && (
+                <NewCategoryInline
+                  token={token}
+                  type="expense"
+                  disabled={submitting}
+                  onCreated={(category) => {
+                    onCategoryCreated(category);
+                    setCategoryId(category.id);
+                  }}
+                />
+              )}
+            </Labeled>
+            <Labeled id={`${id}-date`} label="Fecha de compra">
+              <input
+                id={`${id}-date`}
+                type="date"
+                value={occurredOn}
+                max={cycle?.closing_on}
+                disabled={submitting}
+                onChange={(event) => {
+                  setOccurredOn(event.target.value);
+                }}
+                className={fieldClass}
+              />
+            </Labeled>
+          </>
+        )}
       </div>
-      {fixedDescription === undefined && (
+      {!fields && fixedDescription === undefined && (
         <Labeled id={`${id}-description`} label={descriptionLabel}>
           <input
             id={`${id}-description`}
@@ -383,24 +412,24 @@ export function CardPurchaseForm({
             disabled={submitting}
             onChange={(event) => {
               setDescription(event.target.value);
-              touch();
             }}
             placeholder="Ej: Teléfono"
             className={fieldClass}
           />
         </Labeled>
       )}
-      <SharedPartFields
-        token={token}
-        draft={sharedPart}
-        total={amount}
-        currency={currency}
-        disabled={submitting}
-        onChange={(next) => {
-          setSharedPart(next);
-          touch();
-        }}
-      />
+      {!fields && (
+        <SharedPartFields
+          token={token}
+          draft={sharedPart}
+          total={amount}
+          currency={currency}
+          disabled={submitting}
+          onChange={(next) => {
+            setSharedPart(next);
+          }}
+        />
+      )}
       <details
         className="rounded-lg border border-border px-3 py-2.5 text-sm"
         open={Boolean(interest || fee) || undefined}
@@ -417,7 +446,6 @@ export function CardPurchaseForm({
               disabled={submitting}
               onChange={(event) => {
                 setInterest(formatMoneyInput(event.target.value, currency));
-                touch();
               }}
               className={fieldClass}
             />
@@ -430,7 +458,6 @@ export function CardPurchaseForm({
               disabled={submitting}
               onChange={(event) => {
                 setFee(formatMoneyInput(event.target.value, currency));
-                touch();
               }}
               className={fieldClass}
             />
@@ -443,7 +470,6 @@ export function CardPurchaseForm({
                 disabled={submitting}
                 onChange={(event) => {
                   setCostCategoryId(Number(event.target.value));
-                  touch();
                 }}
                 className={fieldClass}
               >
@@ -462,7 +488,6 @@ export function CardPurchaseForm({
                   onCreated={(category) => {
                     onCategoryCreated(category);
                     setCostCategoryId(category.id);
-                    touch();
                   }}
                 />
               )}
@@ -484,7 +509,6 @@ export function CardPurchaseForm({
               disabled={submitting}
               onChange={(event) => {
                 setOriginalAmount(formatMoneyInput(event.target.value, originalCurrency));
-                touch();
               }}
               className={fieldClass}
             />
@@ -497,7 +521,6 @@ export function CardPurchaseForm({
               onChange={(event) => {
                 setOriginalCurrency(event.target.value as CurrencyCode);
                 setOriginalAmount('');
-                touch();
               }}
               className={fieldClass}
             >
@@ -514,7 +537,6 @@ export function CardPurchaseForm({
               disabled={submitting}
               onChange={(event) => {
                 setExchangeRate(event.target.value);
-                touch();
               }}
               className={fieldClass}
             />
@@ -527,7 +549,6 @@ export function CardPurchaseForm({
               disabled={submitting}
               onChange={(event) => {
                 setRateSource(event.target.value);
-                touch();
               }}
               placeholder="Ej: estado de cuenta"
               className={fieldClass}
@@ -539,31 +560,44 @@ export function CardPurchaseForm({
         Aumenta la deuda de la tarjeta y se registra como gasto. No mueve tus cuentas hasta que
         pagues la tarjeta en Cuentas y tarjetas.
       </p>
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={submitting}
-          className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
-        >
-          Cancelar
-        </button>
-        <button
-          type={embedded ? 'button' : 'submit'}
-          onClick={embedded ? () => void submit() : undefined}
-          disabled={submitting || !selected || !cycle || categories.length === 0}
-          className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {submitting ? 'Registrando…' : submitLabel}
-        </button>
-      </div>
+      {fields ? (
+        <DialogActions>
+          <button
+            type={embedded ? 'button' : 'submit'}
+            onClick={embedded ? () => void submit() : undefined}
+            disabled={submitting || !selected || !cycle || categories.length === 0}
+            className={`${BUTTON_PRIMARY} min-h-14 sm:flex-1`}
+          >
+            {submitting ? 'Guardando…' : submitLabel}
+          </button>
+        </DialogActions>
+      ) : (
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={submitting}
+            className="h-10 rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+          <button
+            type={embedded ? 'button' : 'submit'}
+            onClick={embedded ? () => void submit() : undefined}
+            disabled={submitting || !selected || !cycle || categories.length === 0}
+            className="h-10 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitting ? 'Registrando…' : submitLabel}
+          </button>
+        </div>
+      )}
     </>
   );
 
   return embedded ? (
-    <div className="flex flex-col gap-4">{body}</div>
+    <div className="flex flex-1 flex-col gap-4">{body}</div>
   ) : (
-    <form onSubmit={(formEvent) => void submit(formEvent)} className="flex flex-col gap-4">
+    <form onSubmit={(formEvent) => void submit(formEvent)} className={`flex flex-col gap-4`}>
       {body}
     </form>
   );
@@ -582,7 +616,7 @@ function Labeled({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-xs font-bold text-foreground">
+      <label htmlFor={id} className="font-semibold text-foreground">
         {label}
       </label>
       {children}

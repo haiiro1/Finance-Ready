@@ -1,12 +1,10 @@
 import { useEffect, useId, useState } from 'react';
 import type { CurrencyCode } from '@finance-ready/shared-types';
 import { subtractAmounts } from '../cards/cardReadings';
+import { BUTTON_ROW, INPUT } from '../shell/classes';
 import { listAllCounterparties } from '../loans/loansApi';
 import { canonicalMoney, formatMoney, formatMoneyInput, normalizeMoneyInput } from './money';
 import { parseSharedPart, type SharedPartDraft } from './sharedPart';
-
-const fieldClass =
-  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
 
 /** "Una parte es de otra persona": the expense keeps your part and the rest becomes a debt to you. */
 export function SharedPartFields({
@@ -46,8 +44,8 @@ export function SharedPartFields({
   const totalValue = canonicalMoney(total, currency).value;
   const shared = totalValue ? parseSharedPart(draft, totalValue, currency).shared : undefined;
   return (
-    <div className="rounded-lg border border-border px-3 py-1">
-      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold text-foreground">
+    <div className="rounded-xl bg-card px-4 py-2 sm:bg-background">
+      <label className="flex min-h-11 cursor-pointer items-center gap-3 font-semibold text-foreground">
         <input
           type="checkbox"
           checked={draft.on}
@@ -58,9 +56,9 @@ export function SharedPartFields({
         Una parte es de otra persona
       </label>
       {draft.on && (
-        <div className="grid gap-3 pb-3 pt-1 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`${id}-person`} className="text-xs font-bold text-foreground">
+        <div className="grid gap-4 pb-3 pt-2 sm:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <label htmlFor={`${id}-person`} className="font-semibold text-foreground">
               ¿De quién?
             </label>
             <input
@@ -72,7 +70,7 @@ export function SharedPartFields({
               disabled={disabled}
               onChange={(event) => onChange({ ...draft, person: event.target.value })}
               placeholder="Ej: Cami"
-              className={fieldClass}
+              className={INPUT}
             />
             <datalist id={`${id}-people`}>
               {people.map((name) => (
@@ -80,8 +78,8 @@ export function SharedPartFields({
               ))}
             </datalist>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`${id}-amount`} className="text-xs font-bold text-foreground">
+          <div className="flex flex-col gap-2">
+            <label htmlFor={`${id}-amount`} className="font-semibold text-foreground">
               ¿Cuánto te debe?
             </label>
             <div className="flex gap-2">
@@ -97,19 +95,19 @@ export function SharedPartFields({
                 onBlur={() =>
                   onChange({ ...draft, amount: normalizeMoneyInput(draft.amount, currency) })
                 }
-                className={fieldClass}
+                className={INPUT}
               />
               <button
                 type="button"
                 disabled={disabled || !totalValue}
                 onClick={() => onChange({ ...draft, amount: normalizeMoneyInput(total, currency) })}
-                className="h-10 shrink-0 rounded-lg border border-input bg-background px-3 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                className={`${BUTTON_ROW} shrink-0`}
               >
                 Todo
               </button>
             </div>
           </div>
-          <p role="status" className="text-xs text-muted-foreground sm:col-span-2">
+          <p role="status" className="text-sm text-muted-foreground sm:col-span-2">
             {shared && totalValue
               ? `${shared.person} te debe ${formatMoney(shared.amount, currency)} y queda en Deudas. Tu gasto es de ${formatMoney(subtractAmounts(totalValue, shared.amount), currency)}.`
               : 'Lo que te deben queda en Deudas y no cuenta como gasto tuyo.'}
