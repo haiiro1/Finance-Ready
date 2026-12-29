@@ -63,25 +63,32 @@ def test_concurrent_close_refreshes_previously_loaded_user():
 @pytest.mark.skipif(engine.dialect.name != "postgresql", reason="Requires PostgreSQL")
 def test_purge_skips_an_account_that_is_being_reactivated(monkeypatch):
     email = f"reactivation-race-{uuid4()}@example.com"
-    now = datetime.now(timezone.utc)
+    # Dates in 2000 keep this purge away from any other account in the database.
+    deadline = datetime(2000, 1, 10, tzinfo=timezone.utc)
     with Session(engine) as setup:
         user = User(
             email=email,
             hashed_password=hash_password("Pass1234"),
             email_verified=True,
             is_active=False,
-            deletion_requested_at=now - timedelta(days=1),
-            deletion_scheduled_for=now + timedelta(days=1),
+            deletion_requested_at=deadline - timedelta(days=9),
+            deletion_scheduled_for=deadline,
         )
         setup.add(user)
         setup.commit()
         user_id = user.id
 
+    class BeforeDeadline(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return deadline - timedelta(days=1)
+
     class AfterDeadline(datetime):
         @classmethod
         def now(cls, tz=None):
-            return now + timedelta(days=2)
+            return deadline + timedelta(days=1)
 
+    monkeypatch.setattr(service, "datetime", BeforeDeadline)
     monkeypatch.setattr(account_deletion, "datetime", AfterDeadline)
     try:
         with Session(engine) as login, Session(engine) as purge:
