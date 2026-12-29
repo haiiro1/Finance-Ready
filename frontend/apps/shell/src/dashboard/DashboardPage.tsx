@@ -1,46 +1,53 @@
-import { usePageTitle } from '../seo/usePageTitle';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type {
-  CurrencyCode,
-  DashboardNextInstallment,
-  FinancialDashboard,
-} from '@finance-ready/shared-types';
-import { Card } from '@finance-ready/ui-kit';
+import type { FinancialDashboard, ProjectionReport } from '@finance-ready/shared-types';
 import { useAuth } from '../auth/useAuth';
-import { listAllCategories } from '../transactions/categoriesApi';
+import { formatShortDate } from '../cards/cardReadings';
+import { getProjections } from '../reportes/reportsApi';
+import { usePageTitle } from '../seo/usePageTitle';
+import { Mascot } from '../shell/Mascot';
 import { formatMoney } from '../transactions/money';
 import { DashboardApiError, getDashboard } from './dashboardApi';
+import {
+  balances,
+  dayLabel,
+  debtLine,
+  isNewUser,
+  mascotLine,
+  upcomingRows,
+  type UpcomingRow,
+} from './summary';
+
+const VISIBLE_ROWS = 6;
+const SOURCE_NAMES: Record<string, string> = {
+  loans: 'las deudas',
+  cards: 'las tarjetas',
+  subscriptions: 'las suscripciones',
+};
+
+const LINK_BUTTON =
+  'inline-flex h-12 items-center justify-center whitespace-nowrap rounded-[10px] px-2 font-semibold no-underline max-[359px]:text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:px-6';
+const PRIMARY = `${LINK_BUTTON} bg-primary text-primary-foreground hover:bg-primary/90`;
+const SECONDARY = `${LINK_BUTTON} border border-input bg-card text-foreground hover:bg-muted`;
+const TEXT_BUTTON =
+  'min-h-11 rounded-sm font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300';
 
 export function DashboardPage() {
   usePageTitle('Inicio', { noindex: true });
   const { user, token } = useAuth();
   if (!user || !token) return <p role="alert">Inicia sesión para consultar tu resumen.</p>;
-  return (
-    <DashboardWorkspace
-      key={user.id}
-      token={token}
-      name={user.full_name ?? user.email.split('@')[0] ?? 'usuario'}
-    />
-  );
+  return <DashboardWorkspace key={user.id} token={token} />;
 }
 
-// Reads as a label, not a value: colored marker (same tones as the due list) plus medium weight.
-function BlockTitle({ id, dot, children }: { id: string; dot: string; children: string }) {
-  return (
-    <h3 id={id} className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-      <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-      {children}
-    </h3>
-  );
-}
-
-function DashboardWorkspace({ token, name }: { token: string; name: string }) {
+function DashboardWorkspace({ token }: { token: string }) {
   const { logout } = useAuth();
   const [data, setData] = useState<FinancialDashboard | null>(null);
   const [error, setError] = useState<DashboardApiError | null>(null);
-  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  // One month of projections already has every debt, card and subscription in a single request.
+  const [report, setReport] = useState<ProjectionReport | null>(null);
+  const [reportFailed, setReportFailed] = useState(false);
+  const [reportAttempt, setReportAttempt] = useState(0);
   const tokenRef = useRef(token);
   useEffect(() => {
     tokenRef.current = token;
@@ -59,567 +66,279 @@ function DashboardWorkspace({ token, name }: { token: string; name: string }) {
               ? failure
               : new DashboardApiError('No se pudo cargar el resumen.', null),
           );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [attempt]);
 
-  const retry = () => {
-    setLoading(true);
-    setData(null);
-    setError(null);
-    setAttempt((value) => value + 1);
-  };
-  return (
-    <div className="flex flex-col gap-6" aria-busy={loading}>
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-2xl font-bold text-foreground">Hola, {name}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {data ? (
-              <>
-                Datos al <time dateTime={data.cutoff_on}>{formatDate(data.cutoff_on)}</time>
-              </>
-            ) : (
-              'Resumen de tus datos financieros.'
-            )}
-          </p>
-        </div>
-        <Link
-          to="/finanzas"
-          className="flex h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10"
-        >
-          Registrar movimiento
-        </Link>
-      </header>
-
-      {loading ? <DashboardSkeleton /> : null}
-
-      {error ? (
-        <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <p role="alert" className="text-sm">
-            {error.message}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={retry}
-              className="h-11 rounded-lg border px-3 text-sm font-semibold hover:bg-muted sm:h-9"
-            >
-              Reintentar
-            </button>
-            {error.status === 401 ? (
-              <button
-                type="button"
-                onClick={logout}
-                className="h-11 rounded-lg sm:h-9 bg-primary px-3 text-sm font-semibold text-primary-foreground"
-              >
-                Iniciar sesión
-              </button>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-
-      {data ? <DashboardContent data={data} token={token} onRetry={retry} /> : null}
-    </div>
-  );
-}
-
-function DashboardContent({
-  data,
-  token,
-  onRetry,
-}: {
-  data: FinancialDashboard;
-  token: string;
-  onRetry: () => void;
-}) {
-  const money = (amount: string, currency: CurrencyCode) =>
-    formatMoney(amount, currency, data.locale);
-  const accounts = [...(data.accounts ?? [])].sort(
-    (a, b) =>
-      Number(b.currency === data.default_currency) - Number(a.currency === data.default_currency),
-  );
-  const [mainAccount, ...otherAccounts] = accounts;
-  const activityGroups = data.activity?.groups.filter((row) => row.event_count > 0) ?? [];
-  const dues = collectDues(data).slice(0, 4);
-  const currencyLabel = (currency: CurrencyCode) =>
-    currency === data.default_currency ? '' : ` ${currency}`;
-  const debts = [
-    ...(data.cards ?? []).map((row) => ({
-      key: `card-${row.currency}`,
-      label: `Tarjetas${currencyLabel(row.currency)}`,
-      amount: row.obligation,
-      currency: row.currency,
-    })),
-    ...(data.loans ?? []).map((row) => ({
-      key: `loan-${row.currency}`,
-      label: `Préstamos${currencyLabel(row.currency)}`,
-      amount: row.payable_principal,
-      currency: row.currency,
-    })),
-  ].filter((row) => !isZero(row.amount));
-  const receivables = (data.loans ?? []).filter((row) => !isZero(row.receivable_principal));
-  const debtError = data.errors.cards || data.errors.loans;
-
-  return (
-    <>
-      {Object.keys(data.errors).length > 0 ? (
-        <p
-          role="alert"
-          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-        >
-          Algunos datos no se pudieron cargar. El resto del resumen está completo.
-        </p>
-      ) : null}
-
-      <Card className="grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <section aria-labelledby="dash-have" className="flex flex-col gap-1 p-5 lg:p-6">
-          <BlockTitle id="dash-have" dot="bg-emerald-600">
-            Tienes en tus cuentas
-          </BlockTitle>
-          {data.errors.accounts ? (
-            <BlockError message={data.errors.accounts} onRetry={onRetry} />
-          ) : mainAccount ? (
-            <>
-              <p className="text-3xl font-bold tabular-nums tracking-tight text-foreground lg:text-4xl">
-                {money(mainAccount.position, mainAccount.currency)}
-              </p>
-              {otherAccounts.length ? (
-                <p className="text-sm tabular-nums text-muted-foreground">
-                  y {otherAccounts.map((row) => money(row.position, row.currency)).join(' y ')}
-                </p>
-              ) : null}
-            </>
-          ) : (
-            <EmptyLink to="/bancos-tarjetas">Agrega una cuenta para ver tu saldo.</EmptyLink>
-          )}
-        </section>
-
-        <section aria-labelledby="dash-owe" className="flex flex-col gap-2 p-5 lg:p-6">
-          <BlockTitle id="dash-owe" dot="bg-amber-500">
-            Lo que debes
-          </BlockTitle>
-          {debtError ? (
-            <BlockError message={debtError} onRetry={onRetry} />
-          ) : debts.length ? (
-            <dl className="flex flex-col gap-1.5 text-sm">
-              {debts.map((row) => (
-                <Row key={row.key} label={row.label} value={money(row.amount, row.currency)} />
-              ))}
-            </dl>
-          ) : (
-            <EmptyLink to="/prestamos-deudas">No tienes deudas registradas. Agrega una.</EmptyLink>
-          )}
-        </section>
-
-        <section aria-labelledby="dash-owed" className="flex flex-col gap-2 p-5 lg:p-6">
-          <BlockTitle id="dash-owed" dot="bg-teal-600">
-            Lo que te deben
-          </BlockTitle>
-          {data.errors.loans ? (
-            <BlockError message={data.errors.loans} onRetry={onRetry} />
-          ) : receivables.length ? (
-            receivables.map((row) => (
-              <p key={row.currency} className="text-xl font-bold tabular-nums text-foreground">
-                {money(row.receivable_principal, row.currency)}
-              </p>
-            ))
-          ) : (
-            <EmptyLink to="/prestamos-deudas">
-              Nadie te debe dinero. Registra un préstamo que hiciste.
-            </EmptyLink>
-          )}
-        </section>
-      </Card>
-
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-        <Card className="flex flex-col px-5 pb-2 pt-4 lg:px-6">
-          <PanelHeader
-            id="dash-dues"
-            title="Próximos pagos"
-            to="/prestamos-deudas"
-            link="Ver deudas"
-          />
-          {dues.length ? (
-            <ul aria-labelledby="dash-dues" className="mt-2">
-              {dues.map((due) => {
-                const tone = dueTone(due, data.cutoff_on);
-                return (
-                  <li key={due.key} className="border-t">
-                    <Link
-                      to={due.to}
-                      className="flex items-center justify-between gap-3 rounded-sm py-3.5 text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-[15px] font-semibold">{due.title}</span>
-                        <span className={`text-[13px] ${dueLabelClass[tone]}`}>
-                          {dueLabel(tone, due, data.cutoff_on)}
-                        </span>
-                      </span>
-                      <span
-                        className={`shrink-0 text-[15px] font-bold tabular-nums ${tone === 'receivable' ? 'text-teal-700 dark:text-teal-400' : ''}`}
-                      >
-                        {tone === 'receivable' ? '+ ' : ''}
-                        {money(due.amount, due.currency)}
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <div className="py-2">
-              <EmptyLink to="/prestamos-deudas">
-                No tienes pagos próximos con fecha. Revisa tus deudas.
-              </EmptyLink>
-            </div>
-          )}
-          {debtError ? (
-            <p className="pb-2 text-xs text-muted-foreground">
-              Puede haber pagos que no se cargaron.
-            </p>
-          ) : null}
-        </Card>
-
-        <div className="flex flex-col gap-5">
-          <Card className="flex flex-col gap-4 p-5 lg:p-6">
-            <PanelHeader
-              title={capitalize(formatMonth(data.from_date))}
-              to="/finanzas"
-              link="Ver movimientos"
-            />
-            {data.errors.activity ? (
-              <BlockError message={data.errors.activity} onRetry={onRetry} />
-            ) : activityGroups.length ? (
-              activityGroups.map((row) => {
-                const scale =
-                  Math.max(Math.abs(Number(row.income)), Math.abs(Number(row.expense))) || 1;
-                const negative = row.result_net.trim().startsWith('-');
-                const result = money(row.result_net.replace(/^[-+]/, ''), row.currency);
-                return (
-                  <div key={row.currency} className="flex flex-col gap-3">
-                    <p className="text-lg font-semibold text-foreground">
-                      {negative
-                        ? `Gastaste ${result} más de lo que entró.`
-                        : `Te quedan ${result} después de tus gastos.`}
-                    </p>
-                    <div className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-x-3 gap-y-2.5 text-sm">
-                      <Bar
-                        label="Entró"
-                        value={money(row.income, row.currency)}
-                        percent={(Math.abs(Number(row.income)) / scale) * 100}
-                        className="bg-emerald-600"
-                      />
-                      <Bar
-                        label="Gastaste"
-                        value={money(row.expense, row.currency)}
-                        percent={(Math.abs(Number(row.expense)) / scale) * 100}
-                        className="bg-slate-500"
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            ) : (
-              <EmptyLink to="/finanzas">
-                Aún no hay movimientos este mes. Registra el primero.
-              </EmptyLink>
-            )}
-          </Card>
-
-          {data.errors.activity ? null : <SpendingCard data={data} token={token} money={money} />}
-        </div>
-      </div>
-    </>
-  );
-}
-
-function SpendingCard({
-  data,
-  token,
-  money,
-}: {
-  data: FinancialDashboard;
-  token: string;
-  money: (amount: string, currency: CurrencyCode) => string;
-}) {
-  const [names, setNames] = useState<Map<number, string> | null>(null);
   useEffect(() => {
     let active = true;
-    listAllCategories(token)
-      .then((items) => {
-        if (active) setNames(new Map(items.map((item) => [item.id, item.name])));
+    getProjections(tokenRef.current, 1)
+      .then((response) => {
+        if (active) setReport(response);
       })
       .catch(() => {
-        if (active) setNames(new Map());
+        if (active) setReportFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [reportAttempt]);
 
-  // Number() only orders and sizes the bars; the amount text always comes from the decimal string.
-  const top = (data.activity?.expenses_by_category ?? [])
-    .filter((row) => row.currency === data.default_currency && !isZero(row.amount))
-    .sort((a, b) => Math.abs(Number(b.amount)) - Math.abs(Number(a.amount)))
-    .slice(0, 4);
-  const scale = Math.abs(Number(top[0]?.amount ?? 0)) || 1;
+  const retryReport = () => {
+    setReport(null);
+    setReportFailed(false);
+    setReportAttempt((value) => value + 1);
+  };
+  const retry = () => {
+    setData(null);
+    setError(null);
+    setAttempt((value) => value + 1);
+    if (reportFailed) retryReport();
+  };
 
+  const newUser = data !== null && isNewUser(data, report);
   return (
-    <Card className="flex flex-col gap-4 p-5 lg:p-6">
-      <PanelHeader title="En qué gastaste" to="/finanzas" link="Ver categorías" />
-      {top.length ? (
-        <ul className="flex flex-col gap-3.5 text-sm">
-          {top.map((row) => (
-            <li key={row.category_id} className="flex flex-col gap-1.5">
-              <div className="flex justify-between gap-3">
-                <span className="truncate font-semibold text-foreground">
-                  {names ? (names.get(row.category_id) ?? 'Sin categoría') : 'Cargando…'}
-                </span>
-                <span className="shrink-0 font-bold tabular-nums text-foreground">
-                  {money(row.amount.replace(/^-/, ''), row.currency)}
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                <div
-                  className="h-full rounded-full bg-slate-500"
-                  style={{
-                    width: `${Math.min(100, (Math.abs(Number(row.amount)) / scale) * 100)}%`,
-                  }}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
+    <div className="mx-auto flex w-full max-w-260 flex-col gap-6 lg:gap-8">
+      {data ? (
+        <Summary data={data} report={report} newUser={newUser} onRetry={retry} />
+      ) : error ? (
+        <section className="flex flex-col items-start gap-3">
+          <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">
+            No pudimos cargar tu saldo
+          </h1>
+          <p role="alert" className="text-[17px] text-muted-foreground">
+            {error.message}
+          </p>
+          {error.status === 401 ? (
+            <button type="button" onClick={logout} className={PRIMARY}>
+              Iniciar sesión
+            </button>
+          ) : (
+            <button type="button" onClick={retry} className={SECONDARY}>
+              Reintentar
+            </button>
+          )}
+        </section>
       ) : (
-        <EmptyLink to="/finanzas">Aún no hay gastos este mes. Registra uno.</EmptyLink>
+        <div role="status" aria-label="Cargando tu saldo" className="flex flex-col gap-3">
+          <div className="h-6 w-52 animate-pulse rounded-md bg-muted" />
+          <div className="h-14 w-72 max-w-full animate-pulse rounded-md bg-muted lg:h-17" />
+          <div className="h-6 w-80 max-w-full animate-pulse rounded-md bg-muted" />
+        </div>
       )}
-    </Card>
-  );
-}
 
-type DueKind = 'card' | 'payable' | 'receivable';
-type Due = {
-  key: string;
-  kind: DueKind;
-  title: string;
-  on: string;
-  overdue: boolean;
-  amount: string;
-  currency: CurrencyCode;
-  to: string;
-};
-type DueTone = 'overdue' | 'soon' | 'receivable' | 'neutral';
+      <nav aria-label="Anotar" className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+        {newUser ? (
+          <Link to="/bancos-tarjetas?agregar=1" className={`${PRIMARY} col-span-2`}>
+            Agregar cuenta o tarjeta
+          </Link>
+        ) : null}
+        <Link to="/finanzas?registrar=gasto" className={newUser ? SECONDARY : PRIMARY}>
+          Anotar un gasto
+        </Link>
+        <Link to="/finanzas?registrar=ingreso" className={SECONDARY}>
+          Anotar un ingreso
+        </Link>
+        {newUser ? null : (
+          <Link to="/bancos-tarjetas?agregar=1" className={`${SECONDARY} col-span-2`}>
+            Agregar cuenta o tarjeta
+          </Link>
+        )}
+      </nav>
 
-const dueLabelClass: Record<DueTone, string> = {
-  overdue: 'font-semibold text-rose-700 dark:text-rose-400',
-  soon: 'font-semibold text-amber-800 dark:text-amber-300',
-  receivable: 'text-teal-700 dark:text-teal-400',
-  neutral: 'text-muted-foreground',
-};
-
-function collectDues(data: FinancialDashboard): Due[] {
-  const dues: Due[] = [];
-  for (const row of data.cards ?? []) {
-    if (row.next_due_on && row.next_due_obligation !== null) {
-      dues.push({
-        key: `card-${row.currency}`,
-        kind: 'card',
-        title: `Tarjeta de crédito${row.currency === data.default_currency ? '' : ` ${row.currency}`}`,
-        on: row.next_due_on,
-        overdue: row.next_due_on < data.cutoff_on,
-        amount: row.next_due_obligation,
-        currency: row.currency,
-        to: `/bancos-tarjetas?pagar=${row.currency}`,
-      });
-    }
-  }
-  const pushLoan = (
-    item: DashboardNextInstallment | null,
-    currency: CurrencyCode,
-    kind: DueKind,
-  ) => {
-    if (item)
-      dues.push({
-        key: `loan-${item.installment_id}`,
-        kind,
-        title: item.loan_name,
-        on: item.due_on,
-        overdue: item.overdue,
-        amount: item.remaining_amount,
-        currency,
-        to: '/prestamos-deudas',
-      });
-  };
-  for (const row of data.loans ?? []) {
-    pushLoan(row.next_payable, row.currency, 'payable');
-    pushLoan(row.next_receivable, row.currency, 'receivable');
-  }
-  // Overdue first, then by date.
-  return dues.sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.on.localeCompare(b.on));
-}
-
-function dueTone(due: Due, cutoff: string): DueTone {
-  if (due.overdue) return 'overdue';
-  if (due.kind === 'receivable') return 'receivable';
-  return daysBetween(cutoff, due.on) <= 7 ? 'soon' : 'neutral';
-}
-
-function dueLabel(tone: DueTone, due: Due, cutoff: string): string {
-  const date = formatShortDate(due.on);
-  if (tone === 'overdue') return `Venció el ${date}`;
-  if (tone === 'receivable') return `Te paga el ${date}`;
-  const days = daysBetween(cutoff, due.on);
-  if (days === 0) return 'Hoy';
-  if (days === 1) return `Mañana, ${date}`;
-  return tone === 'soon' ? `En ${days} días, ${date}` : date;
-}
-
-function daysBetween(from: string, to: string): number {
-  const toUtc = (value: string) => {
-    const [y, m, d] = value.split('-').map(Number);
-    return Date.UTC(y ?? 0, (m ?? 1) - 1, d ?? 1);
-  };
-  return Math.round((toUtc(to) - toUtc(from)) / 86_400_000);
-}
-
-function PanelHeader({
-  id,
-  title,
-  to,
-  link,
-}: {
-  id?: string;
-  title: string;
-  to: string;
-  link: string;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <h3 id={id} className="text-base font-semibold text-foreground">
-        {title}
-      </h3>
-      <Link
-        to={to}
-        className="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline"
-      >
-        {link}
-      </Link>
+      <Upcoming report={report} failed={reportFailed} onRetry={retryReport} />
     </div>
   );
 }
 
-function Bar({
-  label,
-  value,
-  percent,
-  className,
+function Summary({
+  data,
+  report,
+  newUser,
+  onRetry,
 }: {
-  label: string;
-  value: string;
-  percent: number;
-  className: string;
+  data: FinancialDashboard;
+  report: ProjectionReport | null;
+  newUser: boolean;
+  onRetry: () => void;
 }) {
-  const width = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
+  const [main, ...others] = balances(data);
+  const total = formatMoney(
+    main?.position ?? '0',
+    main?.currency ?? data.default_currency,
+    data.locale,
+  );
+  const missing = [
+    data.errors.cards ? 'las tarjetas' : null,
+    data.errors.loans ? 'las deudas' : null,
+  ].filter((name) => name !== null);
+  const debts = debtLine(data);
+
   return (
-    <>
-      <span className="text-muted-foreground">{label}</span>
-      <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <div className={`h-full rounded-full ${className}`} style={{ width: `${width}%` }} />
+    <header className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between md:gap-8">
+      <div className="flex min-w-0 flex-col gap-3">
+        {data.errors.accounts ? (
+          <>
+            <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">
+              No pudimos cargar tu saldo
+            </h1>
+            <button type="button" onClick={onRetry} className={`${TEXT_BUTTON} self-start`}>
+              Reintentar
+            </button>
+          </>
+        ) : (
+          <h1 className="flex flex-col gap-3">
+            <span className="font-sans text-lg font-normal tracking-normal text-muted-foreground">
+              Hoy tienes en tus cuentas
+            </span>{' '}
+            <span
+              className={`font-semibold leading-none tracking-tight tabular-nums ${
+                total.length > 12
+                  ? 'text-[clamp(1.75rem,8.5vw,3.5rem)]'
+                  : 'text-[clamp(2.75rem,13vw,4.25rem)]'
+              }`}
+            >
+              {total}
+            </span>
+          </h1>
+        )}
+        {others.length > 0 && (
+          <p className="text-lg font-semibold tabular-nums">
+            y{' '}
+            {others.map((row) => formatMoney(row.position, row.currency, data.locale)).join(' y ')}
+          </p>
+        )}
+        {debts && <p className="max-w-prose text-[17px] lg:text-[19px]">{debts}</p>}
+        {missing.length > 0 && (
+          <p role="alert" className="text-muted-foreground">
+            No pudimos cargar {missing.join(' ni ')}.{' '}
+            <button type="button" onClick={onRetry} className={TEXT_BUTTON}>
+              Reintentar
+            </button>
+          </p>
+        )}
       </div>
-      <span className="text-right font-semibold tabular-nums text-foreground">{value}</span>
-    </>
+      <Mascot
+        large
+        text={
+          newUser
+            ? 'Agrega tu primera cuenta y te digo para qué te alcanza.'
+            : mascotLine(data, report)
+        }
+      />
+    </header>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-bold tabular-nums text-foreground">{value}</dd>
-    </div>
-  );
-}
+function Upcoming({
+  report,
+  failed,
+  onRetry,
+}: {
+  report: ProjectionReport | null;
+  failed: boolean;
+  onRetry: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const rows = report ? upcomingRows(report) : [];
+  const hidden = showAll ? 0 : Math.max(0, rows.length - VISIBLE_ROWS);
+  const visible = hidden ? rows.slice(0, VISIBLE_ROWS) : rows;
+  const missing = Object.keys(report?.errors ?? {}).map((source) => SOURCE_NAMES[source] ?? source);
 
-function BlockError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="text-sm">
-      <p role="alert" className="text-foreground">
-        {message}
-      </p>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="min-h-11 text-sm font-semibold text-primary hover:underline"
-      >
-        Reintentar
-      </button>
-    </div>
-  );
-}
-
-function EmptyLink({ to, children }: { to: string; children: ReactNode }) {
-  return (
-    <Link
-      to={to}
-      className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline-offset-2 hover:text-primary hover:underline"
+    <section
+      aria-labelledby="inicio-viene"
+      className="rounded-2xl bg-card px-5 pb-2 pt-5 sm:px-8 sm:pt-6"
     >
-      {children}
-    </Link>
+      <h2 id="inicio-viene" className="pb-4 text-xl font-semibold sm:text-2xl">
+        Lo que viene
+      </h2>
+      {failed ? (
+        <p role="alert" className="border-t py-4">
+          No pudimos cargar tus próximos pagos.{' '}
+          <button type="button" onClick={onRetry} className={TEXT_BUTTON}>
+            Reintentar
+          </button>
+        </p>
+      ) : !report ? (
+        <div role="status" aria-label="Cargando tus próximos pagos" className="divide-y border-t">
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="py-4">
+              <div className="h-11 animate-pulse rounded-md bg-muted" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          {missing.length > 0 && (
+            <p role="alert" className="border-t py-4">
+              No pudimos cargar {missing.join(' ni ')}, así que aquí puede faltar algo.{' '}
+              <button type="button" onClick={onRetry} className={TEXT_BUTTON}>
+                Reintentar
+              </button>
+            </p>
+          )}
+          {rows.length > 0 ? (
+            <ul className="divide-y border-t">
+              {visible.map((row) => (
+                <UpcomingItem key={row.key} row={row} today={report.cutoff_on} />
+              ))}
+            </ul>
+          ) : missing.length === 0 ? (
+            <div className="border-t py-5 text-muted-foreground">
+              <p className="max-w-prose">
+                No hay nada con fecha hasta el {formatShortDate(report.horizon_end)}. Cuando anotes
+                una deuda, una suscripción o una compra con tarjeta, verás aquí cuándo te toca
+                pagar.
+              </p>
+            </div>
+          ) : null}
+          {hidden > 0 && (
+            <div className="border-t py-2">
+              <button type="button" onClick={() => setShowAll(true)} className={TEXT_BUTTON}>
+                Ver {hidden} más
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
-function DashboardSkeleton() {
+const DETAIL_TONE: Record<UpcomingRow['state'], string> = {
+  ok: 'text-muted-foreground',
+  late: 'font-semibold text-rose-700 dark:text-rose-300',
+  unrecorded: 'font-semibold text-amber-800 dark:text-amber-300',
+};
+
+function UpcomingItem({ row, today }: { row: UpcomingRow; today: string }) {
   return (
-    <div role="status" aria-label="Cargando datos confirmados" className="flex flex-col gap-5">
-      <div className="h-32 animate-pulse rounded-lg border bg-muted/40" />
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="h-64 animate-pulse rounded-lg border bg-muted/40" />
-        <div className="h-64 animate-pulse rounded-lg border bg-muted/40" />
-      </div>
-    </div>
+    <li>
+      <Link
+        to={row.to}
+        className="group flex items-center gap-3 rounded-sm py-4 text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-5"
+      >
+        <span className="w-14 flex-none text-[15px] font-semibold sm:w-18 sm:text-base">
+          {dayLabel(row.dueOn, today)}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="font-semibold wrap-anywhere underline-offset-2 group-hover:underline sm:text-[17px]">
+            {row.title}
+          </span>
+          <span className={`text-[15px] wrap-anywhere ${DETAIL_TONE[row.state]}`}>
+            {row.detail}
+          </span>
+        </span>
+        <span
+          className={`flex-none whitespace-nowrap font-semibold tabular-nums sm:text-lg ${
+            row.receivable ? 'text-primary dark:text-teal-300' : ''
+          }`}
+        >
+          {row.receivable ? '+ ' : ''}
+          {formatMoney(row.amount, row.currency)}
+        </span>
+      </Link>
+    </li>
   );
-}
-
-function isZero(amount: string): boolean {
-  return !/[1-9]/.test(amount);
-}
-
-function capitalize(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-function toUtcDate(value: string): Date | null {
-  const [year, month, day] = value.split('-');
-  if (!year || !month || !day) return null;
-  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-}
-
-function formatDate(value: string): string {
-  const date = toUtcDate(value);
-  return date
-    ? new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(
-        date,
-      )
-    : value;
-}
-
-function formatShortDate(value: string): string {
-  const date = toUtcDate(value);
-  return date
-    ? new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', timeZone: 'UTC' })
-        .format(date)
-        .replace('.', '')
-    : value;
-}
-
-function formatMonth(value: string): string {
-  const date = toUtcDate(value);
-  return date
-    ? new Intl.DateTimeFormat('es-CL', { month: 'long', timeZone: 'UTC' }).format(date)
-    : value;
 }
