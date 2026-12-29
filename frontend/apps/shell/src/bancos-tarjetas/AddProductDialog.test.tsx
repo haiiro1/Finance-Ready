@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type {
+  CardBillingCycle,
   CardCurrencyBook,
   FinancialAccount,
   FinancialCard,
+  FinancialEvent,
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import {
@@ -12,7 +14,12 @@ import {
   restoreInstitution,
   updateAccount,
 } from '../banks/banksApi';
-import { createCard, createCardOpeningDebt, createCurrencyBook } from '../cards/cardsApi';
+import {
+  createCard,
+  createCardOpeningDebt,
+  createCurrencyBook,
+  listAllBillingCycles,
+} from '../cards/cardsApi';
 import { button, byLabel, change, click, flush, render } from '../test/dom';
 import { AddProductDialog } from './AddProductDialog';
 import type { AddStep } from './ProductChoices';
@@ -28,6 +35,7 @@ vi.mock('../cards/cardsApi', () => ({
   createCard: vi.fn(),
   createCardOpeningDebt: vi.fn(),
   createCurrencyBook: vi.fn(),
+  listAllBillingCycles: vi.fn(),
 }));
 
 const stamps = { created_at: '', updated_at: '' };
@@ -219,6 +227,36 @@ test('what the card already owes is saved once, after its limit', async () => {
     expect.objectContaining({ card_currency_book_id: 30, amount: '240000' }),
   ]);
   expect(second[2].idempotency_key).toBe(first[2].idempotency_key);
+  expect(onSaved).toHaveBeenCalledTimes(1);
+});
+
+test('the part already billed goes to its statement and is not repeated on retry', async () => {
+  vi.mocked(listAllBillingCycles).mockResolvedValue([
+    { id: 52, status: 'open', closing_on: '2027-01-28' },
+    { id: 51, status: 'closed', closing_on: '2026-12-28' },
+  ] as CardBillingCycle[]);
+  vi.mocked(createCardOpeningDebt)
+    .mockResolvedValueOnce({} as FinancialEvent)
+    .mockRejectedValueOnce({ status: null, code: 'network_error', message: 'Sin conexión.' });
+  const container = await open('card', { institutions: [bank(7, 'Banco de Chile')] });
+  await click(button(container, 'Banco de Chile'));
+  await change(byLabel(container, '¿Cuánto cupo tiene?'), '800000');
+  await change(byLabel(container, '¿Cuánto debes hoy?'), '240000');
+  await change(byLabel(container, '¿Qué día cierra?'), '28');
+  await change(byLabel(container, '¿Qué día se paga?'), '10');
+  await change(byLabel(container, '¿Cuánto te cobra tu último'), '240001');
+  await save(container, 'Guardar tarjeta');
+  expect(createCard).not.toHaveBeenCalled();
+  await change(byLabel(container, '¿Cuánto te cobra tu último'), '90000');
+  await save(container, 'Guardar tarjeta');
+  await save(container, 'Guardar tarjeta');
+  const sent = vi.mocked(createCardOpeningDebt).mock.calls.map((call) => call[2]);
+  expect(sent.map((item) => [item.billing_cycle_id, item.amount])).toEqual([
+    [51, '90000'],
+    [undefined, '150000'],
+    [undefined, '150000'],
+  ]);
+  expect(sent[2].idempotency_key).toBe(sent[1].idempotency_key);
   expect(onSaved).toHaveBeenCalledTimes(1);
 });
 

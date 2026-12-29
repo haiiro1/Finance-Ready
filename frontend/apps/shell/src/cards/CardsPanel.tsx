@@ -861,6 +861,7 @@ export function CardsPanel({
           token={token}
           card={debtTarget.card}
           book={debtTarget.book}
+          today={today}
           onClose={() => setDebtTarget(null)}
           onUnauthorized={logout}
           onSaved={() => {
@@ -1730,7 +1731,7 @@ function Cycles({
                     : 'Pagado'}
               </span>
             </div>
-            {cycle.id === firstOpenCycleId && (
+            {(cycle.id === firstOpenCycleId || cycle.status === 'closed') && (
               <SmallButton className="mt-2" onClick={() => onOpen(book, cycle)}>
                 Ajustar fechas
               </SmallButton>
@@ -1747,7 +1748,7 @@ function Cycles({
                     id={`cycle-start-${cycle.id}`}
                     type="date"
                     value={form.periodStart}
-                    disabled={form.submitting}
+                    disabled={form.submitting || cycle.status === 'closed'}
                     onChange={(event) =>
                       onChange((current) => ({
                         ...current,
@@ -1763,7 +1764,7 @@ function Cycles({
                     id={`cycle-close-${cycle.id}`}
                     type="date"
                     value={form.closingOn}
-                    disabled={form.submitting}
+                    disabled={form.submitting || cycle.status === 'closed'}
                     onChange={(event) =>
                       onChange((current) => ({
                         ...current,

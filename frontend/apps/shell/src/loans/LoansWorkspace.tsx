@@ -1621,7 +1621,11 @@ function LoanForm({
   const addCategory = useContext(CategoryCreatedContext);
   const [cardOrigin, setCardOrigin] = useState(false);
   const [cardKey, setCardKey] = useState(creditBooks[0]?.key ?? '');
-  const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({ amount: null, installments: 1 });
+  const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({
+    amount: null,
+    installments: 1,
+    dueOn: null,
+  });
   const canUseCard =
     form.mode === 'create' && form.direction === 'borrowed' && creditBooks.length > 0;
   // A debt on a credit card is a card purchase: it follows the card cycles, not a loan schedule.
@@ -2739,9 +2743,7 @@ function CardPurchaseSummary({
         </dd>
         <dt className="text-muted-foreground">Primera cuota</dt>
         <dd className="text-right font-semibold text-foreground">
-          {snapshot?.cycle
-            ? `Pagar hasta ${formatDate(snapshot.cycle.due_on)}`
-            : 'Sin ciclo abierto'}
+          {draft.dueOn ? `Pagar hasta ${formatDate(draft.dueOn)}` : 'Sin ciclo abierto'}
         </dd>
         {limit && (
           <>

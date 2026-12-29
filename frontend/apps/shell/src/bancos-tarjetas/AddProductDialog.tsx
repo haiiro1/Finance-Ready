@@ -25,7 +25,14 @@ import {
   normalizeBankName,
 } from '../banks/bankBrands';
 import { BankLogo } from '../banks/BankLogo';
-import { createCard, createCardOpeningDebt, createCurrencyBook } from '../cards/cardsApi';
+import {
+  createCard,
+  createCardOpeningDebt,
+  createCurrencyBook,
+  listAllBillingCycles,
+} from '../cards/cardsApi';
+import { subtractAmounts, isPositiveAmount } from '../cards/cardReadings';
+import { unpaidStatement } from '../cards/creditBooks';
 import { ChoicePills } from '../shell/ChoicePills';
 import { BUTTON_PRIMARY, INPUT, INPUT_AMOUNT } from '../shell/classes';
 import { DialogActions, DialogShell } from '../shell/DialogShell';
@@ -135,6 +142,8 @@ export function AddProductDialog({
   const [openingOn, setOpeningOn] = useState(localToday);
   const [limit, setLimit] = useState('');
   const [debt, setDebt] = useState('');
+  const [billedDebt, setBilledDebt] = useState('');
+  const [billedSaved, setBilledSaved] = useState(false);
   const [closingDay, setClosingDay] = useState('');
   const [dueDay, setDueDay] = useState('');
   const [linkedAccountId, setLinkedAccountId] = useState('');
@@ -148,6 +157,7 @@ export function AddProductDialog({
   const [savedCard, setSavedCard] = useState<{ id: number; institutionId: number } | null>(null);
   const [savedBookId, setSavedBookId] = useState<number | null>(null);
   const debtKey = useRef(crypto.randomUUID());
+  const billedKey = useRef(crypto.randomUUID());
   const changed = useRef(false);
 
   const activeInstitutions = institutions.filter((item) => item.archived_at === null);
@@ -219,6 +229,7 @@ export function AddProductDialog({
       setAmount((value) => reformatMoneyInput(value, currency, next, true));
       setLimit((value) => reformatMoneyInput(value, currency, next));
       setDebt((value) => reformatMoneyInput(value, currency, next, true));
+      setBilledDebt((value) => reformatMoneyInput(value, currency, next, true));
       setCurrency(next);
     });
   }
@@ -266,6 +277,12 @@ export function AddProductDialog({
     if (limitError) return limitError;
     const debtError = debt.trim() ? canonicalMoney(debt, currency, true).error : null;
     if (debtError) return debtError;
+    if (debt.trim() && billedDebt.trim()) {
+      const billed = canonicalMoney(billedDebt, currency, true);
+      if (!billed.value) return billed.error;
+      const rest = subtractAmounts(canonicalMoney(debt, currency, true).value!, billed.value);
+      if (rest.startsWith('-')) return 'Tu estado de cuenta no puede cobrar más de lo que debes.';
+    }
     return isDay(closingDay) && isDay(dueDay)
       ? null
       : 'Escribe el día en que cierra y el día en que se paga, entre 1 y 31.';
@@ -327,10 +344,22 @@ export function AddProductDialog({
         setSavedBookId(bookId);
       }
       const owed = credit ? canonicalMoney(debt, currency).value : null;
-      if (owed) {
+      const billed = (owed && canonicalMoney(billedDebt, currency).value) || '0';
+      if (isPositiveAmount(billed) && !billedSaved) {
+        const statement = unpaidStatement(await listAllBillingCycles(token, card.id, bookId));
         await createCardOpeningDebt(token, card.id, {
           card_currency_book_id: bookId,
-          amount: owed,
+          ...(statement && { billing_cycle_id: statement.id }),
+          amount: billed,
+          idempotency_key: billedKey.current,
+        });
+        setBilledSaved(true);
+      }
+      const rest = subtractAmounts(owed ?? '0', billed);
+      if (isPositiveAmount(rest)) {
+        await createCardOpeningDebt(token, card.id, {
+          card_currency_book_id: bookId,
+          amount: rest,
           idempotency_key: debtKey.current,
         });
       }
@@ -533,6 +562,33 @@ export function AddProductDialog({
                   Los dos días salen en tu estado de cuenta.
                 </p>
               </div>
+              {debt.trim() !== '' && (
+                <FormField
+                  label="¿Cuánto te cobra tu último estado de cuenta?"
+                  htmlFor="add-billed-debt"
+                  hint="Es lo primero que tienes que pagar. El resto queda para el siguiente. Si ya lo pagaste, déjalo vacío."
+                >
+                  <input
+                    id="add-billed-debt"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={billedDebt}
+                    disabled={submitting || billedSaved}
+                    onChange={(event) =>
+                      edit(() => {
+                        setBilledDebt(formatMoneyInput(event.target.value, currency));
+                        billedKey.current = crypto.randomUUID();
+                        debtKey.current = crypto.randomUUID();
+                      })
+                    }
+                    onBlur={() =>
+                      setBilledDebt((value) => normalizeMoneyInput(value, currency, true))
+                    }
+                    className={INPUT}
+                    placeholder="0"
+                  />
+                </FormField>
+              )}
             </>
           )}
 

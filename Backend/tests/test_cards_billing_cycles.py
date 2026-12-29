@@ -285,7 +285,8 @@ def test_credit_book_requires_limit_calendar_and_creates_cycle(client, session, 
         f"{_CARDS}/{card_id}/currency-books/{book['id']}/cycles",
         headers=_auth(token),
     ).json()["items"]
-    assert len(cycles) == 1
+    # The one before it already closed: its statement may still be unpaid.
+    assert [cycle["status"] for cycle in cycles] == ["open", "closed"]
     assert cycles[0]["period_start"] == "2026-02-01"
     assert cycles[0]["closing_on"] == "2026-02-28"
     assert cycles[0]["due_on"] == "2026-03-31"
@@ -306,7 +307,7 @@ def test_expired_cycle_closes_and_next_month_is_materialized(client, session, mo
     )
     assert response.status_code == 200
     cycles = response.json()["items"]
-    assert [cycle["status"] for cycle in cycles] == ["open", "closed"]
+    assert [cycle["status"] for cycle in cycles] == ["open", "closed", "closed"]
     assert cycles[0]["period_start"] == "2026-03-01"
     assert cycles[0]["closing_on"] == "2026-03-31"
     assert cycles[0]["due_on"] == "2026-04-30"
@@ -324,12 +325,12 @@ def test_expired_cycle_closes_and_next_month_is_materialized(client, session, mo
 @pytest.mark.parametrize(
     ("closing_day", "due_day", "due_dates"),
     [
-        (5, 20, ["2026-01-20", "2026-02-20"]),
-        (25, 10, ["2026-02-10", "2026-03-10"]),
-        (15, 15, ["2026-02-15", "2026-03-15"]),
-        (20, 31, ["2026-01-31", "2026-02-28"]),
+        (5, 20, ["2025-12-20", "2026-01-20", "2026-02-20"]),
+        (25, 10, ["2026-01-10", "2026-02-10", "2026-03-10"]),
+        (15, 15, ["2026-01-15", "2026-02-15", "2026-03-15"]),
+        (20, 31, ["2025-12-31", "2026-01-31", "2026-02-28"]),
         # In February both days clamp to the 28th, so the payment moves to March.
-        (30, 31, ["2026-01-31", "2026-03-31"]),
+        (30, 31, ["2025-12-31", "2026-01-31", "2026-03-31"]),
     ],
 )
 def test_due_date_is_the_first_due_day_after_closing(

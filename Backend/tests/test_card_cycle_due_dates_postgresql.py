@@ -5,6 +5,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from app.database.session import engine, get_session
@@ -120,6 +121,15 @@ def test_migration_corrects_only_unpaid_unedited_cycles_and_can_be_reverted(monk
             def run(step):
                 with Operations.context(MigrationContext.configure(connection)):
                     step()
+
+            # When this migration ran, cards did not have the statement before their first period.
+            session.exec(
+                delete(CardBillingCycle).where(
+                    CardBillingCycle.user_id == user_id,
+                    CardBillingCycle.closing_on < date(2026, 1, 1),
+                )
+            )
+            session.commit()
 
             before = due_dates()
             assert before[installments] == ["2026-02-20", "2026-03-20", "2026-04-20"]

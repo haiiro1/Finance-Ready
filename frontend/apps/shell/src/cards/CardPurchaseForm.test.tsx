@@ -157,3 +157,42 @@ test('a purchase for someone else sends what they owe, up to the whole amount', 
     amount: '60',
   });
 });
+
+test('a purchase dated in a closed statement still to be paid goes there, unless the person moves it', async () => {
+  const statement = {
+    ...cycle,
+    id: 10,
+    status: 'closed',
+    period_start: '2099-10-26',
+    closing_on: '2099-11-25',
+    due_on: '2099-12-05',
+  } as CardBillingCycle;
+  vi.mocked(listAllBillingCycles).mockResolvedValue([cycle, statement]);
+  vi.mocked(createCardPurchase).mockResolvedValue({ id: 1 } as FinancialEvent);
+  const { container } = await render(
+    <CardPurchaseForm
+      books={books}
+      selectedKey="3:7"
+      categories={[category]}
+      onSaved={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  await change(byLabel(container, 'Monto'), '60');
+  await change(byLabel(container, 'Descripción'), 'Zapatillas');
+  const send = async (date: string) => {
+    await change(byLabel(container, 'Fecha de compra'), date);
+    await click(button(container, 'Registrar compra'));
+    await flush();
+    return vi.mocked(createCardPurchase).mock.lastCall![2].billing_cycle_id;
+  };
+  expect(await send('2099-11-10')).toBe(10);
+  expect(await send('2099-11-26')).toBe(11);
+  expect(container.textContent).not.toContain('¿Cuándo pagas esta compra?');
+  await change(byLabel(container, 'Fecha de compra'), '2099-11-25');
+  await click(button(container, 'El 10 de enero'));
+  await click(button(container, 'Registrar compra'));
+  await flush();
+  expect(vi.mocked(createCardPurchase).mock.lastCall![2].billing_cycle_id).toBe(11);
+});
