@@ -26,7 +26,7 @@ El proyecto tiene una base funcional con:
 - Carpetas preparadas para microfrontends por dominio.
 - Persistencia financiera de instituciones, cuentas, tarjetas, ciclos, movimientos y préstamos.
 - Sesiones revocables, edición de nombre, cambio de contraseña y exportación JSON personal.
-- Cierre de cuenta con 14 días de gracia y purga periódica opcional; deshabilitado por defecto.
+- Cierre de cuenta con 14 días de gracia, suspensión por 30, 90 o 180 días y purga periódica opcional; deshabilitados por defecto.
 - Dashboard con posición, resultado, flujo y obligaciones reales por moneda; suscripciones y
   reportes mantienen datos de demostración.
 

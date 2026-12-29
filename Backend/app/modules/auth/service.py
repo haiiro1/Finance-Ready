@@ -591,7 +591,8 @@ def request_account_deletion(
     if not verify_password(request.current_password, locked_user.hashed_password):
         raise InvalidCurrentPasswordError("Current password is incorrect")
 
-    expected_confirmation = f"ELIMINAR {locked_user.email}"
+    action = "SUSPENDER" if request.suspend_days else "ELIMINAR"
+    expected_confirmation = f"{action} {locked_user.email}"
     if not hmac.compare_digest(
         request.confirmation.strip().encode("utf-8"),
         expected_confirmation.encode("utf-8"),
@@ -604,7 +605,7 @@ def request_account_deletion(
     now = datetime.now(timezone.utc)
     requested_at = locked_user.deletion_requested_at or now
     scheduled_for = locked_user.deletion_scheduled_for or (
-        now + timedelta(days=ACCOUNT_DELETION_GRACE_DAYS)
+        now + timedelta(days=request.suspend_days or ACCOUNT_DELETION_GRACE_DAYS)
     )
     active_sessions = session.exec(
         select(AuthSession).where(
@@ -636,7 +637,7 @@ def request_account_deletion(
         message="Account closed. It can be reactivated during the grace period.",
         deletion_requested_at=_as_utc(requested_at),
         deletion_scheduled_for=_as_utc(scheduled_for),
-        grace_period_days=ACCOUNT_DELETION_GRACE_DAYS,
+        grace_period_days=(scheduled_for - requested_at).days,
         revoked_sessions=len(active_sessions),
     )
 

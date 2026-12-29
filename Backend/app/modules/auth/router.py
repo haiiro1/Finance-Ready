@@ -2,6 +2,7 @@ import hmac
 import json
 import logging
 from datetime import datetime, timezone
+from typing import get_args
 
 from fastapi import (
     APIRouter,
@@ -46,6 +47,7 @@ from app.modules.auth.schemas import (
     ProfileUpdateRequest,
     RegisterResponse,
     RevokeOtherSessionsResponse,
+    SuspensionDays,
     UserLoginRequest,
     UserRegisterRequest,
     UserResponse,
@@ -342,6 +344,7 @@ def account_deletion_policy(response: Response) -> AccountDeletionPolicyResponse
     return AccountDeletionPolicyResponse(
         enabled=settings.account_deletion_enabled,
         grace_period_days=ACCOUNT_DELETION_GRACE_DAYS,
+        suspension_days=list(get_args(SuspensionDays)),
     )
 
 
@@ -349,6 +352,7 @@ def account_deletion_policy(response: Response) -> AccountDeletionPolicyResponse
     "/account-deletion",
     response_model=AccountDeletionResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(rate_limit("account-deletion", limit=10, window_seconds=900))],
 )
 def close_account(
     request: AccountDeletionRequest,
