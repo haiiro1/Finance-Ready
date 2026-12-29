@@ -5,6 +5,7 @@ import { useAuth } from '../auth/useAuth';
 import { formatShortDate } from '../cards/cardReadings';
 import { getProjections } from '../reportes/reportsApi';
 import { usePageTitle } from '../seo/usePageTitle';
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TEXT, PAGE } from '../shell/classes';
 import { Mascot } from '../shell/Mascot';
 import { formatMoney } from '../transactions/money';
 import { DashboardApiError, getDashboard } from './dashboardApi';
@@ -24,13 +25,6 @@ const SOURCE_NAMES: Record<string, string> = {
   cards: 'las tarjetas',
   subscriptions: 'las suscripciones',
 };
-
-const LINK_BUTTON =
-  'inline-flex h-12 items-center justify-center whitespace-nowrap rounded-[10px] px-2 font-semibold no-underline max-[359px]:text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:px-6';
-const PRIMARY = `${LINK_BUTTON} bg-primary text-primary-foreground hover:bg-primary/90`;
-const SECONDARY = `${LINK_BUTTON} border border-input bg-card text-foreground hover:bg-muted`;
-const TEXT_BUTTON =
-  'min-h-11 rounded-sm font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300';
 
 export function DashboardPage() {
   usePageTitle('Inicio', { noindex: true });
@@ -98,7 +92,7 @@ function DashboardWorkspace({ token }: { token: string }) {
 
   const newUser = data !== null && isNewUser(data, report);
   return (
-    <div className="mx-auto flex w-full max-w-260 flex-col gap-6 lg:gap-8">
+    <div className={PAGE}>
       {data ? (
         <Summary data={data} report={report} newUser={newUser} onRetry={retry} />
       ) : error ? (
@@ -110,11 +104,11 @@ function DashboardWorkspace({ token }: { token: string }) {
             {error.message}
           </p>
           {error.status === 401 ? (
-            <button type="button" onClick={logout} className={PRIMARY}>
+            <button type="button" onClick={logout} className={BUTTON_PRIMARY}>
               Iniciar sesión
             </button>
           ) : (
-            <button type="button" onClick={retry} className={SECONDARY}>
+            <button type="button" onClick={retry} className={BUTTON_SECONDARY}>
               Reintentar
             </button>
           )}
@@ -127,20 +121,27 @@ function DashboardWorkspace({ token }: { token: string }) {
         </div>
       )}
 
-      <nav aria-label="Anotar" className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+      {/* On phones the menu at the bottom already has "Anotar". */}
+      <nav
+        aria-label="Anotar"
+        className={newUser ? 'flex flex-col gap-3 lg:flex-row' : 'hidden gap-3 lg:flex'}
+      >
         {newUser ? (
-          <Link to="/bancos-tarjetas?agregar=1" className={`${PRIMARY} col-span-2`}>
+          <Link to="/bancos-tarjetas?agregar=1" className={BUTTON_PRIMARY}>
             Agregar cuenta o tarjeta
           </Link>
         ) : null}
-        <Link to="/finanzas?registrar=gasto" className={newUser ? SECONDARY : PRIMARY}>
+        <Link
+          to="/finanzas?registrar=gasto"
+          className={`max-lg:hidden ${newUser ? BUTTON_SECONDARY : BUTTON_PRIMARY}`}
+        >
           Anotar un gasto
         </Link>
-        <Link to="/finanzas?registrar=ingreso" className={SECONDARY}>
+        <Link to="/finanzas?registrar=ingreso" className={`max-lg:hidden ${BUTTON_SECONDARY}`}>
           Anotar un ingreso
         </Link>
         {newUser ? null : (
-          <Link to="/bancos-tarjetas?agregar=1" className={`${SECONDARY} col-span-2`}>
+          <Link to="/bancos-tarjetas?agregar=1" className={BUTTON_SECONDARY}>
             Agregar cuenta o tarjeta
           </Link>
         )}
@@ -182,7 +183,7 @@ function Summary({
             <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">
               No pudimos cargar tu saldo
             </h1>
-            <button type="button" onClick={onRetry} className={`${TEXT_BUTTON} self-start`}>
+            <button type="button" onClick={onRetry} className={`${BUTTON_TEXT} self-start`}>
               Reintentar
             </button>
           </>
@@ -212,7 +213,7 @@ function Summary({
         {missing.length > 0 && (
           <p role="alert" className="text-muted-foreground">
             No pudimos cargar {missing.join(' ni ')}.{' '}
-            <button type="button" onClick={onRetry} className={TEXT_BUTTON}>
+            <button type="button" onClick={onRetry} className={BUTTON_TEXT}>
               Reintentar
             </button>
           </p>
@@ -256,7 +257,7 @@ function Upcoming({
       {failed ? (
         <p role="alert" className="border-t py-4">
           No pudimos cargar tus próximos pagos.{' '}
-          <button type="button" onClick={onRetry} className={TEXT_BUTTON}>
+          <button type="button" onClick={onRetry} className={BUTTON_TEXT}>
             Reintentar
           </button>
         </p>
@@ -273,7 +274,7 @@ function Upcoming({
           {missing.length > 0 && (
             <p role="alert" className="border-t py-4">
               No pudimos cargar {missing.join(' ni ')}, así que aquí puede faltar algo.{' '}
-              <button type="button" onClick={onRetry} className={TEXT_BUTTON}>
+              <button type="button" onClick={onRetry} className={BUTTON_TEXT}>
                 Reintentar
               </button>
             </p>
@@ -295,7 +296,7 @@ function Upcoming({
           ) : null}
           {hidden > 0 && (
             <div className="border-t py-2">
-              <button type="button" onClick={() => setShowAll(true)} className={TEXT_BUTTON}>
+              <button type="button" onClick={() => setShowAll(true)} className={BUTTON_TEXT}>
                 Ver {hidden} más
               </button>
             </div>

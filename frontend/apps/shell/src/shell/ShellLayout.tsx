@@ -1,42 +1,13 @@
-import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Fragment, Suspense, useEffect, useRef, useState } from 'react';
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
-import { avatarSrc, completeOnboarding } from '../auth/authApi';
+import { avatarSrc } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
-import { OnboardingGuide } from '../onboarding/OnboardingGuide';
 import { ChevronsIcon, LogOutIcon, SettingsIcon } from './icons';
-import { navItems } from './navItems';
+import { FIRST_STEPS_PATH, isHome, navItems } from './navItems';
 import { TabBar } from './TabBar';
 
 const COLLAPSED_KEY = 'finance-ready.sidebar-collapsed';
-
-/** Shows the first-login guide until the user finishes or skips it, and saves that. */
-function FirstLoginGuide() {
-  const { user, token, updateUser } = useAuth();
-  const navigate = useNavigate();
-  // Hides the guide right away, even if saving fails or a session refresh brings a stale user.
-  const [dismissed, setDismissed] = useState(false);
-
-  const complete = useCallback(() => {
-    setDismissed(true);
-    if (!token) return;
-    completeOnboarding(token).then(updateUser, () => undefined);
-  }, [token, updateUser]);
-
-  const finish = useCallback(
-    (startSetup: boolean) => {
-      complete();
-      if (startSetup) navigate('/bancos-tarjetas?configurar=cuenta');
-    },
-    [complete, navigate],
-  );
-
-  if (!user || user.onboarding_completed !== false || dismissed) return null;
-  const firstName = (user.full_name ?? '').trim().split(/\s+/)[0] ?? '';
-  return (
-    <OnboardingGuide userName={firstName} sections={navItems} onSkip={complete} onFinish={finish} />
-  );
-}
 
 /** Account block at the foot of the menu: settings, theme and sign out open upwards from it. */
 function UserMenu({ collapsed }: { collapsed: boolean }) {
@@ -134,6 +105,7 @@ function SidebarContent({
   collapsed: boolean;
   onToggleCollapsed: () => void;
 }) {
+  const { pathname } = useLocation();
   return (
     <div className={`flex min-h-0 flex-1 flex-col gap-6 py-6 ${collapsed ? 'px-2' : 'px-4'}`}>
       <div
@@ -164,7 +136,7 @@ function SidebarContent({
               [
                 'flex h-11 flex-none items-center gap-3 rounded-lg no-underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                 collapsed ? 'justify-center' : 'px-3',
-                isActive
+                isActive || (item.path === '/dashboard' && isHome(pathname))
                   ? 'bg-accent font-semibold text-accent-foreground dark:bg-teal-950/40 dark:text-teal-300'
                   : 'font-medium text-card-foreground hover:bg-muted',
               ].join(' ')
@@ -202,9 +174,16 @@ export function ShellLayout() {
 
   // "Anotar" can be tapped while already in Movimientos: each request opens the page anew, so it
   // reads `?registrar=` again.
-  const { key, search } = useLocation();
+  const { key, pathname, search } = useLocation();
   const [requestKey, setRequestKey] = useState('');
   if (key !== requestKey && new URLSearchParams(search).has('registrar')) setRequestKey(key);
+
+  // New users start in the first steps. Once they have seen them, Inicio opens as usual.
+  const { user } = useAuth();
+  const [greeted, setGreeted] = useState(false);
+  if (pathname === FIRST_STEPS_PATH && !greeted) setGreeted(true);
+  if (pathname === '/dashboard' && user?.onboarding_completed === false && !greeted)
+    return <Navigate to={FIRST_STEPS_PATH} replace />;
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
@@ -226,7 +205,6 @@ export function ShellLayout() {
       </main>
 
       <TabBar />
-      <FirstLoginGuide />
     </div>
   );
 }

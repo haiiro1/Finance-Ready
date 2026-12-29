@@ -25,3 +25,9 @@ export const MORE_PATHS = [
   '/reportes',
   '/configuracion',
 ];
+
+export const FIRST_STEPS_PATH = '/primeros-pasos';
+
+/** The first steps have no entry of their own: they count as Inicio. */
+export const isHome = (pathname: string) =>
+  pathname === '/dashboard' || pathname === FIRST_STEPS_PATH;

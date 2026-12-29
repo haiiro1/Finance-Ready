@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { CardIcon, HomeIcon, MenuIcon, PlusIcon, SwapIcon } from './icons';
-import { MORE_PATHS } from './navItems';
+import { MORE_PATHS, isHome } from './navItems';
 
 /** Main menu on phones and tablets; the sidebar takes over from `lg`. */
 export function TabBar() {
@@ -14,7 +14,7 @@ export function TabBar() {
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-card px-1 pb-3 pt-2 lg:hidden"
     >
       <ul className="mx-auto flex max-w-lg">
-        <Tab to="/dashboard" label="Inicio" active={pathname === '/dashboard'}>
+        <Tab to="/dashboard" label="Inicio" active={isHome(pathname)}>
           <HomeIcon className="h-6 w-6" aria-hidden="true" />
         </Tab>
         <Tab to="/finanzas" label="Movimientos" active={pathname === '/finanzas'}>

@@ -34,8 +34,8 @@ import { FormField } from '../shell/FormField';
 import { PageHeader } from '../shell/PageHeader';
 import { useIsDesktop } from '../shell/useIsDesktop';
 import { SetupSteps } from '../onboarding/SetupSteps';
-import { nextSetupStep, parseSetupStep } from '../onboarding/setupSteps';
-import type { SetupStep } from '../onboarding/setupSteps';
+import { nextSetupStep, parseSetupStep } from '../onboarding/setupFlow';
+import type { SetupStep } from '../onboarding/setupFlow';
 import {
   canonicalMoney,
   formatCanonicalMoneyInput,

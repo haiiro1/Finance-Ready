@@ -7,6 +7,7 @@ import tailwindcss from '@tailwindcss/vite';
 // Rutas públicas indexables. Las rutas privadas (/dashboard, etc.) quedan fuera a propósito.
 const PUBLIC_ROUTES = ['/', '/privacy', '/terms', '/login', '/register'];
 const PRIVATE_PREFIXES = [
+  '/primeros-pasos',
   '/dashboard',
   '/finanzas',
   '/bancos-tarjetas',
