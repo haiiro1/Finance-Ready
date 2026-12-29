@@ -46,6 +46,25 @@ Con `APP_ENV=production` el backend ya no devuelve el código de verificación e
 
 Sin S3 configurado, las fotos de perfil se guardan en la base de datos (tabla `stored_objects`). Para usar un bucket agrega `S3_ENDPOINT_URL` (vacío para AWS, o el de Cloudflare R2), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` y `S3_BUCKET`.
 
+## Suspender y eliminar cuentas
+
+Las dos opciones vienen apagadas en `render.yaml`. La API puede borrar por su cuenta, una vez al día y en cada arranque, las cuentas cerradas cuyo plazo venció. No necesita un cron job aparte.
+
+Se encienden en dos cambios separados de `render.yaml`, en este orden:
+
+1. Antes de encender nada, cuenta en el editor SQL de Neon las cuentas que se borrarían. Debe dar 0; si no, revísalas primero.
+
+   ```sql
+   SELECT count(*) FROM users WHERE deletion_scheduled_for <= now() AND NOT is_active;
+   ```
+
+2. `ACCOUNT_PURGE_ENABLED` en `"true"`. Tras el deploy, los logs de Render deben mostrar `auth.account_purge_finished purged=0 failed=0`.
+3. `ACCOUNT_DELETION_ENABLED` en `"true"`. La app empieza a mostrar las opciones de suspender y eliminar.
+
+Para detener el borrado de urgencia, pon `ACCOUNT_PURGE_ENABLED=false` en **Environment** y despliega. Cámbialo también en `render.yaml`, porque la siguiente sincronización del Blueprint pisa lo que se editó en el dashboard.
+
+Una cuenta borrada solo se recupera con la restauración de Neon, dentro del plazo que permita el plan.
+
 ## 4. Conectar el frontend
 
 En Vercel, **Project Settings → Environment Variables**:

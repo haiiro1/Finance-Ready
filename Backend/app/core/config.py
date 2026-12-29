@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = ""
     s3_bucket: str = "finance-ready"
     account_deletion_enabled: bool = False
+    # Daily purge inside the API process. Turn it on before account_deletion_enabled.
+    account_purge_enabled: bool = False
     # Lista blanca de acceso: correos completos o dominios con "@" inicial, separados por comas
     # (p. ej. "ana@gmail.com, @empresa.cl"). Vacía = cualquiera puede registrarse.
     allowed_emails: str = ""

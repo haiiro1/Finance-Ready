@@ -50,6 +50,13 @@ services:
       # (p. ej. ana@gmail.com,@empresa.cl). Vacío = cualquiera puede registrarse.
       - key: ALLOWED_EMAILS
         sync: false
+      # Borra a diario las cuentas cuyo plazo de cierre venció. Encender antes que la siguiente.
+      # Los pasos están en docs/deploy-render-neon.md.
+      - key: ACCOUNT_PURGE_ENABLED
+        value: "false"
+      # Muestra en la app las opciones de suspender y eliminar la cuenta.
+      - key: ACCOUNT_DELETION_ENABLED
+        value: "false"
       # Fotos de perfil: sin S3 se guardan en Postgres. Para usar S3 o compatible (p. ej.
       # Cloudflare R2) agrega S3_ENDPOINT_URL, S3_REGION, S3_ACCESS_KEY_ID,
       # S3_SECRET_ACCESS_KEY y S3_BUCKET en el dashboard.
