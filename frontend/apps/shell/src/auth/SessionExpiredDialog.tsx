@@ -33,7 +33,11 @@ export function SessionExpiredDialog({
     try {
       await onLogin(password);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'No se pudo iniciar sesion');
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'No pudimos iniciar tu sesión. Intenta de nuevo.',
+      );
       setSubmitting(false);
     }
   };
@@ -46,23 +50,23 @@ export function SessionExpiredDialog({
       role="alertdialog"
     >
       <form
-        className="w-full max-w-md rounded-xl border bg-card p-6 text-card-foreground shadow-xl"
+        className="w-full max-w-md rounded-2xl bg-card p-6 text-card-foreground sm:p-8"
         onSubmit={(event) => void submit(event)}
       >
-        <h2 className="text-lg font-semibold" id="session-expired-title">
+        <h2 className="text-2xl font-semibold" id="session-expired-title">
           Tu sesión expiró
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <p className="mt-2 text-muted-foreground">
           Ingresa tu contraseña para seguir donde estabas. Lo que escribiste sigue ahí.
         </p>
-        <p className="mt-4 text-sm font-semibold">{email}</p>
-        <label className="mt-3 block text-xs font-bold" htmlFor="session-password">
+        <p className="mt-4 font-semibold">{email}</p>
+        <label className="mt-4 block font-semibold" htmlFor="session-password">
           Contraseña
         </label>
         <input
           autoComplete="current-password"
           autoFocus
-          className="mt-1 h-10 w-full rounded-lg border bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="mt-2 h-12 w-full rounded-[10px] border border-input bg-transparent px-4 text-[17px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           id="session-password"
           onChange={(event) => setPassword(event.target.value)}
           required
@@ -74,16 +78,16 @@ export function SessionExpiredDialog({
             {error}
           </p>
         )}
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button
-            className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
+            className="h-12 rounded-[10px] border border-input px-6 font-semibold hover:bg-muted"
             onClick={onLogout}
             type="button"
           >
             Cerrar sesión
           </button>
           <button
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+            className="h-12 rounded-[10px] bg-primary px-6 font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             disabled={submitting}
             type="submit"
           >
