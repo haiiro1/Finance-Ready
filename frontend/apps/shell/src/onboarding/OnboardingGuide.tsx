@@ -22,7 +22,7 @@ const STEP_COUNT = 3;
 
 /**
  * First-login guide. `onSkip` and `onFinish` both end it for good; the parent persists that.
- * Its last step offers the guided setup (bank, account, card and first movement).
+ * Its last step offers the guided setup (account, card and first movement).
  * Escape counts as skipping. A click on the backdrop does nothing, so it cannot end by accident.
  */
 export function OnboardingGuide({
@@ -91,7 +91,7 @@ export function OnboardingGuide({
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
                 En menos de un minuto te mostramos dónde está cada cosa y te ayudamos a registrar tu
-                primer banco, cuenta o tarjeta. Puedes omitir la guía cuando quieras: no volverá a
+                primera cuenta o tarjeta. Puedes omitir la guía cuando quieras: no volverá a
                 aparecer.
               </p>
               <p className="text-sm leading-relaxed text-muted-foreground">

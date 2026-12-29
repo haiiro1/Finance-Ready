@@ -6,6 +6,7 @@ export function DialogShell({
   title,
   description,
   onClose,
+  onBack,
   closeDisabled = false,
   wide = false,
   children,
@@ -13,6 +14,8 @@ export function DialogShell({
   title: string;
   description: string;
   onClose: () => void;
+  /** Shows "Volver" above the title, for dialogs with more than one step. */
+  onBack?: () => void;
   closeDisabled?: boolean;
   wide?: boolean;
   children: ReactNode;
@@ -44,20 +47,30 @@ export function DialogShell({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`max-h-[90vh] w-full overflow-y-auto rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-sm focus:outline-none ${wide ? 'max-w-3xl' : 'max-w-xl'}`}
+        className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-popover p-5 text-popover-foreground shadow-sm focus:outline-none sm:p-7 ${wide ? 'max-w-3xl' : 'max-w-xl'}`}
       >
         <div className="mb-5 flex items-start justify-between gap-3">
           <div>
-            <h2 id={titleId} className="text-lg font-bold text-popover-foreground">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                disabled={closeDisabled}
+                className="-ml-2 mb-1 h-9 rounded-lg px-2 font-semibold text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:text-teal-300"
+              >
+                Volver
+              </button>
+            )}
+            <h2 id={titleId} className="text-2xl font-semibold text-popover-foreground">
               {title}
             </h2>
-            <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{description}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={closeDisabled}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             aria-label="Cerrar"
           >
             <svg

@@ -8,8 +8,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-test('steps go bank, account, card, movement and then end', () => {
-  expect(nextSetupStep('banco')).toBe('cuenta');
+test('steps go account, card, movement and then end', () => {
   expect(nextSetupStep('cuenta')).toBe('tarjeta');
   expect(nextSetupStep('tarjeta')).toBe('movimiento');
   expect(nextSetupStep('movimiento')).toBeNull();
@@ -25,7 +24,7 @@ test('shows the current step and its actions', async () => {
   const { container, unmount } = await render(
     <SetupSteps step="tarjeta" onAction={onAction} onSkip={onSkip} onExit={onExit} />,
   );
-  expect(container.textContent).toContain('Paso 3 de 4: Agrega una tarjeta');
+  expect(container.textContent).toContain('Paso 2 de 3: Agrega una tarjeta');
   expect(container.querySelector('[aria-current="step"]')?.textContent).toContain('Tarjeta');
   await click(button(container, 'Agregar tarjeta'));
   await click(button(container, 'No tengo tarjeta'));
