@@ -20,7 +20,7 @@ export type CardPurchaseDraft = { amount: string | null; installments: number };
 
 const ERROR_MESSAGES: Record<string, string> = {
   billing_cycle_locked:
-    'El ciclo de la tarjeta ya no está abierto. Revisa sus ciclos en Bancos y tarjetas.',
+    'El ciclo de la tarjeta ya no está abierto. Revisa sus ciclos en Cuentas y tarjetas.',
   purchase_outside_cycle: 'La fecha de compra no puede ser posterior al cierre del ciclo actual.',
   credit_limit_exceeded: 'La compra supera el cupo disponible de la tarjeta.',
   credit_book_required: 'Solo se pueden registrar compras en cuotas en tarjetas de crédito.',
@@ -152,7 +152,7 @@ export function CardPurchaseForm({
     if (!token || !selected) return setError('Selecciona una tarjeta de crédito.');
     if (!cycle)
       return setError(
-        'La tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.',
+        'La tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Cuentas y tarjetas.',
       );
     if (!categoryId) return setError('Selecciona la categoría del gasto.');
     const billed = canonicalMoney(amount, currency);
@@ -238,7 +238,7 @@ export function CardPurchaseForm({
       )}
       {noBooks && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-          No tienes tarjetas de crédito activas. Agrega una en Bancos y tarjetas.
+          No tienes tarjetas de crédito activas. Agrega una en Cuentas y tarjetas.
         </p>
       )}
       {!hideBookSelect && (
@@ -286,7 +286,7 @@ export function CardPurchaseForm({
               <strong>{formatDate(cycle.due_on)}</strong>.
             </>
           ) : (
-            'Esta tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Bancos y tarjetas.'
+            'Esta tarjeta no tiene un ciclo abierto. Revisa sus ciclos en Cuentas y tarjetas.'
           )}
         </p>
       )}
@@ -519,7 +519,7 @@ export function CardPurchaseForm({
       </details>
       <p className="text-xs text-muted-foreground">
         Aumenta la deuda de la tarjeta y se registra como gasto. No mueve tus cuentas hasta que
-        pagues la tarjeta en Bancos y tarjetas.
+        pagues la tarjeta en Cuentas y tarjetas.
       </p>
       <div className="flex justify-end gap-2">
         <button

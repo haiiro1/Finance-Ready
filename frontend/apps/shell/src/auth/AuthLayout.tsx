@@ -43,7 +43,7 @@ function AccessPanel() {
         <span className="inline-flex items-center gap-2 rounded-full bg-teal-100 px-2.5 py-1.5 text-xs font-bold text-teal-700 dark:bg-teal-900/30 dark:text-teal-400">
           Acceso seguro
         </span>
-        <h1 className="my-5 text-[clamp(36px,5vw,64px)] font-bold leading-[.98] tracking-[-0.06em] text-foreground">
+        <h1 className="my-5 text-[clamp(36px,5vw,64px)] font-bold leading-[.98] tracking-[-0.02em] text-foreground">
           Tu acceso es tuyo. Recuperalo cuando lo necesites.
         </h1>
         <p className="m-0 max-w-132.5 text-[17px] leading-[1.65] text-muted-foreground">

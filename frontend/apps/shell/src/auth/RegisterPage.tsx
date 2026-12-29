@@ -70,7 +70,7 @@ export function RegisterPage() {
               <span className="text-2xl">Finance Ready</span>
             </div>
 
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Crear cuenta</h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.02em]">Crear cuenta</h2>
             <p className="m-0 mb-6 leading-relaxed text-muted-foreground">
               Configura tu acceso y verifica tu email para continuar.
             </p>
@@ -201,7 +201,7 @@ function OnboardingPanel() {
         <span className="inline-flex items-center gap-2 rounded-full bg-teal-100 px-2.5 py-1.5 text-xs font-bold text-teal-700 dark:bg-teal-900/30 dark:text-teal-400">
           Control de obligaciones financieras
         </span>
-        <h1 className="my-5 text-[clamp(36px,5vw,64px)] font-bold leading-[.98] tracking-[-0.06em] text-foreground">
+        <h1 className="my-5 text-[clamp(36px,5vw,64px)] font-bold leading-[.98] tracking-[-0.02em] text-foreground">
           Empieza ordenando tus obligaciones financieras desde el primer dia.
         </h1>
         <p className="m-0 max-w-132.5 text-[17px] leading-[1.65] text-muted-foreground">

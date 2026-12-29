@@ -2,14 +2,12 @@ import { SETUP_STEPS } from './setupSteps';
 import type { SetupStep } from './setupSteps';
 
 const ACTION_LABEL: Record<SetupStep, string> = {
-  banco: 'Agregar banco',
   cuenta: 'Agregar cuenta',
   tarjeta: 'Agregar tarjeta',
   movimiento: 'Registrar movimiento',
 };
 
 const SKIP_LABEL: Record<SetupStep, string> = {
-  banco: 'Saltar',
   cuenta: 'Saltar',
   tarjeta: 'No tengo tarjeta',
   movimiento: 'Lo haré después',

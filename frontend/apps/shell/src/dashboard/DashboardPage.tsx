@@ -13,7 +13,7 @@ import { formatMoney } from '../transactions/money';
 import { DashboardApiError, getDashboard } from './dashboardApi';
 
 export function DashboardPage() {
-  usePageTitle('Dashboard', { noindex: true });
+  usePageTitle('Inicio', { noindex: true });
   const { user, token } = useAuth();
   if (!user || !token) return <p role="alert">Inicia sesión para consultar tu resumen.</p>;
   return (

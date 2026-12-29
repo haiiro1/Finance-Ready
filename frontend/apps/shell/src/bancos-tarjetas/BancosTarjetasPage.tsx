@@ -1,5 +1,6 @@
 import { usePageTitle } from '../seo/usePageTitle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type {
   CurrencyCode,
   FinancialAccount,
@@ -15,8 +16,6 @@ import {
   getAccountPosition,
   archiveAccount,
   archiveInstitution,
-  createAccount,
-  createInstitution,
   listAllAccounts,
   listAllInstitutions,
   restoreAccount,
@@ -24,9 +23,11 @@ import {
   updateAccount,
   updateInstitution,
 } from '../banks/banksApi';
+import { BankLogo } from '../banks/BankLogo';
 import { CardsPanel } from '../cards/CardsPanel';
-import { sumAmounts } from '../cards/cardReadings';
+import type { CardsView } from '../cards/CardsPanel';
 import { DialogShell } from '../shell/DialogShell';
+import { DisclosureIcon } from '../shell/DisclosureIcon';
 import { SetupSteps } from '../onboarding/SetupSteps';
 import { nextSetupStep, parseSetupStep } from '../onboarding/setupSteps';
 import type { SetupStep } from '../onboarding/setupSteps';
@@ -38,8 +39,11 @@ import {
   normalizeMoneyInput,
   reformatMoneyInput,
 } from '../transactions/money';
+import { AddProductDialog, ProductChoices } from './AddProductDialog';
+import type { AddedProduct, AddStep } from './AddProductDialog';
+import { mascotLine, totalsLine, totalsByCurrency } from './summary';
 
-type FormMode = 'closed' | 'create' | 'edit';
+type FormMode = 'closed' | 'edit';
 type LoadPhase = 'loading' | 'loaded' | 'load_error';
 
 type InstitutionFormState = {
@@ -72,7 +76,7 @@ type ArchiveTarget = {
 
 const KIND_LABELS: Record<FinancialAccountKind, string> = {
   cash: 'Efectivo',
-  checking: 'Cuenta corriente',
+  checking: 'Cuenta corriente o vista',
   savings: 'Cuenta de ahorro',
   digital_wallet: 'Billetera digital',
 };
@@ -85,115 +89,6 @@ const KIND_DESCRIPTIONS: Record<FinancialAccountKind, string> = {
 };
 
 const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
-
-const CURRENCY_NAMES: Record<CurrencyCode, string> = {
-  CLP: 'en pesos',
-  USD: 'en dólares',
-  EUR: 'en euros',
-};
-
-type BankBrand =
-  | 'banco_chile'
-  | 'banco_estado'
-  | 'santander'
-  | 'bci'
-  | 'itau'
-  | 'scotiabank'
-  | 'falabella'
-  | 'ripley'
-  | 'security'
-  | 'bice'
-  | 'mercado_pago'
-  | 'mach'
-  | 'tenpo'
-  | 'generic';
-
-const BANK_LOGOS: Partial<Record<BankBrand, { src: string; alt: string }>> = {
-  banco_chile: {
-    src: '/bank-logos/banco-de-chile.svg',
-    alt: 'Logo Banco de Chile',
-  },
-  banco_estado: {
-    src: '/bank-logos/bancoestado.webp',
-    alt: 'Logo BancoEstado',
-  },
-  santander: {
-    src: '/bank-logos/santander.svg',
-    alt: 'Logo Santander',
-  },
-  bci: {
-    src: '/bank-logos/bci.svg',
-    alt: 'Logo BCI',
-  },
-  itau: {
-    src: '/bank-logos/itau.webp',
-    alt: 'Logo Itaú',
-  },
-  scotiabank: {
-    src: '/bank-logos/scotiabank.svg',
-    alt: 'Logo Scotiabank',
-  },
-  falabella: {
-    src: '/bank-logos/banco-falabella.svg',
-    alt: 'Logo Banco Falabella',
-  },
-  mercado_pago: {
-    src: '/bank-logos/mercado-pago.jpeg',
-    alt: 'Logo Mercado Pago',
-  },
-  mach: {
-    src: '/bank-logos/mach.png',
-    alt: 'Logo MACH',
-  },
-  tenpo: {
-    src: '/bank-logos/tenpo.jpg',
-    alt: 'Logo Tenpo',
-  },
-};
-
-function normalizeBankName(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function detectBankBrand(name: string, alias = ''): BankBrand {
-  const value = normalizeBankName(`${name} ${alias}`);
-  if (value.includes('banco estado') || value.includes('bancoestado')) return 'banco_estado';
-  if (value.includes('banco de chile') || value.includes('edwards')) return 'banco_chile';
-  if (value.includes('santander')) return 'santander';
-  if (/\bbci\b/.test(value) || value.includes('credito e inversiones')) return 'bci';
-  if (value.includes('itau')) return 'itau';
-  if (value.includes('scotiabank') || value.includes('scotia')) return 'scotiabank';
-  if (value.includes('falabella')) return 'falabella';
-  if (value.includes('ripley')) return 'ripley';
-  if (value.includes('security')) return 'security';
-  if (/\bbice\b/.test(value)) return 'bice';
-  if (value.includes('mercado pago')) return 'mercado_pago';
-  if (value.includes('mach')) return 'mach';
-  if (/\btenpo\b/.test(value)) return 'tenpo';
-  return 'generic';
-}
-
-function institutionInitials(name: string): string {
-  const words = normalizeBankName(name)
-    .split(' ')
-    .filter((word) => word && !['banco', 'de', 'del', 'the'].includes(word));
-  return (
-    words.length > 1 ? `${words[0][0]}${words[1][0]}` : words[0]?.slice(0, 2) || 'FR'
-  ).toUpperCase();
-}
-
-function localToday(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 const EMPTY_INSTITUTION_FORM: InstitutionFormState = {
   mode: 'closed',
@@ -212,7 +107,7 @@ const EMPTY_ACCOUNT_FORM: AccountFormState = {
   currency: 'CLP',
   institutionId: '',
   openingAmount: '0',
-  openingOn: localToday(),
+  openingOn: '',
   submitting: false,
   fieldError: null,
 };
@@ -223,26 +118,26 @@ function validateAmount(amount: string, currency: CurrencyCode): string | null {
 
 function mutationMessage(error: BanksApiError): string {
   if (error.code === 'institution_name_conflict') {
-    return 'Ya existe una institución con ese nombre.';
+    return 'Ya tienes un banco con ese nombre.';
   }
   if (error.code === 'account_name_conflict') return 'Ya existe una cuenta con ese nombre.';
   if (error.code === 'institution_has_active_accounts') {
-    return 'Archiva primero las cuentas activas de esta institución.';
+    return 'Archiva primero las cuentas de este banco.';
   }
   if (error.code === 'institution_has_active_cards') {
-    return 'Archiva primero las tarjetas activas de este banco.';
+    return 'Archiva primero las tarjetas de este banco.';
   }
   if (error.code === 'institution_has_active_loans') {
     return 'Este banco tiene préstamos activos. Termínalos o archívalos antes.';
   }
   if (error.code === 'institution_archived') {
-    return 'La institución está archivada. Restáurala antes de continuar.';
+    return 'Ese banco está archivado. Restáuralo antes de continuar.';
   }
   return error.message;
 }
 
 export function BancosTarjetasPage() {
-  usePageTitle('Bancos y tarjetas', { noindex: true });
+  usePageTitle('Cuentas y tarjetas', { noindex: true });
   const { token, logout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const clearPayRequest = useCallback(
@@ -257,7 +152,7 @@ export function BancosTarjetasPage() {
     [setSearchParams],
   );
   const navigate = useNavigate();
-  // Guided setup from the welcome guide (?configurar=banco|cuenta|tarjeta|movimiento).
+  // Guided setup from the welcome guide (?configurar=cuenta|tarjeta|movimiento).
   const setupStep = parseSetupStep(searchParams.get('configurar'));
   const goToSetupStep = useCallback(
     (step: SetupStep | null) =>
@@ -276,16 +171,25 @@ export function BancosTarjetasPage() {
   const [phase, setPhase] = useState<LoadPhase>('loading');
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [institutions, setInstitutions] = useState<FinancialInstitution[]>([]);
-  const [cards, setCards] = useState<FinancialCard[]>([]);
   const [positions, setPositions] = useState<Record<number, string | 'error'>>({});
-  const [banksOpen, setBanksOpen] = useState(false);
+  // Bank whose "Editar" is open; 'cash' is the group without a bank.
+  const [openGroup, setOpenGroup] = useState<number | 'cash' | null>(null);
+  const [adding, setAdding] = useState<{ step: AddStep; institutionId: number | null } | null>(
+    null,
+  );
+  const [cardsRefreshId, setCardsRefreshId] = useState(0);
+  const [balancesId, setBalancesId] = useState(0);
+  const refreshBalances = useCallback(() => setBalancesId((current) => current + 1), []);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const showCardNotice = useCallback((notice: { text: string; error: boolean } | null) => {
+    setSuccessMessage(notice && !notice.error ? notice.text : null);
+    setMutationError(notice?.error ? notice.text : null);
+  }, []);
   const [institutionForm, setInstitutionForm] =
     useState<InstitutionFormState>(EMPTY_INSTITUTION_FORM);
   const [accountForm, setAccountForm] = useState<AccountFormState>(EMPTY_ACCOUNT_FORM);
-  const [cardCreateRequestId, setCardCreateRequestId] = useState(0);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget>(null);
   const [archiving, setArchiving] = useState(false);
   const [restoringKey, setRestoringKey] = useState<string | null>(null);
@@ -312,23 +216,6 @@ export function BancosTarjetasPage() {
     () => new Map(institutions.map((item) => [item.id, item])),
     [institutions],
   );
-  const activeCards = useMemo(() => cards.filter((item) => item.archived_at === null), [cards]);
-  const cardsLoaded = useRef(false);
-  const handleCardData = useCallback((nextCards: FinancialCard[]) => {
-    cardsLoaded.current = true;
-    setCards(nextCards);
-  }, []);
-  // A card created during the card step moves the guided setup on to the first movement.
-  const loadedCardCount = useRef<number | null>(null);
-  useEffect(() => {
-    if (!cardsLoaded.current) return;
-    const previous = loadedCardCount.current;
-    loadedCardCount.current = activeCards.length;
-    if (setupStep === 'tarjeta' && previous !== null && activeCards.length > previous) {
-      goToSetupStep('movimiento');
-    }
-  }, [activeCards.length, setupStep, goToSetupStep]);
-
   const reload = useCallback(
     async (showLoading = true) => {
       if (!token) return;
@@ -367,15 +254,8 @@ export function BancosTarjetasPage() {
         setPhase('loaded');
         const requested = initialSetupStep.current;
         initialSetupStep.current = null;
-        // A card needs its issuing bank, so without one the bank form comes first.
-        const hasBank = nextInstitutions.some((item) => item.archived_at === null);
-        if (requested === 'banco' || (requested === 'tarjeta' && !hasBank)) {
-          setInstitutionForm({ ...EMPTY_INSTITUTION_FORM, mode: 'create' });
-        } else if (requested === 'cuenta') {
-          setAccountForm({ ...EMPTY_ACCOUNT_FORM, mode: 'create', openingOn: localToday() });
-        } else if (requested === 'tarjeta') {
-          setCardCreateRequestId((current) => current + 1);
-        }
+        if (requested === 'cuenta') setAdding({ step: 'account', institutionId: null });
+        else if (requested === 'tarjeta') setAdding({ step: 'card', institutionId: null });
       })
       .catch((error: BanksApiError) => {
         if (cancelled) return;
@@ -390,7 +270,7 @@ export function BancosTarjetasPage() {
       cancelled = true;
     };
   }, [token, logout]);
-  // Card payments move account balances, so positions reload whenever card data reloads too.
+  // Card payments move account balances, so `balancesId` asks for them again.
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -410,7 +290,7 @@ export function BancosTarjetasPage() {
     return () => {
       cancelled = true;
     };
-  }, [token, logout, activeAccounts, cards]);
+  }, [token, logout, activeAccounts, balancesId]);
   const retryPosition = (accountId: number) => {
     if (!token) return;
     setPositions((current) => {
@@ -439,10 +319,31 @@ export function BancosTarjetasPage() {
     setArchiveTarget(null);
   }
 
-  function openCreateInstitution() {
+  function openAdd(step: AddStep = 'choose', institutionId: number | null = null) {
     resetTransientState();
-    setAccountForm(EMPTY_ACCOUNT_FORM);
-    setInstitutionForm({ ...EMPTY_INSTITUTION_FORM, mode: 'create' });
+    setAdding({ step, institutionId });
+  }
+
+  async function handleAdded(product: AddedProduct) {
+    setAdding(null);
+    setSuccessMessage(product.kind === 'card' ? 'Tarjeta guardada.' : 'Cuenta guardada.');
+    if (product.kind === 'card') {
+      setCardsRefreshId((current) => current + 1);
+      if (setupStep === 'tarjeta') goToSetupStep('movimiento');
+    }
+    // A new card can bring a new bank with it, so banks reload in both cases.
+    await reload(false);
+    if (product.kind === 'account' && setupStep === 'cuenta') {
+      goToSetupStep('tarjeta');
+      setAdding({ step: 'card', institutionId: product.institutionId });
+    }
+  }
+
+  function closeAdd(changed: boolean) {
+    setAdding(null);
+    if (!changed) return;
+    setCardsRefreshId((current) => current + 1);
+    void reload(false);
   }
 
   function openEditInstitution(institution: FinancialInstitution) {
@@ -458,28 +359,10 @@ export function BancosTarjetasPage() {
     });
   }
 
-  function openCreateAccount() {
-    resetTransientState();
-    setInstitutionForm(EMPTY_INSTITUTION_FORM);
-    setAccountForm({ ...EMPTY_ACCOUNT_FORM, mode: 'create', openingOn: localToday() });
-  }
-
-  function openCreateCard() {
-    resetTransientState();
-    setInstitutionForm(EMPTY_INSTITUTION_FORM);
-    setAccountForm(EMPTY_ACCOUNT_FORM);
-    setCardCreateRequestId((current) => current + 1);
-  }
-
   function runSetupStep(step: SetupStep) {
-    if (step === 'banco') openCreateInstitution();
-    else if (step === 'cuenta') openCreateAccount();
-    else if (step === 'tarjeta') {
-      if (activeInstitutions.length === 0) openCreateInstitution();
-      else openCreateCard();
-    } else {
-      navigate('/finanzas?registrar=1');
-    }
+    if (step === 'cuenta') openAdd('account');
+    else if (step === 'tarjeta') openAdd('card');
+    else navigate('/finanzas?registrar=1');
   }
 
   function openEditAccount(account: FinancialAccount) {
@@ -511,24 +394,9 @@ export function BancosTarjetasPage() {
     setMutationError(null);
     try {
       const payload = { name, alias: institutionForm.alias.trim() || null };
-      if (institutionForm.mode === 'create') {
-        const created = await createInstitution(token, payload);
-        setSuccessMessage('Institución creada correctamente.');
-        if (setupStep === 'banco') {
-          setInstitutionForm(EMPTY_INSTITUTION_FORM);
-          await reload(false);
-          goToSetupStep('cuenta');
-          setAccountForm({
-            ...EMPTY_ACCOUNT_FORM,
-            mode: 'create',
-            institutionId: String(created.id),
-            openingOn: localToday(),
-          });
-          return;
-        }
-      } else if (institutionForm.id !== null) {
+      if (institutionForm.id !== null) {
         await updateInstitution(token, institutionForm.id, payload);
-        setSuccessMessage('Institución actualizada correctamente.');
+        setSuccessMessage('Banco actualizado.');
       }
       setInstitutionForm(EMPTY_INSTITUTION_FORM);
       await reload(false);
@@ -553,9 +421,9 @@ export function BancosTarjetasPage() {
     if (!fieldError) fieldError = validateAmount(accountForm.openingAmount, accountForm.currency);
     const requiresInstitution = accountForm.kind === 'checking' || accountForm.kind === 'savings';
     if (!fieldError && requiresInstitution && !accountForm.institutionId) {
-      fieldError = 'Selecciona una institución activa para este tipo de cuenta.';
+      fieldError = 'Elige el banco de esta cuenta.';
     }
-    if (!fieldError && !accountForm.openingOn) fieldError = 'La fecha de apertura es obligatoria.';
+    if (!fieldError && !accountForm.openingOn) fieldError = 'Elige la fecha de ese monto.';
     if (fieldError) {
       setAccountForm((current) => ({ ...current, fieldError }));
       return;
@@ -581,19 +449,9 @@ export function BancosTarjetasPage() {
     setAccountForm((current) => ({ ...current, submitting: true, fieldError: null }));
     setMutationError(null);
     try {
-      if (accountForm.mode === 'create') {
-        await createAccount(token, payload);
-        setSuccessMessage('Cuenta creada correctamente.');
-        if (setupStep === 'cuenta') {
-          setAccountForm(EMPTY_ACCOUNT_FORM);
-          await reload(false);
-          goToSetupStep('tarjeta');
-          setCardCreateRequestId((current) => current + 1);
-          return;
-        }
-      } else if (accountForm.id !== null) {
+      if (accountForm.id !== null) {
         await updateAccount(token, accountForm.id, payload);
-        setSuccessMessage('Cuenta actualizada correctamente.');
+        setSuccessMessage('Cuenta actualizada.');
       }
       setAccountForm(EMPTY_ACCOUNT_FORM);
       await reload(false);
@@ -617,10 +475,10 @@ export function BancosTarjetasPage() {
     try {
       if (archiveTarget.resource === 'account') {
         await archiveAccount(token, archiveTarget.id);
-        setSuccessMessage('Cuenta archivada. Su identidad y saldo inicial se conservaron.');
+        setSuccessMessage('Cuenta archivada. Puedes restaurarla abajo cuando quieras.');
       } else {
         await archiveInstitution(token, archiveTarget.id);
-        setSuccessMessage('Institución archivada.');
+        setSuccessMessage('Banco archivado. Puedes restaurarlo abajo cuando quieras.');
       }
       setArchiveTarget(null);
       await reload(false);
@@ -629,7 +487,7 @@ export function BancosTarjetasPage() {
       if (apiError.status === 401) return logout();
       if (apiError.status === 404) {
         setArchiveTarget(null);
-        setSuccessMessage('El recurso ya no estaba activo. La lista fue actualizada.');
+        setSuccessMessage('Eso ya estaba archivado. Actualizamos la lista.');
         await reload(false);
         return;
       }
@@ -651,14 +509,14 @@ export function BancosTarjetasPage() {
         setSuccessMessage('Cuenta restaurada.');
       } else {
         await restoreInstitution(token, id);
-        setSuccessMessage('Institución restaurada.');
+        setSuccessMessage('Banco restaurado.');
       }
       await reload(false);
     } catch (error) {
       const apiError = error as BanksApiError;
       if (apiError.status === 401) return logout();
       if (apiError.status === 404) {
-        setSuccessMessage('El recurso ya no está disponible. La lista fue actualizada.');
+        setSuccessMessage('Eso ya no está disponible. Actualizamos la lista.');
         await reload(false);
       } else {
         setMutationError(mutationMessage(apiError));
@@ -681,86 +539,322 @@ export function BancosTarjetasPage() {
     setArchiveTarget(null);
     setMutationError(null);
   };
-  return (
-    <div className="mx-auto flex w-full max-w-260 flex-col gap-8">
-      <header className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-        <div className="max-w-2xl">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Bancos y tarjetas</h1>
-          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            Cuánto tienes en tus cuentas y cuánto debes en tus tarjetas. Nunca pedimos claves
-            bancarias.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <ActionButton
-            disabled={isSubmitting}
-            onClick={() => {
-              resetTransientState();
-              setBanksOpen(true);
-            }}
-          >
-            Administrar bancos
-          </ActionButton>
-          <AddProductMenu
-            disabled={isSubmitting}
-            canCreateCard={activeInstitutions.length > 0}
-            onCreateInstitution={openCreateInstitution}
-            onCreateAccount={openCreateAccount}
-            onCreateCard={openCreateCard}
-          />
-        </div>
-      </header>
 
-      {setupStep && (
-        <SetupSteps
-          step={setupStep}
-          disabled={isSubmitting}
-          onAction={() => runSetupStep(setupStep)}
-          onSkip={() => goToSetupStep(nextSetupStep(setupStep))}
-          onExit={() => goToSetupStep(null)}
-        />
-      )}
-
-      {!archiveTarget && <StatusMessages success={successMessage} error={mutationError} />}
-
-      <AccountsSection
-        accounts={activeAccounts}
-        institutions={institutionById}
-        positions={positions}
-        onRetryPosition={retryPosition}
-        onCreate={openCreateAccount}
-        onEdit={openEditAccount}
-        onArchive={(account) => {
-          resetTransientState();
-          setArchiveTarget({ resource: 'account', id: account.id, name: account.name });
-        }}
+  const renderPage = (view: CardsView) => {
+    const cards = view.cards.filter((card) => card.archived_at === null);
+    const archivedCards = view.cards.filter((card) => card.archived_at !== null);
+    const cashAccounts = activeAccounts.filter((account) => account.institution_id === null);
+    const emptyCashAccount =
+      activeAccounts.find((account) => {
+        const position = positions[account.id];
+        return (
+          account.kind === 'cash' &&
+          Number(account.opening_amount) === 0 &&
+          position !== undefined &&
+          position !== 'error' &&
+          Number(position) === 0
+        );
+      }) ?? null;
+    // Every user starts with an empty cash account, so that alone still counts as nothing added.
+    const isEmpty =
+      activeAccounts.every((account) => account === emptyCashAccount) &&
+      activeInstitutions.length === 0 &&
+      cards.length === 0 &&
+      view.phase === 'loaded';
+    const totals = totalsByCurrency(activeAccounts, positions, view.owed);
+    const cardsMessage =
+      view.phase === 'loading' ? (
+        <p role="status" className="text-muted-foreground">
+          Cargando tus tarjetas…
+        </p>
+      ) : view.phase === 'error' ? (
+        <p role="alert" className="flex flex-wrap items-center gap-3 text-foreground">
+          No pudimos cargar tus tarjetas.
+          <ActionButton onClick={view.onRetry}>Reintentar</ActionButton>
+        </p>
+      ) : null;
+    const renderAccount = (account: FinancialAccount) => (
+      <AccountRow
+        key={account.id}
+        account={account}
+        position={positions[account.id]}
+        debitCards={cards.filter((card) => card.linked_account_id === account.id)}
+        onRetry={() => retryPosition(account.id)}
       />
-      {archivedAccounts.length > 0 && (
-        <ArchivedAccounts
-          accounts={archivedAccounts}
-          institutions={institutionById}
-          restoringKey={restoringKey}
-          onRestore={(id) => void handleRestore('account', id)}
-        />
-      )}
+    );
+    const editing =
+      openGroup === 'cash'
+        ? {
+            institution: null,
+            name: cashGroupName(cashAccounts),
+            accounts: cashAccounts,
+            cards: [],
+          }
+        : (() => {
+            const institution = activeInstitutions.find((item) => item.id === openGroup);
+            return institution
+              ? {
+                  institution,
+                  name: institution.alias || institution.name,
+                  accounts: activeAccounts.filter((item) => item.institution_id === institution.id),
+                  cards: cards.filter((item) => item.institution_id === institution.id),
+                }
+              : null;
+          })();
+    const closeGroupAnd = (action: () => void) => () => {
+      setOpenGroup(null);
+      action();
+    };
+    return (
+      <div className="mx-auto flex w-full max-w-260 flex-col gap-6 lg:gap-8">
+        <header className="flex flex-wrap items-center gap-x-6 gap-y-4">
+          <div className="min-w-0 flex-1 basis-80">
+            <h1 className="text-3xl font-semibold tracking-tight text-foreground lg:text-4xl">
+              Cuentas y tarjetas
+            </h1>
+            <p className="mt-2 text-[17px] text-muted-foreground">
+              {isEmpty
+                ? 'Aquí verás cuánto tienes y cuánto debes.'
+                : totalsLine(totals, view.phase === 'loading')}
+            </p>
+          </div>
+          <Mascot
+            text={
+              isEmpty
+                ? 'Parte por la cuenta que más usas.'
+                : mascotLine(totals, view.nextBill, view.today, view.phase === 'loaded')
+            }
+          />
+        </header>
 
+        {setupStep && (
+          <SetupSteps
+            step={setupStep}
+            disabled={isSubmitting}
+            onAction={() => runSetupStep(setupStep)}
+            onSkip={() => goToSetupStep(nextSetupStep(setupStep))}
+            onExit={() => goToSetupStep(null)}
+          />
+        )}
+
+        {!archiveTarget && <StatusMessages success={successMessage} error={mutationError} />}
+
+        {isEmpty ? (
+          <ProductChoices onChoose={openAdd} />
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-3">
+              <ActionButton
+                primary
+                disabled={isSubmitting}
+                onClick={() => openAdd()}
+                className="h-12 px-6"
+              >
+                Agregar cuenta o tarjeta
+              </ActionButton>
+              {activeAccounts.length > 1 && (
+                <ActionButton
+                  disabled={isSubmitting}
+                  onClick={() => navigate('/finanzas?registrar=transferencia')}
+                  className="h-12 px-6"
+                >
+                  Mover plata entre cuentas
+                </ActionButton>
+              )}
+            </div>
+
+            {activeInstitutions.map((institution) => {
+              const bankAccounts = activeAccounts.filter(
+                (account) => account.institution_id === institution.id,
+              );
+              // Debit cards show on the account they use, not as another product.
+              const bankCards = cards.filter(
+                (card) =>
+                  card.institution_id === institution.id &&
+                  !bankAccounts.some((account) => account.id === card.linked_account_id),
+              );
+              const name = institution.alias || institution.name;
+              return (
+                <ProductGroup
+                  key={institution.id}
+                  name={name}
+                  logo={<BankLogo name={institution.name} className="h-10 w-10" />}
+                  onEdit={() => {
+                    resetTransientState();
+                    setOpenGroup(institution.id);
+                  }}
+                >
+                  {bankAccounts.map(renderAccount)}
+                  {bankCards.map(view.renderCard)}
+                  {bankAccounts.length + bankCards.length === 0 && view.phase === 'loaded' && (
+                    <li className="flex flex-wrap items-center justify-between gap-3 py-4 text-muted-foreground">
+                      Todavía no tiene cuentas ni tarjetas.
+                      <ActionButton onClick={() => openAdd('account', institution.id)}>
+                        Agregar una
+                      </ActionButton>
+                    </li>
+                  )}
+                </ProductGroup>
+              );
+            })}
+
+            {cashAccounts.length > 0 && (
+              <ProductGroup
+                name={cashGroupName(cashAccounts)}
+                logo={
+                  <span className="grid h-10 w-10 shrink-0 place-items-center text-primary dark:text-teal-300">
+                    <WalletIcon className="h-7 w-7" aria-hidden="true" />
+                  </span>
+                }
+                onEdit={() => {
+                  resetTransientState();
+                  setOpenGroup('cash');
+                }}
+              >
+                {cashAccounts.map(renderAccount)}
+              </ProductGroup>
+            )}
+            {cardsMessage}
+          </>
+        )}
+
+        {archivedAccounts.length + archivedInstitutions.length + archivedCards.length > 0 && (
+          <Archived>
+            {archivedInstitutions.map((institution) => (
+              <ArchivedRow
+                key={`bank-${institution.id}`}
+                name={institution.alias || institution.name}
+                detail="Banco"
+                restoring={restoringKey === `institution-${institution.id}`}
+                onRestore={() => void handleRestore('institution', institution.id)}
+              />
+            ))}
+            {archivedAccounts.map((account) => (
+              <ArchivedRow
+                key={`account-${account.id}`}
+                name={account.name}
+                detail={
+                  account.institution_id === null
+                    ? KIND_LABELS[account.kind]
+                    : `Cuenta de ${institutionById.get(account.institution_id)?.name ?? 'un banco'}`
+                }
+                restoring={restoringKey === `account-${account.id}`}
+                onRestore={() => void handleRestore('account', account.id)}
+              />
+            ))}
+            {archivedCards.map((card) => (
+              <ArchivedRow
+                key={`card-${card.id}`}
+                name={card.alias}
+                detail={`Tarjeta de ${institutionById.get(card.institution_id)?.name ?? 'un banco'}`}
+                restoring={view.restoringId === card.id}
+                onRestore={() => {
+                  resetTransientState();
+                  view.onRestore(card);
+                }}
+              />
+            ))}
+          </Archived>
+        )}
+
+        {adding && token && (
+          <AddProductDialog
+            token={token}
+            initialStep={adding.step}
+            initialInstitutionId={adding.institutionId}
+            institutions={institutions}
+            accounts={accounts}
+            cards={view.cards}
+            emptyCashAccount={emptyCashAccount}
+            onUnauthorized={logout}
+            onClose={closeAdd}
+            onSaved={(product) => void handleAdded(product)}
+          />
+        )}
+
+        {editing && (
+          <DialogShell
+            title={editing.name}
+            description="Corrige lo que cambió o archiva lo que ya no usas. Nada se borra."
+            onClose={() => setOpenGroup(null)}
+            wide
+          >
+            <ul className="divide-y">
+              {editing.accounts.map((account) => (
+                <EditRow
+                  key={`account-${account.id}`}
+                  name={account.name}
+                  onEdit={closeGroupAnd(() => openEditAccount(account))}
+                  onArchive={closeGroupAnd(() =>
+                    setArchiveTarget({ resource: 'account', id: account.id, name: account.name }),
+                  )}
+                />
+              ))}
+              {editing.cards.map((card) => (
+                <EditRow
+                  key={`card-${card.id}`}
+                  name={
+                    card.last_four ? `${card.alias} terminada en ${card.last_four}` : card.alias
+                  }
+                  onManage={
+                    card.type === 'debit' ? undefined : closeGroupAnd(() => view.onManage(card))
+                  }
+                  manageLabel={card.type === 'credit' ? 'Cupo y fechas' : 'Monedas'}
+                  onEdit={closeGroupAnd(() => view.onEdit(card))}
+                  onArchive={closeGroupAnd(() => view.onArchive(card))}
+                />
+              ))}
+            </ul>
+            {editing.institution && (
+              <div className="mt-4 flex flex-wrap gap-2 border-t pt-5">
+                <ActionButton
+                  onClick={closeGroupAnd(() => openEditInstitution(editing.institution!))}
+                >
+                  Cambiar nombre del banco
+                </ActionButton>
+                {editing.accounts.length + editing.cards.length === 0 && (
+                  <ActionButton
+                    onClick={closeGroupAnd(() =>
+                      setArchiveTarget({
+                        resource: 'institution',
+                        id: editing.institution!.id,
+                        name: editing.name,
+                      }),
+                    )}
+                  >
+                    Archivar banco
+                  </ActionButton>
+                )}
+              </div>
+            )}
+          </DialogShell>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
       {token && (
         <CardsPanel
           token={token}
           logout={logout}
           institutions={institutions}
           accounts={accounts}
-          createRequestId={cardCreateRequestId}
-          onDataChange={handleCardData}
+          refreshId={cardsRefreshId}
+          onNotice={showCardNotice}
+          onBalancesChange={refreshBalances}
           payCurrency={searchParams.get('pagar')}
           onPayRequestHandled={clearPayRequest}
-        />
+        >
+          {renderPage}
+        </CardsPanel>
       )}
 
       {accountForm.mode !== 'closed' && (
         <DialogShell
-          title={accountForm.mode === 'create' ? 'Agregar cuenta' : 'Editar cuenta'}
-          description="Indica dónde guardas tu dinero para ordenar tus movimientos."
+          title="Editar cuenta"
+          description="Los movimientos que ya anotaste no cambian."
           onClose={closeAccountForm}
           closeDisabled={accountForm.submitting}
           wide
@@ -778,7 +872,7 @@ export function BancosTarjetasPage() {
 
       {institutionForm.mode !== 'closed' && (
         <DialogShell
-          title={institutionForm.mode === 'create' ? 'Agregar banco' : 'Editar banco'}
+          title="Cambiar nombre del banco"
           description="Solo guardamos el nombre y un alias, nunca tus claves."
           onClose={closeInstitutionForm}
           closeDisabled={institutionForm.submitting}
@@ -793,42 +887,6 @@ export function BancosTarjetasPage() {
         </DialogShell>
       )}
 
-      {/* The bank list steps aside while its own edit or archive dialog is open. */}
-      {banksOpen && institutionForm.mode === 'closed' && !archiveTarget && (
-        <DialogShell
-          title="Administrar bancos"
-          description="Bancos y emisores donde tienes cuentas o tarjetas."
-          onClose={() => setBanksOpen(false)}
-          wide
-        >
-          <div className="flex flex-col gap-4">
-            <StatusMessages success={successMessage} error={mutationError} />
-            <InstitutionsPanel
-              institutions={activeInstitutions}
-              accounts={activeAccounts}
-              cards={activeCards}
-              onCreate={openCreateInstitution}
-              onEdit={openEditInstitution}
-              onArchive={(institution) => {
-                resetTransientState();
-                setArchiveTarget({
-                  resource: 'institution',
-                  id: institution.id,
-                  name: institution.name,
-                });
-              }}
-            />
-            {archivedInstitutions.length > 0 && (
-              <ArchivedInstitutions
-                institutions={archivedInstitutions}
-                restoringKey={restoringKey}
-                onRestore={(id) => void handleRestore('institution', id)}
-              />
-            )}
-          </div>
-        </DialogShell>
-      )}
-
       {archiveTarget && (
         <ArchiveConfirmation
           target={archiveTarget}
@@ -838,7 +896,139 @@ export function BancosTarjetasPage() {
           onConfirm={() => void confirmArchive()}
         />
       )}
+    </>
+  );
+}
+
+function cashGroupName(accounts: FinancialAccount[]): string {
+  const cash = accounts.some((account) => account.kind === 'cash');
+  const wallets = accounts.some((account) => account.kind !== 'cash');
+  return cash && wallets ? 'Efectivo y billeteras' : wallets ? 'Billeteras' : 'Efectivo';
+}
+
+function Mascot({ text }: { text: string | null }) {
+  return (
+    <div className="flex items-center gap-2">
+      {text && (
+        <p className="max-w-60 rounded-2xl rounded-br bg-straw px-4 py-3 font-semibold text-straw-foreground">
+          {text}
+        </p>
+      )}
+      <img src="/logo.webp" alt="" width={128} height={128} className="h-20 w-20 flex-none" />
     </div>
+  );
+}
+
+function ProductGroup({
+  name,
+  logo,
+  onEdit,
+  children,
+}: {
+  name: string;
+  logo: ReactNode;
+  onEdit: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={name} className="rounded-2xl bg-card px-5 pb-1 pt-4 sm:px-8 sm:pt-5">
+      <div className="flex items-center gap-3 pb-3">
+        {logo}
+        <h2 className="min-w-0 flex-1 truncate text-xl font-semibold text-card-foreground">
+          {name}
+        </h2>
+        <button
+          type="button"
+          onClick={onEdit}
+          aria-label={`Editar ${name}`}
+          className="-mr-3 h-11 rounded-lg px-3 text-[15px] font-semibold text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300"
+        >
+          Editar
+        </button>
+      </div>
+      <ul className="divide-y border-t">{children}</ul>
+    </section>
+  );
+}
+
+function AccountRow({
+  account,
+  position,
+  debitCards,
+  onRetry,
+}: {
+  account: FinancialAccount;
+  position: string | 'error' | undefined;
+  debitCards: FinancialCard[];
+  onRetry: () => void;
+}) {
+  const debitCard = debitCards[0];
+  const detail = debitCard
+    ? debitCards.length > 1
+      ? `Con ${debitCards.length} tarjetas de débito`
+      : `Con tarjeta de débito${debitCard.last_four ? ` terminada en ${debitCard.last_four}` : ''}`
+    : account.kind === 'savings' && !/ahorro/i.test(account.name)
+      ? KIND_LABELS.savings
+      : account.kind === 'digital_wallet' && !/billetera/i.test(account.name)
+        ? KIND_LABELS.digital_wallet
+        : null;
+  return (
+    <li className="flex flex-wrap items-center gap-x-5 gap-y-1 py-4">
+      <div className="min-w-0 flex-1 basis-40">
+        <p className="font-semibold text-foreground sm:text-[17px]">{account.name}</p>
+        {detail && <p className="mt-0.5 text-[15px] text-muted-foreground">{detail}</p>}
+      </div>
+      {position === undefined ? (
+        <p role="status" className="text-muted-foreground">
+          Sumando…
+        </p>
+      ) : position === 'error' ? (
+        <p className="text-muted-foreground">
+          No pudimos sumar tu saldo.{' '}
+          <button
+            type="button"
+            onClick={onRetry}
+            aria-label={`Reintentar saldo de ${account.name}`}
+            className="min-h-11 rounded font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300"
+          >
+            Reintentar
+          </button>
+        </p>
+      ) : (
+        <p className="whitespace-nowrap text-lg font-semibold tabular-nums text-foreground">
+          {formatMoney(position, account.currency)}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function EditRow({
+  name,
+  manageLabel,
+  onManage,
+  onEdit,
+  onArchive,
+}: {
+  name: string;
+  manageLabel?: string;
+  onManage?: () => void;
+  onEdit: () => void;
+  onArchive: () => void;
+}) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0">
+      <p className="min-w-0 flex-1 basis-40 font-semibold text-foreground">{name}</p>
+      <div className="flex flex-wrap gap-2">
+        {onManage && <ActionButton onClick={onManage}>{manageLabel}</ActionButton>}
+        <ActionButton onClick={onEdit} aria-label={`Editar ${name}`}>
+          Editar
+        </ActionButton>
+        <ActionButton onClick={onArchive} aria-label={`Archivar ${name}`}>
+          Archivar
+        </ActionButton>
+      </div>
+    </li>
   );
 }
 
@@ -846,7 +1036,7 @@ function LoadingState() {
   return (
     <Card className="flex min-h-56 items-center justify-center p-6">
       <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
-        Cargando instituciones, cuentas y tarjetas…
+        Cargando tus cuentas y tarjetas…
       </p>
     </Card>
   );
@@ -855,7 +1045,7 @@ function LoadingState() {
 function LoadError({ message, onRetry }: { message: string | null; onRetry: () => void }) {
   return (
     <Card className="p-5">
-      <h2 className="text-lg font-bold text-foreground">No pudimos cargar tus productos</h2>
+      <h2 className="text-xl font-semibold text-foreground">No pudimos cargar tus cuentas</h2>
       <p className="mt-1 text-sm text-muted-foreground" role="alert">
         {message}
       </p>
@@ -887,71 +1077,6 @@ function StatusMessages({ success, error }: { success: string | null; error: str
         </p>
       )}
     </>
-  );
-}
-
-function AddProductMenu({
-  disabled,
-  canCreateCard,
-  onCreateInstitution,
-  onCreateAccount,
-  onCreateCard,
-}: {
-  disabled: boolean;
-  canCreateCard: boolean;
-  onCreateInstitution: () => void;
-  onCreateAccount: () => void;
-  onCreateCard: () => void;
-}) {
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  function select(action: () => void) {
-    if (detailsRef.current) detailsRef.current.open = false;
-    action();
-  }
-  return (
-    <details
-      ref={detailsRef}
-      className="relative shrink-0"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && detailsRef.current) detailsRef.current.open = false;
-      }}
-    >
-      <summary
-        aria-haspopup="menu"
-        aria-disabled={disabled}
-        onClick={(event) => disabled && event.preventDefault()}
-        className="inline-flex h-10 cursor-pointer list-none items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-      >
-        <PlusIcon className="h-4 w-4" />
-        Agregar
-        <span aria-hidden="true">⌄</span>
-      </summary>
-      <div
-        role="menu"
-        className="absolute right-0 top-full z-50 mt-1.5 w-44 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
-      >
-        <MenuButton onClick={() => select(onCreateInstitution)}>Banco</MenuButton>
-        <MenuButton onClick={() => select(onCreateAccount)}>Cuenta</MenuButton>
-        <MenuButton
-          disabled={!canCreateCard}
-          title={!canCreateCard ? 'Agrega un banco antes de crear una tarjeta.' : undefined}
-          onClick={() => select(onCreateCard)}
-        >
-          Tarjeta
-        </MenuButton>
-      </div>
-    </details>
-  );
-}
-
-function MenuButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-      {...props}
-    />
   );
 }
 
@@ -1000,7 +1125,7 @@ function InstitutionForm({
         </Field>
         <FormActions
           submitting={form.submitting}
-          submitLabel={form.mode === 'create' ? 'Agregar' : 'Guardar cambios'}
+          submitLabel="Guardar cambios"
           onCancel={onCancel}
         />
       </form>
@@ -1090,7 +1215,7 @@ function AccountForm({
           </div>
         </fieldset>
         <Field
-          label={`Institución${institutionRequired ? '' : ' opcional'}`}
+          label={institutionRequired ? 'Banco' : 'Banco (opcional)'}
           htmlFor="account-institution"
           required={institutionRequired}
         >
@@ -1108,7 +1233,7 @@ function AccountForm({
             className="h-10 rounded-lg border bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             <option value="">
-              {institutionDisabled ? 'Efectivo no usa institución' : 'Sin institución'}
+              {institutionDisabled ? 'El efectivo no lleva banco' : 'Sin banco'}
             </option>
             {institutions.map((institution) => (
               <option key={institution.id} value={institution.id}>
@@ -1116,11 +1241,6 @@ function AccountForm({
               </option>
             ))}
           </select>
-          {!institutionDisabled && institutions.length === 0 && (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
-              Crea una institución para cuentas corrientes o de ahorro.
-            </p>
-          )}
         </Field>
         <Field label="Moneda" htmlFor="account-currency" required>
           <select
@@ -1200,7 +1320,7 @@ function AccountForm({
         )}
         <FormActions
           submitting={form.submitting}
-          submitLabel={form.mode === 'create' ? 'Crear cuenta' : 'Guardar cambios'}
+          submitLabel="Guardar cambios"
           onCancel={onCancel}
         />
       </form>
@@ -1257,323 +1377,14 @@ function FormActions({
   );
 }
 
-function AccountsSection({
-  accounts,
-  institutions,
-  positions,
-  onRetryPosition,
-  onCreate,
-  onEdit,
-  onArchive,
-}: {
-  accounts: FinancialAccount[];
-  institutions: Map<number, FinancialInstitution>;
-  positions: Record<number, string | 'error'>;
-  onRetryPosition: (accountId: number) => void;
-  onCreate: () => void;
-  onEdit: (account: FinancialAccount) => void;
-  onArchive: (account: FinancialAccount) => void;
-}) {
-  const currencies = CURRENCIES.filter((currency) =>
-    accounts.some((account) => account.currency === currency),
-  );
+function Archived({ children }: { children: ReactNode }) {
   return (
-    <section aria-labelledby="accounts-title" className="flex flex-col gap-3">
-      <h2 id="accounts-title" className="text-lg font-bold text-foreground">
-        Cuentas
-      </h2>
-      {accounts.length === 0 ? (
-        <EmptyState
-          title="Aún no tienes cuentas activas"
-          description="Agrega efectivo, una cuenta bancaria o una billetera digital."
-          action="Agregar cuenta"
-          onAction={onCreate}
-        />
-      ) : (
-        <>
-          <ul className="flex flex-wrap gap-x-8 gap-y-2" aria-label="Total por moneda">
-            {currencies.map((currency) => {
-              const values = accounts
-                .filter((account) => account.currency === currency)
-                .map((account) => positions[account.id]);
-              const total = values.includes('error')
-                ? 'No disponible'
-                : values.some((value) => value === undefined)
-                  ? 'Calculando…'
-                  : formatMoney(sumAmounts(values as string[]), currency);
-              return (
-                <li key={currency} className="text-sm text-muted-foreground">
-                  Tienes{' '}
-                  <span className="text-2xl font-bold tabular-nums text-foreground">{total}</span>{' '}
-                  {CURRENCY_NAMES[currency]}
-                </li>
-              );
-            })}
-          </ul>
-          <ul className="divide-y rounded-xl border border-border bg-card shadow-sm">
-            {accounts.map((account) => {
-              const institution =
-                account.institution_id === null
-                  ? null
-                  : (institutions.get(account.institution_id) ?? null);
-              const position = positions[account.id];
-              return (
-                <li key={account.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
-                  {institution ? (
-                    <BankLogo name={institution.name} alias={institution.alias} size="sm" />
-                  ) : (
-                    <ProductIcon kind={account.kind} />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-foreground">{account.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {KIND_LABELS[account.kind]}
-                      {institution ? `, ${institution.alias || institution.name}` : ''}
-                    </p>
-                  </div>
-                  <p className="shrink-0 text-right text-sm font-bold tabular-nums text-foreground">
-                    {position === undefined ? (
-                      <span className="font-normal text-muted-foreground">Calculando…</span>
-                    ) : position === 'error' ? (
-                      <span className="flex flex-col items-end font-normal text-muted-foreground">
-                        No disponible
-                        <button
-                          type="button"
-                          onClick={() => onRetryPosition(account.id)}
-                          aria-label={`Reintentar saldo de ${account.name}`}
-                          className="min-h-11 text-sm font-semibold text-primary hover:underline sm:min-h-0"
-                        >
-                          Reintentar
-                        </button>
-                      </span>
-                    ) : (
-                      formatMoney(position, account.currency)
-                    )}
-                  </p>
-                  <OverflowActions
-                    onEdit={() => onEdit(account)}
-                    onArchive={() => onArchive(account)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-    </section>
-  );
-}
-
-function InstitutionsPanel({
-  institutions,
-  accounts,
-  cards,
-  onCreate,
-  onEdit,
-  onArchive,
-}: {
-  institutions: FinancialInstitution[];
-  accounts: FinancialAccount[];
-  cards: FinancialCard[];
-  onCreate: () => void;
-  onEdit: (institution: FinancialInstitution) => void;
-  onArchive: (institution: FinancialInstitution) => void;
-}) {
-  return (
-    <section>
-      {institutions.length === 0 ? (
-        <EmptyState
-          title="Aún no tienes instituciones"
-          description="Agrégalas antes de crear cuentas corrientes o de ahorro."
-          action="Agregar banco"
-          onAction={onCreate}
-        />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {institutions.map((institution) => {
-            const count = accounts.filter((item) => item.institution_id === institution.id).length;
-            const cardCount = cards.filter((item) => item.institution_id === institution.id).length;
-            return (
-              <article
-                key={institution.id}
-                className="relative rounded-xl border border-border/80 bg-card focus-within:z-50"
-              >
-                <div className="relative flex items-start gap-3 p-4 pr-20">
-                  <BankLogo name={institution.name} alias={institution.alias} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <h4 className="truncate text-base font-bold text-foreground">
-                      {institution.alias || institution.name}
-                    </h4>
-                    {institution.alias && (
-                      <p className="truncate text-xs text-muted-foreground">{institution.name}</p>
-                    )}
-                    <p className="mt-2 text-xs font-semibold text-muted-foreground">
-                      {count} {count === 1 ? 'cuenta' : 'cuentas'} y {cardCount}{' '}
-                      {cardCount === 1 ? 'tarjeta' : 'tarjetas'}
-                    </p>
-                  </div>
-                </div>
-                <div className="absolute right-3 top-3 z-10 flex items-center gap-1">
-                  <InstitutionHelp institutionId={institution.id} />
-                  <OverflowActions
-                    onEdit={() => onEdit(institution)}
-                    onArchive={() => onArchive(institution)}
-                  />
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function OverflowActions({ onEdit, onArchive }: { onEdit: () => void; onArchive: () => void }) {
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  function select(action: () => void) {
-    if (detailsRef.current) detailsRef.current.open = false;
-    action();
-  }
-  return (
-    <details ref={detailsRef} className="relative">
-      <summary
-        aria-label="Más acciones"
-        aria-haspopup="menu"
-        className="grid h-8 w-8 cursor-pointer list-none place-items-center rounded-lg text-lg font-bold leading-none text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        ···
+    <details className="group rounded-2xl bg-card">
+      <summary className="flex h-14 cursor-pointer items-center rounded-2xl px-5 font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-8">
+        Lo que archivaste
+        <DisclosureIcon />
       </summary>
-      <div className="absolute right-0 top-full z-50 mt-1 w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg">
-        <MenuButton onClick={() => select(onEdit)}>Editar</MenuButton>
-        <MenuButton
-          className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => select(onArchive)}
-        >
-          Archivar
-        </MenuButton>
-      </div>
-    </details>
-  );
-}
-
-function InstitutionHelp({ institutionId }: { institutionId: number }) {
-  return (
-    <ContextHelp
-      id={`institution-help-${institutionId}`}
-      label="¿Qué es una institución?"
-      description="Es el banco o emisor que agrupa tus cuentas. Solo guardamos su nombre y alias; nunca credenciales bancarias."
-    />
-  );
-}
-
-function ContextHelp({
-  id,
-  label,
-  description,
-}: {
-  id: string;
-  label: string;
-  description: string;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <span
-      className="relative z-40 inline-flex"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        type="button"
-        aria-label={label}
-        aria-controls={id}
-        aria-expanded={open}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onClick={() => setOpen(true)}
-        className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-muted-foreground/40 text-[10px] font-bold normal-case leading-none text-muted-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        ?
-      </button>
-      <span
-        id={id}
-        role="tooltip"
-        className={`pointer-events-none absolute bottom-full left-1/2 z-[100] mb-2 w-64 -translate-x-1/2 rounded-lg border bg-popover px-3 py-2 text-left text-xs font-normal normal-case leading-relaxed tracking-normal text-popover-foreground shadow-xl transition-all ${
-          open ? 'visible translate-y-0 opacity-100' : 'invisible translate-y-1 opacity-0'
-        }`}
-      >
-        {description}
-      </span>
-    </span>
-  );
-}
-
-function ArchivedAccounts({
-  accounts,
-  institutions,
-  restoringKey,
-  onRestore,
-}: {
-  accounts: FinancialAccount[];
-  institutions: Map<number, FinancialInstitution>;
-  restoringKey: string | null;
-  onRestore: (id: number) => void;
-}) {
-  return (
-    <ArchivedSection title="Cuentas archivadas">
-      {accounts.map((account) => {
-        const institution =
-          account.institution_id === null ? null : institutions.get(account.institution_id);
-        return (
-          <ArchivedRow
-            key={account.id}
-            name={account.name}
-            detail={`${KIND_LABELS[account.kind]}, ${institution?.name || 'sin banco'}`}
-            restoring={restoringKey === `account-${account.id}`}
-            onRestore={() => onRestore(account.id)}
-          />
-        );
-      })}
-    </ArchivedSection>
-  );
-}
-
-function ArchivedInstitutions({
-  institutions,
-  restoringKey,
-  onRestore,
-}: {
-  institutions: FinancialInstitution[];
-  restoringKey: string | null;
-  onRestore: (id: number) => void;
-}) {
-  return (
-    <ArchivedSection title="Bancos y emisores archivados">
-      {institutions.map((institution) => (
-        <ArchivedRow
-          key={institution.id}
-          name={institution.name}
-          detail={institution.alias || 'Sin alias'}
-          restoring={restoringKey === `institution-${institution.id}`}
-          onRestore={() => onRestore(institution.id)}
-        />
-      ))}
-    </ArchivedSection>
-  );
-}
-
-function ArchivedSection({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <details className="rounded-xl border border-border bg-card">
-      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-muted-foreground sm:px-6">
-        {title}
-      </summary>
-      <div className="flex flex-col gap-2 border-t p-4 sm:px-6">
-        <p className="text-xs text-muted-foreground">
-          Inactivos, pero conservan identidad y referencias históricas.
-        </p>
-        {children}
-      </div>
+      <ul className="divide-y border-t px-5 sm:px-8">{children}</ul>
     </details>
   );
 }
@@ -1590,15 +1401,15 @@ function ArchivedRow({
   onRestore: () => void;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-dashed p-3">
+    <li className="flex items-center gap-3 py-3">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-bold text-muted-foreground line-through">{name}</p>
-        <p className="text-xs text-muted-foreground">{detail}</p>
+        <p className="truncate font-semibold text-foreground">{name}</p>
+        <p className="text-sm text-muted-foreground">{detail}</p>
       </div>
-      <ActionButton disabled={restoring} onClick={onRestore} className="h-8 px-3 text-xs">
+      <ActionButton disabled={restoring} onClick={onRestore} aria-label={`Restaurar ${name}`}>
         {restoring ? 'Restaurando…' : 'Restaurar'}
       </ActionButton>
-    </div>
+    </li>
   );
 }
 
@@ -1618,7 +1429,7 @@ function ArchiveConfirmation({
   return (
     <DialogShell
       title={`¿Archivar ${target.name}?`}
-      description="Dejará de estar disponible para nuevas operaciones, pero conservará su identidad e historial. Podrás restaurarlo después."
+      description="No podrás usarlo en movimientos nuevos. Su historial se conserva y puedes restaurarlo cuando quieras."
       onClose={onCancel}
       closeDisabled={submitting}
     >
@@ -1644,69 +1455,6 @@ function ArchiveConfirmation({
         </button>
       </div>
     </DialogShell>
-  );
-}
-
-function EmptyState({
-  title,
-  description,
-  action,
-  onAction,
-}: {
-  title: string;
-  description: string;
-  action: string;
-  onAction: () => void;
-}) {
-  return (
-    <div className="mt-4 rounded-lg border border-dashed p-8 text-center">
-      <h4 className="text-sm font-bold text-foreground">{title}</h4>
-      <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
-      <ActionButton primary onClick={onAction} className="mt-4">
-        {action}
-      </ActionButton>
-    </div>
-  );
-}
-
-function BankLogo({
-  name,
-  alias,
-  size = 'md',
-}: {
-  name: string;
-  alias?: string | null;
-  size?: 'sm' | 'md';
-}) {
-  const brand = detectBankBrand(name, alias ?? '');
-  const logo = BANK_LOGOS[brand];
-  const [failedLogoSrc, setFailedLogoSrc] = useState<string | null>(null);
-  const sizeClass = size === 'sm' ? 'h-9 w-14 rounded-lg' : 'h-14 w-20 rounded-xl';
-  if (logo && failedLogoSrc !== logo.src) {
-    return (
-      <span
-        className={`${sizeClass} flex shrink-0 items-center justify-center border border-slate-200 bg-white p-1.5 shadow-sm`}
-      >
-        <img
-          src={logo.src}
-          alt={logo.alt}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => setFailedLogoSrc(logo.src)}
-          className="max-h-full max-w-full object-contain"
-        />
-      </span>
-    );
-  }
-  return (
-    <span
-      role="img"
-      aria-label={`Identificador de ${name}`}
-      className={`${sizeClass} flex shrink-0 items-center justify-center bg-slate-800 font-black text-white`}
-    >
-      {institutionInitials(name)}
-    </span>
   );
 }
 
@@ -1758,14 +1506,6 @@ function LayersIcon(props: IconProps) {
   );
 }
 
-function PlusIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" {...props}>
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
-
 function ActionButton({
   primary = false,
   className = '',
@@ -1774,10 +1514,10 @@ function ActionButton({
   return (
     <button
       type="button"
-      className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${
+      className={`inline-flex h-11 items-center justify-center gap-2 rounded-[10px] px-4 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${
         primary
-          ? 'bg-primary font-bold text-primary-foreground hover:bg-primary/90'
-          : 'border text-foreground hover:bg-muted'
+          ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+          : 'border border-input bg-card text-foreground hover:bg-muted'
       } ${className}`}
       {...props}
     />

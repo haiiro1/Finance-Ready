@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type {
   CardBillingCycle,
   CardCurrencyBook,
@@ -8,7 +9,6 @@ import type {
   FinancialCardType,
   FinancialInstitution,
 } from '@finance-ready/shared-types';
-import { Card } from '@finance-ready/ui-kit';
 import { DialogShell } from '../shell/DialogShell';
 import {
   canonicalMoney,
@@ -25,13 +25,13 @@ import {
   loadBookReading,
   percentOf,
   subtractAmounts,
+  sumAmounts,
   type BookReading,
 } from './cardReadings';
 import { useFinancialToday } from '../settings/financialToday';
 import {
   archiveCard,
   archiveCurrencyBook,
-  createCard,
   createCurrencyBook,
   listAllBillingCycles,
   listAllCards,
@@ -49,15 +49,45 @@ type Props = {
   logout: () => void;
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
-  createRequestId?: number;
-  onDataChange?: (cards: FinancialCard[], booksByCard: Record<number, CardCurrencyBook[]>) => void;
-  /** Currency from the Dashboard due link (?pagar=CLP). */
+  /** Raise it to load the cards again after adding one outside this panel. */
+  refreshId?: number;
+  /** Result of an action on a card, or null to clear it; the page shows one message at a time. */
+  onNotice: (notice: { text: string; error: boolean } | null) => void;
+  /** A payment moved the balance of an account. */
+  onBalancesChange?: () => void;
+  /** Currency from the Inicio due link (?pagar=CLP). */
   payCurrency?: string | null;
   onPayRequestHandled?: () => void;
+  /** Lays the cards out: the page groups them under the bank that issued each one. */
+  children: (view: CardsView) => ReactNode;
+};
+
+export type NextBill = {
+  card: FinancialCard;
+  currency: CurrencyCode;
+  dueOn: string;
+  pending: string;
+};
+
+/** What the page needs to place cards beside accounts; the panel keeps the data and the dialogs. */
+export type CardsView = {
+  phase: 'loading' | 'loaded' | 'error';
+  cards: FinancialCard[];
+  today: string;
+  /** Total owed per currency; null while it loads or when a reading failed. */
+  owed: Partial<Record<CurrencyCode, string | null>>;
+  nextBill: NextBill | null;
+  restoringId: number | null;
+  renderCard: (card: FinancialCard) => ReactNode;
+  onRetry: () => void;
+  onEdit: (card: FinancialCard) => void;
+  onManage: (card: FinancialCard) => void;
+  onArchive: (card: FinancialCard) => void;
+  onRestore: (card: FinancialCard) => void;
 };
 
 type CardFormState = {
-  mode: 'closed' | 'create' | 'edit';
+  mode: 'closed' | 'edit';
   id: number | null;
   alias: string;
   type: FinancialCardType;
@@ -204,10 +234,12 @@ export function CardsPanel({
   logout,
   institutions,
   accounts,
-  createRequestId = 0,
-  onDataChange,
+  refreshId = 0,
+  onNotice,
+  onBalancesChange,
   payCurrency = null,
   onPayRequestHandled,
+  children,
 }: Props) {
   const today = useFinancialToday(token);
   const [phase, setPhase] = useState<'loading' | 'loaded' | 'error'>('loading');
@@ -228,11 +260,7 @@ export function CardsPanel({
     card: FinancialCard;
     book: CardCurrencyBook;
   } | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const aliasRef = useRef<HTMLInputElement>(null);
-  const handledCreateRequestId = useRef(0);
-  const creditSectionRef = useRef<HTMLElement>(null);
 
   const activeInstitutions = useMemo(
     () => institutions.filter((item) => item.archived_at === null),
@@ -248,7 +276,6 @@ export function CardsPanel({
   );
   const accountById = useMemo(() => new Map(accounts.map((item) => [item.id, item])), [accounts]);
   const activeCards = cards.filter((item) => item.archived_at === null);
-  const archivedCards = cards.filter((item) => item.archived_at !== null);
 
   const reload = useCallback(
     async (showLoading = true) => {
@@ -265,17 +292,14 @@ export function CardsPanel({
         const nextBooks = Object.fromEntries(entries);
         setCards(nextCards);
         setBooksByCard(nextBooks);
-        onDataChange?.(nextCards, nextBooks);
-        setError(null);
         setPhase('loaded');
       } catch (caught) {
         const apiError = caught as CardsApiError;
         if (apiError.status === 401) return logout();
-        setError(apiMessage(apiError));
         setPhase('error');
       }
     },
-    [token, logout, onDataChange],
+    [token, logout],
   );
 
   useEffect(() => {
@@ -296,8 +320,6 @@ export function CardsPanel({
         const nextBooks = Object.fromEntries(entries);
         setCards(nextCards);
         setBooksByCard(nextBooks);
-        onDataChange?.(nextCards, nextBooks);
-        setError(null);
         setPhase('loaded');
       })
       .catch((caught: CardsApiError) => {
@@ -306,13 +328,12 @@ export function CardsPanel({
           logout();
           return;
         }
-        setError(apiMessage(caught));
         setPhase('error');
       });
     return () => {
       cancelled = true;
     };
-  }, [token, logout, onDataChange]);
+  }, [token, logout, refreshId]);
 
   // Every reload replaces booksByCard, so debt and billed amounts refresh after each mutation.
   useEffect(() => {
@@ -355,7 +376,7 @@ export function CardsPanel({
   };
 
   // Dashboard due link: the summary groups by currency, so a single billed card opens its payment
-  // and anything else points at the credit cards section.
+  // and anything else points at the first card to pay.
   const payRequest = (() => {
     if (!payCurrency || phase !== 'loaded') return null;
     const books = activeCards
@@ -379,8 +400,10 @@ export function CardsPanel({
   })();
   useEffect(() => {
     if (payRequest !== 'section') return;
-    creditSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    creditSectionRef.current?.focus({ preventScroll: true });
+    const target = document.querySelector<HTMLElement>('[data-billed]');
+    const row = target ?? document.querySelector<HTMLElement>('[data-credit-card]');
+    row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row?.focus({ preventScroll: true });
     onPayRequestHandled?.();
   }, [payRequest, onPayRequestHandled]);
   const activePay = payTarget ?? (payRequest === 'section' ? null : payRequest);
@@ -393,40 +416,14 @@ export function CardsPanel({
     if (cardForm.mode !== 'closed') aliasRef.current?.focus();
   }, [cardForm.mode]);
 
-  useEffect(() => {
-    if (createRequestId === 0 || createRequestId === handledCreateRequestId.current) return;
-    handledCreateRequestId.current = createRequestId;
-    setSuccess(null);
-    setError(null);
-    setBookForm(EMPTY_BOOK_FORM);
-    setCycleForm(EMPTY_CYCLE_FORM);
-    setCardForm({
-      ...EMPTY_CARD_FORM,
-      mode: 'create',
-      institutionId: activeInstitutions[0] ? String(activeInstitutions[0].id) : '',
-    });
-  }, [createRequestId, activeInstitutions]);
-
-  function clearMessages() {
-    setSuccess(null);
-    setError(null);
-  }
+  const clearMessages = () => onNotice(null);
+  const setSuccess = (text: string) => onNotice({ text, error: false });
+  const setError = (text: string) => onNotice({ text, error: true });
 
   function toggleManagement(cardId: number | null) {
     setBookForm(EMPTY_BOOK_FORM);
     setCycleForm(EMPTY_CYCLE_FORM);
     setManagedCardId((current) => (cardId !== null && current !== cardId ? cardId : null));
-  }
-
-  function openCreate() {
-    clearMessages();
-    setBookForm(EMPTY_BOOK_FORM);
-    setCycleForm(EMPTY_CYCLE_FORM);
-    setCardForm({
-      ...EMPTY_CARD_FORM,
-      mode: 'create',
-      institutionId: activeInstitutions[0] ? String(activeInstitutions[0].id) : '',
-    });
   }
 
   function openEdit(card: FinancialCard) {
@@ -474,9 +471,6 @@ export function CardsPanel({
     if (expirationMonth !== null && (expirationMonth < 1 || expirationMonth > 12)) {
       formError = 'El mes debe estar entre 1 y 12.';
     }
-    // A new credit card is saved with its first credit limit so it can show debt right away.
-    const withFirstBook = cardForm.mode === 'create' && cardForm.type === 'credit';
-    if (!formError && withFirstBook) formError = creditBookError(bookForm);
     if (formError) {
       setCardForm((current) => ({ ...current, error: formError }));
       return;
@@ -494,34 +488,9 @@ export function CardsPanel({
     };
     setCardForm((current) => ({ ...current, submitting: true, error: null }));
     try {
-      if (cardForm.mode === 'create') {
-        const created = await createCard(token, payload);
-        setSuccess('Tarjeta creada correctamente.');
-        if (withFirstBook) {
-          try {
-            await createCurrencyBook(token, created.id, {
-              currency: bookForm.currency,
-              ...creditBookPayload(bookForm),
-            });
-            setBookForm(EMPTY_BOOK_FORM);
-            setSuccess('Tarjeta y cupo creados correctamente.');
-          } catch (caught) {
-            const bookError = caught as CardsApiError;
-            if (bookError.status === 401) return logout();
-            // The card exists; keep the typed limit and finish it from the management dialog.
-            setBookForm((current) => ({
-              ...current,
-              cardId: created.id,
-              submitting: false,
-              error: `La tarjeta se creó, pero el cupo no: ${apiMessage(bookError)}`,
-            }));
-            setManagedCardId(created.id);
-            setSuccess('Tarjeta creada. Falta configurar su cupo.');
-          }
-        }
-      } else if (cardForm.id !== null) {
+      if (cardForm.id !== null) {
         await updateCard(token, cardForm.id, payload);
-        setSuccess('Tarjeta actualizada correctamente.');
+        setSuccess('Tarjeta actualizada.');
       }
       setCardForm(EMPTY_CARD_FORM);
       await reload(false);
@@ -672,21 +641,34 @@ export function CardsPanel({
     }
   }
 
-  if (phase === 'loading') {
-    return <PanelMessage text="Cargando tarjetas y periodos de facturación…" />;
+  const readingsOf = (card: FinancialCard) =>
+    (booksByCard[card.id] ?? [])
+      .filter((book) => book.archived_at === null && book.book_type === 'credit')
+      .map((book) => ({ card, book, reading: readings[book.id] }));
+  const debts = activeCards.filter((card) => card.type === 'credit').flatMap(readingsOf);
+  const owed: CardsView['owed'] = {};
+  for (const currency of CURRENCIES) {
+    const values = debts.filter(({ book }) => book.currency === currency);
+    if (values.length === 0) continue;
+    owed[currency] = values.some(({ reading }) => reading === undefined || reading === 'error')
+      ? null
+      : sumAmounts(values.map(({ reading }) => (reading as BookReading).obligation));
   }
-  if (phase === 'error') {
-    return (
-      <PanelMessage text={error ?? 'No pudimos cargar las tarjetas.'} error>
-        <SmallButton primary onClick={() => void reload()}>
-          Reintentar
-        </SmallButton>
-      </PanelMessage>
-    );
-  }
-
-  const creditCards = activeCards.filter((item) => item.type === 'credit');
-  const otherCards = activeCards.filter((item) => item.type !== 'credit');
+  const nextBill =
+    debts
+      .flatMap(({ card, book, reading }): NextBill[] =>
+        reading && reading !== 'error' && reading.billed
+          ? [
+              {
+                card,
+                currency: book.currency,
+                dueOn: reading.billed.cycle.due_on,
+                pending: reading.billed.pending,
+              },
+            ]
+          : [],
+      )
+      .sort((left, right) => left.dueOn.localeCompare(right.dueOn))[0] ?? null;
   const managedCard = activeCards.find((item) => item.id === managedCardId) ?? null;
   const institutionLabel = (card: FinancialCard) => {
     const institution = institutionById.get(card.institution_id);
@@ -746,156 +728,63 @@ export function CardsPanel({
       })()
     : [];
 
-  return (
-    <div className="flex flex-col gap-8">
-      {(success || error) && (
-        <p
-          role={error ? 'alert' : 'status'}
-          className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
-            error
-              ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
-          }`}
-        >
-          {error ?? success}
-        </p>
-      )}
-
-      {activeCards.length === 0 ? (
-        <section
-          aria-labelledby="cards-empty-title"
-          className="rounded-xl border border-dashed p-8 text-center"
-        >
-          <h2 id="cards-empty-title" className="text-base font-bold text-foreground">
-            Aún no tienes tarjetas
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Registra débito, crédito o prepago sin ingresar datos sensibles.
-          </p>
-          {activeInstitutions.length > 0 ? (
-            <SmallButton primary onClick={openCreate} className="mt-4 h-10 px-4 text-sm">
-              Agregar tarjeta
-            </SmallButton>
-          ) : (
-            <p className="mt-3 text-xs text-muted-foreground">
-              Primero agrega el banco o emisor de la tarjeta.
-            </p>
-          )}
-        </section>
+  const view: CardsView = {
+    phase,
+    cards,
+    today,
+    owed,
+    nextBill,
+    restoringId,
+    renderCard: (card) =>
+      card.type === 'credit' ? (
+        <CreditCardRow
+          key={card.id}
+          card={card}
+          books={booksByCard[card.id] ?? []}
+          readings={readings}
+          today={today}
+          onManage={() => toggleManagement(card.id)}
+          onPay={(book) => setPayTarget({ card, book })}
+          onRetry={(book) => retryReading(card, book)}
+        />
       ) : (
-        <>
-          {creditCards.length > 0 && (
-            <section
-              ref={creditSectionRef}
-              tabIndex={-1}
-              aria-labelledby="credit-cards-title"
-              className="flex scroll-mt-4 flex-col gap-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-4 focus:ring-offset-background"
-            >
-              <h2 id="credit-cards-title" className="text-lg font-bold text-foreground">
-                Tarjetas de crédito
-              </h2>
-              {creditCards.map((card) => (
-                <CreditCardRow
-                  key={card.id}
-                  card={card}
-                  issuer={institutionLabel(card)}
-                  books={booksByCard[card.id] ?? []}
-                  readings={readings}
-                  today={today}
-                  onManage={() => toggleManagement(card.id)}
-                  onPay={(book) => setPayTarget({ card, book })}
-                  onRetry={(book) => retryReading(card, book)}
-                />
-              ))}
-            </section>
-          )}
-          {otherCards.length > 0 && (
-            <section aria-labelledby="other-cards-title" className="flex flex-col gap-3">
-              <h2 id="other-cards-title" className="text-lg font-bold text-foreground">
-                Débito y prepago
-              </h2>
-              <ul className="divide-y rounded-xl border border-border bg-card shadow-sm">
-                {otherCards.map((card) => {
-                  const linked = card.linked_account_id
-                    ? accountById.get(card.linked_account_id)
-                    : null;
-                  const currencies = (booksByCard[card.id] ?? [])
-                    .filter((book) => book.archived_at === null)
-                    .map((book) => book.currency)
-                    .join(' y ');
-                  const detail =
-                    card.type === 'debit'
-                      ? `Descuenta de ${linked?.name ?? 'una cuenta no disponible'}`
-                      : currencies
-                        ? `Prepago en ${currencies}`
-                        : 'Prepago sin moneda configurada';
-                  return (
-                    <li key={card.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-foreground">
-                          {card.alias}
-                          {card.last_four ? ` •••• ${card.last_four}` : ''}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {TYPE_LABELS[card.type]}, {institutionLabel(card)}. {detail}
-                        </p>
-                      </div>
-                      {card.type === 'prepaid' && (
-                        <SmallButton onClick={() => toggleManagement(card.id)} className="h-9">
-                          Administrar
-                        </SmallButton>
-                      )}
-                      <CardActionMenu
-                        onEdit={() => openEdit(card)}
-                        onArchive={() => setArchiveTarget(card)}
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-        </>
-      )}
+        <OtherCardRow
+          key={card.id}
+          card={card}
+          books={booksByCard[card.id] ?? []}
+          linkedAccount={
+            card.linked_account_id ? (accountById.get(card.linked_account_id) ?? null) : null
+          }
+        />
+      ),
+    onRetry: () => void reload(),
+    onEdit: openEdit,
+    onManage: (card) => {
+      clearMessages();
+      setManagedCardId(null);
+      toggleManagement(card.id);
+    },
+    onArchive: (card) => {
+      clearMessages();
+      setArchiveTarget(card);
+    },
+    onRestore: (card) => {
+      setRestoringId(card.id);
+      void mutate(
+        `restore-${card.id}`,
+        () => restoreCard(token, card.id),
+        'Tarjeta restaurada.',
+      ).finally(() => setRestoringId(null));
+    },
+  };
 
-      {archivedCards.length > 0 && (
-        <details className="rounded-xl border border-border bg-card">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-muted-foreground sm:px-6">
-            Tarjetas archivadas ({archivedCards.length})
-          </summary>
-          <ul className="divide-y border-t">
-            {archivedCards.map((card) => (
-              <li key={card.id} className="flex items-center gap-3 px-4 py-3 sm:px-6">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-muted-foreground">
-                    {card.alias}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {TYPE_LABELS[card.type]}. Conserva su configuración e historial.
-                  </p>
-                </div>
-                <SmallButton
-                  disabled={restoringId === card.id}
-                  onClick={() => {
-                    setRestoringId(card.id);
-                    void mutate(
-                      `restore-${card.id}`,
-                      () => restoreCard(token, card.id),
-                      'Tarjeta restaurada.',
-                    ).finally(() => setRestoringId(null));
-                  }}
-                >
-                  {restoringId === card.id ? 'Restaurando…' : 'Restaurar'}
-                </SmallButton>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+  return (
+    <>
+      {children(view)}
 
       {cardForm.mode !== 'closed' && (
         <DialogShell
-          title={cardForm.mode === 'create' ? 'Agregar tarjeta' : 'Editar tarjeta'}
+          title="Editar tarjeta"
           description="No pedimos el número completo, el código de seguridad ni claves."
           onClose={() => setCardForm(EMPTY_CARD_FORM)}
           closeDisabled={cardForm.submitting}
@@ -905,8 +794,6 @@ export function CardsPanel({
             institutions={activeInstitutions}
             accounts={activeAccounts}
             aliasRef={aliasRef}
-            bookForm={bookForm}
-            onChangeBook={setBookForm}
             onChange={setCardForm}
             onCancel={() => setCardForm(EMPTY_CARD_FORM)}
             onSubmit={submitCard}
@@ -971,10 +858,11 @@ export function CardsPanel({
             setExpandedBooks(new Set());
             setSuccess(message);
             void reload(false);
+            onBalancesChange?.();
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -983,8 +871,6 @@ function CardForm({
   institutions,
   accounts,
   aliasRef,
-  bookForm,
-  onChangeBook,
   onChange,
   onCancel,
   onSubmit,
@@ -993,8 +879,6 @@ function CardForm({
   institutions: FinancialInstitution[];
   accounts: FinancialAccount[];
   aliasRef: React.RefObject<HTMLInputElement | null>;
-  bookForm: BookFormState;
-  onChangeBook: React.Dispatch<React.SetStateAction<BookFormState>>;
   onChange: React.Dispatch<React.SetStateAction<CardFormState>>;
   onCancel: () => void;
   onSubmit: (event: React.FormEvent) => void;
@@ -1087,7 +971,7 @@ function CardForm({
             <option value="">Selecciona una cuenta</option>
             {eligibleAccounts.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name} · {item.currency}
+                {item.name} ({item.currency})
               </option>
             ))}
           </select>
@@ -1180,21 +1064,6 @@ function CardForm({
           placeholder="2030"
         />
       </FormField>
-      {form.mode === 'create' && form.type === 'credit' && (
-        <fieldset className="grid gap-4 rounded-lg border border-border p-4 md:col-span-2 md:grid-cols-2">
-          <legend className="px-1 text-sm font-bold text-foreground">Primer cupo</legend>
-          <BookFields
-            idPrefix="first-book"
-            cardType="credit"
-            form={bookForm}
-            disabled={form.submitting}
-            onChange={onChangeBook}
-          />
-          <p className="text-xs text-muted-foreground md:col-span-2">
-            Si usas la tarjeta en otra moneda, agrégala después desde Administrar.
-          </p>
-        </fieldset>
-      )}
       {form.error && (
         <p role="alert" className="text-xs font-semibold text-destructive md:col-span-2">
           {form.error}
@@ -1240,9 +1109,40 @@ type CardItemProps = {
   onPayBook: (book: CardCurrencyBook) => void;
 };
 
+/** "Visa terminada en 4242"; the digits only when the user gave them. */
+function cardLabel(card: FinancialCard): string {
+  return card.last_four ? `${card.alias} terminada en ${card.last_four}` : card.alias;
+}
+
+function OtherCardRow({
+  card,
+  books,
+  linkedAccount,
+}: {
+  card: FinancialCard;
+  books: CardCurrencyBook[];
+  linkedAccount: FinancialAccount | null;
+}) {
+  const currencies = books
+    .filter((book) => book.archived_at === null)
+    .map((book) => CURRENCY_NAMES[book.currency].toLowerCase())
+    .join(' y ');
+  return (
+    <li className="py-4">
+      <p className="font-semibold text-foreground sm:text-[17px]">{cardLabel(card)}</p>
+      <p className="mt-0.5 text-[15px] text-muted-foreground">
+        {card.type === 'debit'
+          ? `Saca la plata de ${linkedAccount?.name ?? 'una cuenta que ya no está'}`
+          : currencies
+            ? `Prepago ${currencies}`
+            : 'Prepago, falta elegir su moneda en Editar'}
+      </p>
+    </li>
+  );
+}
+
 function CreditCardRow({
   card,
-  issuer,
   books,
   readings,
   today,
@@ -1251,7 +1151,6 @@ function CreditCardRow({
   onRetry,
 }: {
   card: FinancialCard;
-  issuer: string;
   books: CardCurrencyBook[];
   readings: Record<number, BookReading | 'error'>;
   today: string;
@@ -1262,162 +1161,152 @@ function CreditCardRow({
   const creditBooks = books.filter(
     (book) => book.archived_at === null && book.book_type === 'credit',
   );
+  const billed = creditBooks.some((book) => {
+    const reading = readings[book.id];
+    return reading !== undefined && reading !== 'error' && reading.billed !== null;
+  });
   return (
-    <article className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
-      <header className="flex items-start gap-3">
-        <span className="flex h-9 min-w-14 items-center justify-center rounded-md bg-slate-900 px-2 text-white">
-          <CardBrandMark network={card.network} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-base font-bold text-foreground">
-            {card.alias}
-            {card.last_four ? ` •••• ${card.last_four}` : ''}
-          </h3>
-          <p className="truncate text-xs text-muted-foreground">Crédito, {issuer}</p>
-        </div>
-        <SmallButton onClick={onManage} className="h-9">
-          Administrar
-        </SmallButton>
-      </header>
+    <li
+      data-credit-card=""
+      data-billed={billed ? '' : undefined}
+      tabIndex={-1}
+      className="flex flex-col gap-5 rounded-lg py-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-card"
+    >
       {creditBooks.length === 0 ? (
-        <p className="mt-4 text-sm text-muted-foreground">
-          Sin cupo configurado.{' '}
-          <button
-            type="button"
-            onClick={onManage}
-            className="font-semibold text-primary underline-offset-2 hover:underline"
-          >
-            Configúralo para ver tu deuda
-          </button>
-        </p>
-      ) : (
-        <div className="mt-4 flex flex-col gap-5">
-          {creditBooks.map((book) => (
-            <BookSummary
-              key={book.id}
-              book={book}
-              reading={readings[book.id]}
-              showCurrency={creditBooks.length > 1}
-              today={today}
-              onPay={() => onPay(book)}
-              onRetry={() => onRetry(book)}
-            />
-          ))}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="min-w-0 flex-1 basis-48">
+            <p className="font-semibold text-foreground sm:text-[17px]">{cardLabel(card)}</p>
+            <p className="mt-0.5 text-[15px] text-muted-foreground">
+              Falta su cupo para saber cuánto debes
+            </p>
+          </div>
+          <SmallButton onClick={onManage} className="h-11 px-4 text-[15px]">
+            Poner cupo
+          </SmallButton>
         </div>
+      ) : (
+        creditBooks.map((book) => (
+          <BookSummary
+            key={book.id}
+            title={
+              creditBooks.length > 1
+                ? `${cardLabel(card)}, ${CURRENCY_NAMES[book.currency].toLowerCase()}`
+                : cardLabel(card)
+            }
+            book={book}
+            reading={readings[book.id]}
+            today={today}
+            onPay={() => onPay(book)}
+            onRetry={() => onRetry(book)}
+          />
+        ))
       )}
-    </article>
+    </li>
   );
 }
 
 function BookSummary({
+  title,
   book,
   reading,
-  showCurrency,
   today,
   onPay,
   onRetry,
 }: {
+  title: string;
   book: CardCurrencyBook;
   reading: BookReading | 'error' | undefined;
-  showCurrency: boolean;
   today: string;
   onPay: () => void;
   onRetry: () => void;
 }) {
   const currency = book.currency;
   const limit = book.credit_limit ?? '0';
-  if (reading === undefined) {
+  if (reading === undefined || reading === 'error') {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Cargando deuda en {currency}…
-      </p>
-    );
-  }
-  if (reading === 'error') {
-    return (
-      <p className="text-sm text-muted-foreground">
-        No pudimos cargar la deuda en {currency}.{' '}
-        <button
-          type="button"
-          onClick={onRetry}
-          className="min-h-11 font-semibold text-primary hover:underline sm:min-h-0"
-        >
-          Reintentar
-        </button>
-      </p>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <p className="min-w-0 flex-1 basis-48 font-semibold text-foreground sm:text-[17px]">
+          {title}
+        </p>
+        {reading === undefined ? (
+          <p role="status" className="text-muted-foreground">
+            Sumando lo que debes…
+          </p>
+        ) : (
+          <p className="text-muted-foreground">
+            No pudimos sumar lo que debes.{' '}
+            <button
+              type="button"
+              onClick={onRetry}
+              className="min-h-11 rounded font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300"
+            >
+              Reintentar
+            </button>
+          </p>
+        )}
+      </div>
     );
   }
   const used = reading.obligation;
   const available = subtractAmounts(limit, used);
+  const overLimit = available.startsWith('-');
   const openCycle = reading.cycles.find((cycle) => cycle.status === 'open');
-  const overdue = reading.billed !== null && reading.billed.cycle.due_on < today;
+  const billed = reading.billed;
+  const overdue = billed !== null && billed.cycle.due_on < today;
+  // The bill can be smaller than the debt: later purchases wait for the next one.
+  const billedPart =
+    billed && isPositiveAmount(subtractAmounts(used, billed.pending))
+      ? `${formatMoney(billed.pending, currency)} `
+      : '';
+  const when = billed
+    ? overdue
+      ? billedPart
+        ? `${billedPart}vencieron el ${formatShortDate(billed.cycle.due_on)}`
+        : `Venció el ${formatShortDate(billed.cycle.due_on)}`
+      : billedPart
+        ? `${billedPart}se pagan el ${formatShortDate(billed.cycle.due_on)}`
+        : `Se paga el ${formatShortDate(billed.cycle.due_on)}`
+    : openCycle
+      ? `Nada por pagar todavía. Cierra el ${formatShortDate(openCycle.closing_on)}`
+      : 'Nada por pagar todavía';
   return (
-    <section aria-label={`Deuda en ${currency}`} className="flex flex-col gap-3">
-      {showCurrency && (
-        <p className="text-xs font-semibold text-muted-foreground">{CURRENCY_NAMES[currency]}</p>
-      )}
-      <div>
-        <p className="text-sm text-foreground">
-          Debes <span className="font-bold tabular-nums">{formatMoney(used, currency)}</span> de un
-          cupo de <span className="tabular-nums">{formatMoney(limit, currency)}</span>
-        </p>
-        <div
-          className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
-          role="meter"
-          aria-label="Cupo usado"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percentOf(used, limit)}
-        >
-          <div
-            className="h-full rounded-full bg-amber-500"
-            style={{ width: `${percentOf(used, limit)}%` }}
-          />
-        </div>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Disponible{' '}
-          <span className="font-semibold tabular-nums text-foreground">
-            {formatMoney(available, currency)}
-          </span>
-        </p>
-      </div>
-      {reading.billed ? (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 ${
-            overdue
-              ? 'border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/30'
-              : 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30'
-          }`}
-        >
+    <section aria-label={title} className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div className="min-w-0 flex-1 basis-48">
+          <p className="font-semibold text-foreground sm:text-[17px]">{title}</p>
           <p
-            className={`text-sm ${overdue ? 'text-rose-800 dark:text-rose-300' : 'text-amber-900 dark:text-amber-200'}`}
+            className={`mt-0.5 text-[15px] ${overdue ? 'font-semibold text-rose-700 dark:text-rose-300' : 'text-muted-foreground'}`}
           >
-            Facturado{' '}
-            <span className="font-bold tabular-nums">
-              {formatMoney(reading.billed.pending, currency)}
-            </span>
-            .{' '}
-            {overdue
-              ? `Venció el ${formatShortDate(reading.billed.cycle.due_on)}.`
-              : `Paga hasta el ${formatShortDate(reading.billed.cycle.due_on)}.`}
+            {when}
           </p>
-          <SmallButton primary onClick={onPay} className="h-9">
-            Pagar
+        </div>
+        <p className="whitespace-nowrap text-lg font-semibold tabular-nums text-foreground">
+          {isPositiveAmount(used) ? `Debes ${formatMoney(used, currency)}` : 'No debes nada'}
+        </p>
+        {(billed || isPositiveAmount(used)) && (
+          <SmallButton onClick={onPay} className="h-11 px-4 text-[15px]">
+            {billed ? 'Pagar' : 'Pagar antes'}
           </SmallButton>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>
-            Sin pagos pendientes.
-            {openCycle ? ` Se factura el ${formatShortDate(openCycle.closing_on)}.` : ''}
-          </span>
-          {isPositiveAmount(used) && (
-            <SmallButton onClick={onPay} className="h-8">
-              Adelantar pago
-            </SmallButton>
-          )}
-        </div>
-      )}
+        )}
+      </div>
+      <div
+        className="h-2 overflow-hidden rounded-full bg-muted"
+        role="meter"
+        aria-label="Cupo usado"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percentOf(used, limit)}
+      >
+        <div
+          className={`h-full rounded-full ${overLimit ? 'bg-rose-600' : 'bg-primary'}`}
+          style={{ width: `${percentOf(used, limit)}%` }}
+        />
+      </div>
+      <p className="text-[15px] text-muted-foreground">
+        {overLimit
+          ? `Te pasaste ${formatMoney(available.slice(1), currency)} de un cupo de ${formatMoney(limit, currency)}`
+          : `Te quedan ${formatMoney(available, currency)} de un cupo de ${formatMoney(limit, currency)}`}
+      </p>
     </section>
   );
 }
@@ -1931,28 +1820,6 @@ function FormField({
   );
 }
 
-function PanelMessage({
-  text,
-  error = false,
-  children,
-}: {
-  text: string;
-  error?: boolean;
-  children?: React.ReactNode;
-}) {
-  return (
-    <Card className="flex min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
-      <p
-        role={error ? 'alert' : 'status'}
-        className={`text-sm ${error ? 'text-destructive' : 'text-muted-foreground'}`}
-      >
-        {text}
-      </p>
-      {children}
-    </Card>
-  );
-}
-
 function SmallButton({
   primary = false,
   danger = false,
@@ -1963,52 +1830,12 @@ function SmallButton({
     ? 'border-primary bg-primary text-primary-foreground hover:bg-primary/90'
     : danger
       ? 'border-rose-300 bg-transparent text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60'
-      : 'border-border bg-background text-foreground hover:bg-muted';
+      : 'border-input bg-card text-foreground hover:bg-muted';
   return (
     <button
-      className={`inline-flex h-8 items-center justify-center rounded-lg border px-3 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${tone} ${className}`}
+      className={`inline-flex h-8 items-center justify-center rounded-[10px] border px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${tone} ${className}`}
       {...props}
     />
-  );
-}
-
-function CardActionMenu({ onEdit, onArchive }: { onEdit: () => void; onArchive: () => void }) {
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  function select(action: () => void) {
-    if (detailsRef.current) detailsRef.current.open = false;
-    action();
-  }
-  return (
-    <details ref={detailsRef} className="relative">
-      <summary
-        aria-label="Más acciones"
-        aria-haspopup="menu"
-        className="grid h-8 w-8 cursor-pointer list-none place-items-center rounded-lg text-lg font-bold leading-none text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        ···
-      </summary>
-      <div
-        role="menu"
-        className="absolute bottom-full right-0 z-50 mb-1 w-36 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
-      >
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => select(onEdit)}
-          className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Editar
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => select(onArchive)}
-          className="block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Archivar
-        </button>
-      </div>
-    </details>
   );
 }
 

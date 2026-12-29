@@ -1,46 +1,23 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import type { ReactNode, SVGProps } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeSwitcher } from '../ThemeSwitcher';
 import { avatarSrc, completeOnboarding } from '../auth/authApi';
 import { useAuth } from '../auth/useAuth';
-import { LogoChip } from '../auth/AuthLayout';
 import { OnboardingGuide } from '../onboarding/OnboardingGuide';
 
 type NavItem = { label: string; path: string; icon: (props: SVGProps<SVGSVGElement>) => ReactNode };
-type NavGroup = { label: string; items: NavItem[] };
 
 const COLLAPSED_KEY = 'finance-ready.sidebar-collapsed';
 
-const navGroups: NavGroup[] = [
-  {
-    label: 'General',
-    items: [
-      { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
-      { label: 'Finanzas', path: '/finanzas', icon: WalletIcon },
-    ],
-  },
-  {
-    label: 'Cuentas',
-    items: [{ label: 'Bancos y tarjetas', path: '/bancos-tarjetas', icon: CardIcon }],
-  },
-  {
-    label: 'Compromisos',
-    items: [
-      { label: 'Prestamos y deudas', path: '/prestamos-deudas', icon: LoanIcon },
-      { label: 'Suscripciones', path: '/suscripciones', icon: RepeatIcon },
-    ],
-  },
-  {
-    label: 'Analisis',
-    items: [
-      { label: 'Reportes', path: '/reportes', icon: ChartIcon },
-      { label: 'Configuracion', path: '/configuracion', icon: SettingsIcon },
-    ],
-  },
+const navItems: NavItem[] = [
+  { label: 'Inicio', path: '/dashboard', icon: HomeIcon },
+  { label: 'Movimientos', path: '/finanzas', icon: SwapIcon },
+  { label: 'Cuentas y tarjetas', path: '/bancos-tarjetas', icon: CardIcon },
+  { label: 'Deudas y préstamos', path: '/prestamos-deudas', icon: LoanIcon },
+  { label: 'Suscripciones', path: '/suscripciones', icon: RepeatIcon },
+  { label: 'Reportes', path: '/reportes', icon: ChartIcon },
 ];
-
-const navSections = navGroups.flatMap((group) => group.items);
 
 /** Shows the first-login guide until the user finishes or skips it, and saves that. */
 function FirstLoginGuide() {
@@ -58,7 +35,7 @@ function FirstLoginGuide() {
   const finish = useCallback(
     (startSetup: boolean) => {
       complete();
-      if (startSetup) navigate('/bancos-tarjetas?configurar=banco');
+      if (startSetup) navigate('/bancos-tarjetas?configurar=cuenta');
     },
     [complete, navigate],
   );
@@ -66,23 +43,28 @@ function FirstLoginGuide() {
   if (!user || user.onboarding_completed !== false || dismissed) return null;
   const firstName = (user.full_name ?? '').trim().split(/\s+/)[0] ?? '';
   return (
-    <OnboardingGuide
-      userName={firstName}
-      sections={navSections}
-      onSkip={complete}
-      onFinish={finish}
-    />
+    <OnboardingGuide userName={firstName} sections={navItems} onSkip={complete} onFinish={finish} />
   );
 }
 
-function UserMenu() {
+/** Account block at the foot of the menu: settings, theme and sign out open upwards from it. */
+function UserMenu({
+  collapsed = false,
+  onNavigate,
+}: {
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const displayName = user?.full_name ?? user?.email?.split('@')[0] ?? '';
+  const displayName = user?.full_name?.trim() || (user?.email?.split('@')[0] ?? '');
+  const shortName = displayName.split(/\s+/)[0] ?? '';
   const initial = displayName[0]?.toUpperCase() ?? '?';
+  const avatar = avatarSrc(user);
 
   useEffect(() => {
     if (!open) return;
@@ -101,8 +83,9 @@ function UserMenu() {
   }, [open]);
 
   function goToConfig() {
-    navigate('/configuracion');
     setOpen(false);
+    onNavigate?.();
+    navigate('/configuracion');
   }
 
   function handleLogout() {
@@ -111,61 +94,50 @@ function UserMenu() {
     navigate('/login', { replace: true });
   }
 
+  const itemClass =
+    'flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
   return (
-    <div ref={containerRef} className="relative">
-      {/* Dropdown — opens downward, right-aligned */}
+    <div ref={containerRef} className="relative flex-none">
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-xl border bg-card shadow-lg">
-          <div className="p-1">
-            <button
-              type="button"
-              onClick={goToConfig}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-foreground transition-colors hover:bg-muted"
-            >
-              <SettingsIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              Configuracion de cuenta
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <LogOutIcon className="h-4 w-4 shrink-0" />
-              Cerrar sesion
-            </button>
-          </div>
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-56 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg">
+          <button type="button" onClick={goToConfig} className={itemClass}>
+            <SettingsIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            Configuración
+          </button>
+          <ThemeSwitcher className={itemClass} />
+          <button type="button" onClick={handleLogout} className={itemClass}>
+            <LogOutIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            Cerrar sesión
+          </button>
         </div>
       )}
-
-      {/* Trigger — chip visual igual al anterior, ahora clickable */}
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        aria-haspopup="menu"
-        title={user?.email}
-        className="flex items-center gap-2 rounded-full border bg-card px-2.5 py-1.5 transition-colors hover:bg-muted"
+        aria-label={collapsed ? `${shortName}, configuración y salir` : undefined}
+        title={collapsed ? 'Configuración y salir' : undefined}
+        className={`flex w-full items-center gap-3 rounded-lg py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          collapsed ? 'justify-center' : 'px-2'
+        } ${pathname.startsWith('/configuracion') ? 'bg-accent dark:bg-teal-950/40' : ''}`}
       >
-        {avatarSrc(user) ? (
-          <img
-            src={avatarSrc(user)!}
-            alt=""
-            className="h-6 w-6 flex-none rounded-full object-cover"
-          />
+        {avatar ? (
+          <img src={avatar} alt="" className="h-10 w-10 flex-none rounded-full object-cover" />
         ) : (
           <span
-            className="grid h-6 w-6 flex-none place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
+            className="grid h-10 w-10 flex-none place-items-center rounded-full bg-straw font-semibold text-straw-foreground"
             aria-hidden="true"
           >
             {initial}
           </span>
         )}
-        <span className="hidden max-w-27.5 truncate text-xs font-medium text-card-foreground sm:block">
-          {displayName}
-        </span>
-        <ChevronDownIcon
-          className={`hidden h-3 w-3 shrink-0 text-muted-foreground transition-transform sm:block ${open ? 'rotate-180' : ''}`}
-        />
+        {!collapsed && (
+          <span className="min-w-0 leading-snug">
+            <span className="block truncate font-semibold text-card-foreground">{shortName}</span>
+            <span className="block text-sm text-muted-foreground">Configuración y salir</span>
+          </span>
+        )}
       </button>
     </div>
   );
@@ -182,84 +154,71 @@ function SidebarContent({
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
 }) {
+  const iconButton =
+    'grid h-9 w-9 flex-none place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
   return (
-    <>
-      {/* Brand */}
+    <div className={`flex min-h-0 flex-1 flex-col gap-6 py-6 ${collapsed ? 'px-2' : 'px-4'}`}>
       <div
-        className={`flex h-16 flex-none items-center gap-3 border-b ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}
+        className={`flex flex-none items-center ${collapsed ? 'justify-center' : 'justify-between gap-2 pl-2'}`}
       >
-        {!collapsed && (
-          <div className="flex items-center gap-3">
-            <LogoChip />
-            <div className="leading-tight">
-              <strong className="block text-sm font-bold text-card-foreground">
-                Finance Ready
-              </strong>
-              <span className="block text-xs text-muted-foreground">Finanzas personales</span>
-            </div>
-          </div>
-        )}
+        {!collapsed && <Brand />}
         {onToggleCollapsed && (
           <button
             type="button"
             onClick={onToggleCollapsed}
             aria-label={collapsed ? 'Expandir menú' : 'Contraer menú'}
             title={collapsed ? 'Expandir menú' : 'Contraer menú'}
-            className="grid h-8 w-8 flex-none place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className={iconButton}
           >
             <ChevronsIcon collapsed={collapsed} className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
         {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            aria-label="Cerrar menu"
-          >
-            <XIcon className="h-4 w-4" />
+          <button type="button" onClick={onClose} className={iconButton} aria-label="Cerrar menú">
+            <XIcon className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
       </div>
 
-      {/* Nav */}
       <nav
-        className={`flex-1 overflow-y-auto py-4 ${collapsed ? 'px-2' : 'px-3'}`}
-        aria-label="Navegacion principal"
+        className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
+        aria-label="Navegación principal"
       >
-        {navGroups.map((group, index) => (
-          <div key={group.label} className="mb-3">
-            {collapsed ? (
-              index > 0 && <hr className="mx-2 mb-3 border-border" aria-hidden="true" />
-            ) : (
-              <p className="mb-1 px-3 text-[11px] font-extrabold uppercase tracking-[.08em] text-muted-foreground/60">
-                {group.label}
-              </p>
-            )}
-            {group.items.map((item) => (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                onClick={onNavClick}
-                title={collapsed ? item.label : undefined}
-                className={({ isActive }) =>
-                  [
-                    'flex items-center gap-3 rounded-lg py-2.5 text-sm font-semibold no-underline transition-colors',
-                    collapsed ? 'justify-center px-0' : 'px-3',
-                    isActive
-                      ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                  ].join(' ')
-                }
-              >
-                <item.icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                <span className={collapsed ? 'sr-only' : undefined}>{item.label}</span>
-              </NavLink>
-            ))}
-          </div>
+        {navItems.map((item) => (
+          <NavLink
+            key={item.path}
+            to={item.path}
+            onClick={onNavClick}
+            title={collapsed ? item.label : undefined}
+            className={({ isActive }) =>
+              [
+                'flex h-11 flex-none items-center gap-3 rounded-lg no-underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                collapsed ? 'justify-center' : 'px-3',
+                isActive
+                  ? 'bg-accent font-semibold text-accent-foreground dark:bg-teal-950/40 dark:text-teal-300'
+                  : 'font-medium text-card-foreground hover:bg-muted',
+              ].join(' ')
+            }
+          >
+            <item.icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className={collapsed ? 'sr-only' : undefined}>{item.label}</span>
+          </NavLink>
         ))}
       </nav>
-    </>
+
+      <UserMenu collapsed={collapsed} onNavigate={onNavClick} />
+    </div>
+  );
+}
+
+function Brand() {
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <img src="/logo.webp" alt="" width={128} height={128} className="h-10 w-10 flex-none" />
+      <strong className="truncate font-display text-lg font-semibold text-card-foreground">
+        Finance Ready
+      </strong>
+    </span>
   );
 }
 
@@ -299,14 +258,13 @@ export function ShellLayout() {
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
-      {/* ── Desktop sidebar — sticky flex item ── */}
+      {/* Not a scroll container, so the account menu can open over the page when collapsed. */}
       <aside
-        className={`sticky top-0 hidden h-screen flex-none flex-col overflow-y-auto border-r bg-card transition-[width] duration-200 motion-reduce:transition-none lg:flex ${collapsed ? 'w-16' : 'w-67'}`}
+        className={`sticky top-0 z-30 hidden h-screen flex-none flex-col bg-card transition-[width] duration-200 motion-reduce:transition-none lg:flex ${collapsed ? 'w-16' : 'w-64'}`}
       >
         <SidebarContent collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
       </aside>
 
-      {/* ── Mobile overlay + drawer ── */}
       {mobileOpen && (
         <>
           <div
@@ -314,64 +272,27 @@ export function ShellLayout() {
             aria-hidden="true"
             onClick={closeMobile}
           />
-          <aside className="fixed inset-y-0 left-0 z-50 flex w-67 flex-col border-r bg-card lg:hidden">
+          <aside className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-card lg:hidden">
             <SidebarContent onClose={closeMobile} onNavClick={closeMobile} />
           </aside>
         </>
       )}
 
-      {/* ── Main ── */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Header */}
-        <header className="sticky top-0 z-40 flex h-16 flex-none items-center gap-3 border-b bg-card px-4 lg:px-6">
-          {/* Hamburger — mobile only */}
+        <header className="sticky top-0 z-30 flex h-14 flex-none items-center gap-2 border-b bg-card px-3 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="grid h-9 w-9 flex-none place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
-            aria-label="Abrir menu de navegacion"
+            className="grid h-11 w-11 flex-none place-items-center rounded-lg text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Abrir menú"
             aria-expanded={mobileOpen}
           >
-            <MenuIcon className="h-5 w-5" />
+            <MenuIcon className="h-6 w-6" aria-hidden="true" />
           </button>
-
-          {/* Search */}
-          <label className="relative max-w-135 flex-1">
-            <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground">
-              <SearchIcon className="h-4 w-4" />
-            </span>
-            <input
-              type="search"
-              disabled
-              title="Busqueda no disponible aun"
-              aria-label="Buscar movimientos, bancos, deudas (no disponible aun)"
-              placeholder="Buscar movimientos, bancos, deudas..."
-              className="h-9 w-full rounded-lg border bg-transparent pl-9 pr-3 text-sm text-muted-foreground placeholder:text-muted-foreground/60 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none"
-            />
-          </label>
-
-          <div className="ml-auto flex items-center gap-2">
-            {/* Notifications */}
-            <button
-              type="button"
-              disabled
-              title="Notificaciones no disponibles aun"
-              aria-label="Notificaciones (no disponible aun)"
-              className="grid h-9 w-9 place-items-center rounded-md border text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <BellIcon className="h-4 w-4" />
-            </button>
-
-            {/* Theme switcher */}
-            <ThemeSwitcher compact />
-
-            {/* User menu */}
-            <UserMenu />
-          </div>
+          <Brand />
         </header>
 
-        {/* Content */}
-        <main className="min-w-0 flex-1 p-5 lg:p-8">
+        <main className="min-w-0 flex-1 p-5 lg:px-10 lg:py-10">
           <div className="mx-auto max-w-310">
             <Suspense fallback={<div className="h-40" aria-busy="true" />}>
               <Outlet />
@@ -422,40 +343,6 @@ function XIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-function SearchIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.35-4.35" />
-    </svg>
-  );
-}
-
-function BellIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-    </svg>
-  );
-}
-
 function SettingsIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg
@@ -491,22 +378,6 @@ function LogOutIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-function ChevronDownIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  );
-}
-
 function NavSvg({ children, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg
@@ -523,22 +394,20 @@ function NavSvg({ children, ...props }: SVGProps<SVGSVGElement>) {
   );
 }
 
-function DashboardIcon(props: SVGProps<SVGSVGElement>) {
+function HomeIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <NavSvg {...props}>
-      <rect width="7" height="9" x="3" y="3" rx="1" />
-      <rect width="7" height="5" x="14" y="3" rx="1" />
-      <rect width="7" height="9" x="14" y="12" rx="1" />
-      <rect width="7" height="5" x="3" y="16" rx="1" />
+      <path d="m3 11 9-8 9 8" />
+      <path d="M5 10v10h14V10" />
     </NavSvg>
   );
 }
 
-function WalletIcon(props: SVGProps<SVGSVGElement>) {
+function SwapIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <NavSvg {...props}>
-      <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
-      <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+      <path d="M7 4v14m0 0-3-3m3 3 3-3" />
+      <path d="M17 20V6m0 0-3 3m3-3 3 3" />
     </NavSvg>
   );
 }

@@ -79,7 +79,7 @@ export function VerifyEmailPage() {
 
         {success ? (
           <div>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Email verificado</h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.02em]">Email verificado</h2>
             <div className="mb-6 rounded-[10px] bg-emerald-50 p-3 text-sm font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
               <p className="m-0">Tu email fue verificado exitosamente. Ya puedes iniciar sesion.</p>
             </div>
@@ -92,7 +92,7 @@ export function VerifyEmailPage() {
           </div>
         ) : (
           <form onSubmit={handleSubmit}>
-            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.04em]">Verificar email</h2>
+            <h2 className="m-0 mb-2 text-[25px] font-bold tracking-[-0.02em]">Verificar email</h2>
             <p className="m-0 mb-6 leading-relaxed text-muted-foreground">
               Ingresa el codigo de 6 digitos que enviamos a tu correo.
             </p>

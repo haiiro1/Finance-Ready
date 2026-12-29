@@ -233,7 +233,8 @@ export function SuscripcionesPage() {
         <div>
           <h2 className="text-2xl font-bold text-foreground">Suscripciones</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Lo que pagas cada semana, mes o año. Un cobro llega a Finanzas solo cuando lo registras.
+            Lo que pagas cada semana, mes o año. Un cobro llega a Movimientos solo cuando lo
+            registras.
           </p>
         </div>
         {/* Fixed at the bottom on mobile, like Finanzas, so adding stays one tap away. */}
@@ -1387,14 +1388,14 @@ function PayRenewalDialog({
   return (
     <DialogShell
       title={`Registrar pago de ${subscription.name}`}
-      description={`Cobro del ${formatDate(dueOn, true)}. Quedará como gasto en Finanzas.`}
+      description={`Cobro del ${formatDate(dueOn, true)}. Quedará como gasto en Movimientos.`}
       onClose={onClose}
       closeDisabled={submitting}
     >
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         <fieldset>
           <legend className="mb-2 text-xs font-semibold text-foreground">
-            ¿Ya está en Finanzas?
+            ¿Ya está en Movimientos?
           </legend>
           <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/60 p-1">
             <button

@@ -1,21 +1,15 @@
 /**
- * Guided setup after the welcome guide: bank, account, credit card and first movement, in
- * that order. It lives in the URL (`/bancos-tarjetas?configurar=<step>`) so a reload keeps it.
+ * Guided setup after the welcome guide: account, card and first movement, in that order.
+ * It lives in the URL (`/bancos-tarjetas?configurar=<step>`) so a reload keeps it.
  */
-export type SetupStep = 'banco' | 'cuenta' | 'tarjeta' | 'movimiento';
+export type SetupStep = 'cuenta' | 'tarjeta' | 'movimiento';
 
 export const SETUP_STEPS: { value: SetupStep; label: string; title: string; hint: string }[] = [
-  {
-    value: 'banco',
-    label: 'Banco',
-    title: 'Agrega tu banco',
-    hint: 'El banco o emisor donde tienes tus productos. Solo pedimos el nombre.',
-  },
   {
     value: 'cuenta',
     label: 'Cuenta',
     title: 'Agrega una cuenta',
-    hint: 'Cuenta corriente, vista o ahorro, con el saldo que tiene hoy.',
+    hint: 'Eliges tu banco y escribes cuánto tiene hoy.',
   },
   {
     value: 'tarjeta',
@@ -27,7 +21,7 @@ export const SETUP_STEPS: { value: SetupStep; label: string; title: string; hint
     value: 'movimiento',
     label: 'Movimiento',
     title: 'Registra tu primer movimiento',
-    hint: 'Un ingreso o un gasto reciente. Con eso el dashboard empieza a mostrar tus números.',
+    hint: 'Un ingreso o un gasto reciente. Con eso el inicio empieza a mostrar tus números.',
   },
 ];
 
