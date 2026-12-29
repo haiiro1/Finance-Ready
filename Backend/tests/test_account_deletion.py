@@ -157,6 +157,74 @@ def test_deletion_is_disabled_by_default_on_server(client, session, monkeypatch)
     assert user.is_active
 
 
+def suspend_request(user, days, action="SUSPENDER"):
+    return {
+        "current_password": PASSWORD,
+        "confirmation": f"{action} {user.email}",
+        "suspend_days": days,
+    }
+
+
+@pytest.mark.parametrize("days", [30, 90, 180])
+def test_suspension_uses_the_chosen_term_and_can_be_reactivated(client, session, days):
+    user = make_user(session)
+    assert days in client.get(f"{AUTH}/account-deletion").json()["suspension_days"]
+    response = client.post(
+        f"{AUTH}/account-deletion",
+        headers=headers_for(user, session),
+        json=suspend_request(user, days),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["grace_period_days"] == days
+    session.refresh(user)
+    assert user.deletion_scheduled_for - user.deletion_requested_at == timedelta(days=days)
+
+    credentials = {"email": user.email, "password": PASSWORD}
+    blocked = client.post(f"{AUTH}/login", json=credentials)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "account_pending_deletion"
+    back = client.post(f"{AUTH}/login", json={**credentials, "reactivate_account": True})
+    assert back.status_code == 200
+    session.refresh(user)
+    assert user.is_active and user.deletion_scheduled_for is None
+
+
+def test_suspended_account_is_purged_only_after_its_term(session, monkeypatch):
+    user = make_user(session)
+    user_id = user.id
+    request = AccountDeletionRequest(**suspend_request(user, 90))
+    deadline = service.request_account_deletion(request, user, session).deletion_scheduled_for
+
+    def purge_at(moment):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment
+
+        monkeypatch.setattr(account_deletion, "datetime", Clock)
+        return account_deletion.purge_expired_accounts(session)
+
+    assert purge_at(deadline - timedelta(seconds=1)) == (0, 0)
+    assert purge_at(deadline) == (1, 0)
+    assert session.get(User, user_id) is None
+
+
+@pytest.mark.parametrize(
+    "days,action,expected",
+    [(7, "SUSPENDER", 422), (0, "SUSPENDER", 422), (30, "ELIMINAR", 400)],
+)
+def test_invalid_suspension_keeps_the_account_open(client, session, days, action, expected):
+    user = make_user(session)
+    response = client.post(
+        f"{AUTH}/account-deletion",
+        headers=headers_for(user, session),
+        json=suspend_request(user, days, action),
+    )
+    assert response.status_code == expected
+    session.refresh(user)
+    assert user.is_active and user.deletion_scheduled_for is None
+
+
 def test_duplicate_close_preserves_original_deadline(session):
     user = make_user(session)
     first = service.request_account_deletion(close_request(user), user, session)

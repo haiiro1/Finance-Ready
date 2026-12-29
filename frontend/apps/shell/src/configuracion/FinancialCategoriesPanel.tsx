@@ -511,7 +511,9 @@ function CategoryForm({
   const title = isCreate ? 'Nueva categoría' : 'Editar categoría';
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Escape') onCancel();
+    if (e.key !== 'Escape') return;
+    e.stopPropagation(); // the dialog around the panel also closes on Escape
+    onCancel();
   }
 
   return (
@@ -661,7 +663,9 @@ function DeleteConfirmation({
   }, []);
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Escape' && !submitting) onCancel();
+    if (e.key !== 'Escape') return;
+    e.stopPropagation(); // the dialog around the panel also closes on Escape
+    if (!submitting) onCancel();
   }
 
   return (

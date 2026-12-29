@@ -1,10 +1,13 @@
 import unicodedata
 from datetime import datetime
+from typing import Literal
 
 from pydantic import ConfigDict, EmailStr, field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
 FULL_NAME_MAX_LENGTH = 120
+
+SuspensionDays = Literal[30, 90, 180]
 
 
 def _normalize_full_name(value: object) -> str | None:
@@ -88,6 +91,8 @@ class AccountDeletionRequest(SQLModel):
 
     current_password: str = Field(min_length=1)
     confirmation: str = Field(min_length=1, max_length=400)
+    # Term before the purge when suspending; without it the standard grace period applies.
+    suspend_days: SuspensionDays | None = None
 
 
 class AccountDeletionResponse(SQLModel):
@@ -101,6 +106,7 @@ class AccountDeletionResponse(SQLModel):
 class AccountDeletionPolicyResponse(SQLModel):
     enabled: bool
     grace_period_days: int
+    suspension_days: list[int]
 
 
 class AuthResponse(SQLModel):
