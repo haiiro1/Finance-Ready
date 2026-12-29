@@ -1,0 +1,65 @@
+import type { CurrencyCode, LoanObligation } from '@finance-ready/shared-types';
+import { formatShortDate, isPositiveAmount, sumAmounts } from '../cards/cardReadings';
+import { formatMoney } from '../transactions/money';
+
+export type Money = { amount: string; currency: CurrencyCode };
+
+const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
+
+/** "$ 560.400 y US$ 20", one total per currency; empty when there is nothing. */
+export function moneyTotal(items: Money[]): string {
+  return CURRENCIES.flatMap((currency) => {
+    const total = sumAmounts(
+      items.filter((item) => item.currency === currency).map((item) => item.amount),
+    );
+    return isPositiveAmount(total) ? [formatMoney(total, currency)] : [];
+  }).join(' y ');
+}
+
+/** "Debes $ 560.400 y te deben $ 45.000." */
+export function totalsLine(owed: string, lent: string): string {
+  if (owed && lent) return `Debes ${owed} y te deben ${lent}.`;
+  if (owed) return `Debes ${owed}.`;
+  if (lent) return `No debes nada y te deben ${lent}.`;
+  return 'No debes nada y nadie te debe.';
+}
+
+/** "Pagaste 3 de 12 cuotas de $ 41.600"; null when it is paid at once or has no dates. */
+export function installmentLine(loan: LoanObligation): string | null {
+  if (loan.status !== 'active' || loan.first_due_on === null || loan.installment_count < 2) {
+    return null;
+  }
+  const next = loan.next_installment;
+  // A partly paid installment only knows what is left of it, not its full amount.
+  const each =
+    next && next.status !== 'partially_paid'
+      ? ` de ${formatMoney(next.remaining_amount, loan.currency)}`
+      : '';
+  return `${loan.direction === 'borrowed' ? 'Pagaste' : 'Te pagó'} ${loan.paid_installment_count} de ${loan.installment_count} cuotas${each}`;
+}
+
+/** What the raccoon says: something overdue, what is due within a week, or who owes you. */
+export function debtMascotLine(
+  owed: { name: string; dueOn: string | null }[],
+  lent: { person: string; money: Money }[],
+  today: string,
+): string | null {
+  const next = owed
+    .filter((item) => item.dueOn !== null)
+    .sort((left, right) => left.dueOn!.localeCompare(right.dueOn!))[0];
+  if (next && next.dueOn! < today) {
+    return `${next.name} venció el ${formatShortDate(next.dueOn!)}.`;
+  }
+  const inAWeek = new Date(`${today}T12:00:00Z`);
+  inAWeek.setUTCDate(inAWeek.getUTCDate() + 7);
+  if (next && next.dueOn! <= inAWeek.toISOString().slice(0, 10)) {
+    return next.dueOn === today
+      ? `Hoy toca pagar ${next.name}.`
+      : `El ${formatShortDate(next.dueOn!)} toca pagar ${next.name}.`;
+  }
+  if (lent[0]) {
+    const { person, money } = lent[0];
+    return `${person} todavía te debe ${formatMoney(money.amount, money.currency)}.`;
+  }
+  return owed.length ? null : 'Qué rico no deberle a nadie.';
+}

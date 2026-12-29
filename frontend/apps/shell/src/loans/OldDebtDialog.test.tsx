@@ -38,13 +38,14 @@ const open = async () =>
       <OldDebtDialog
         token="token"
         today="2026-12-28"
-        initialDirection="borrowed"
+        draftKey="1:debt"
         institutions={[bank]}
         counterparties={[]}
         errorMessage={(error) => error.message}
         onUnauthorized={vi.fn()}
         onClose={vi.fn()}
         onSaved={onSaved}
+        onFullForm={vi.fn()}
       />,
     )
   ).container;
@@ -67,7 +68,7 @@ test('an old debt keeps only the installments left, and a retry does not create 
   expect(alert(container)).toContain('ya se pagaron todas');
   await change(byLabel(container, '¿Cuántas ya pagaste?'), '3');
   expect(container.querySelector('[role=status]')?.textContent?.replace(/\s/g, ' ')).toBe(
-    'Te quedan 9 cuotas, $ 374.400 en total',
+    'Te quedan 9 cuotas, $ 374.400 en total.',
   );
   await save(container);
   expect(alert(container)).toContain('Sin conexión.');
@@ -113,6 +114,34 @@ test('someone who owes me without fixed installments', async () => {
     paid_installments: 0,
     next_due_on: null,
   });
+});
+
+test('costs inside the installment stay out of the debt, and closing keeps what was typed', async () => {
+  let container = await open();
+  await change(byLabel(container, '¿A quién le debes?'), 'Cami');
+  await change(byLabel(container, '¿Por qué?'), 'Bici');
+  await change(byLabel(container, '¿De cuánto es la cuota?'), '10000');
+  await change(byLabel(container, '¿Cuántas cuotas son?'), '6');
+  await change(byLabel(container, '¿Cuándo vence la próxima?'), '2027-01-15');
+  await change(byLabel(container, 'Interés'), '1500');
+  await change(byLabel(container, 'Seguro'), '8500');
+  document.body.innerHTML = '';
+
+  container = await open();
+  expect(byLabel(container, '¿Por qué?').value).toBe('Bici');
+  await save(container);
+  expect(alert(container)).toContain('no pueden sumar toda la cuota');
+  await change(byLabel(container, 'Seguro'), '500');
+  await save(container);
+  expect(vi.mocked(createLoan).mock.calls[0][1]).toMatchObject({
+    principal: '48000',
+    insurance_amount: '500',
+    fee_amount: '0',
+    other_cost_amount: '1500',
+  });
+
+  document.body.innerHTML = '';
+  expect(byLabel(await open(), '¿Por qué?').value).toBe('');
 });
 
 test('dates clamp to short months and amounts multiply exactly', () => {

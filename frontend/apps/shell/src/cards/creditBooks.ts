@@ -49,7 +49,7 @@ export async function loadCreditBooks(token: string): Promise<CreditBookOption[]
 
 const NO_BOOKS: CreditBookOption[] = [];
 
-export function useCreditBooks(token: string | null) {
+export function useCreditBooks(token: string | null, attempt = 0) {
   // Keyed by token: loading is derived instead of reset inside the effect.
   const [result, setResult] = useState<{
     token: string;
@@ -74,7 +74,7 @@ export function useCreditBooks(token: string | null) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
   const current = result?.token === token ? result : null;
   return {
     books: current?.books ?? NO_BOOKS,
