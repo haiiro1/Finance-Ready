@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { CardCurrencyBook, FinancialCard } from '@finance-ready/shared-types';
-import { DialogShell } from '../shell/DialogShell';
-import { Field } from '../shell/FormControls';
-import { inputClass, primaryClass } from '../shell/formClasses';
+import { BUTTON_PRIMARY, INPUT_AMOUNT } from '../shell/classes';
+import { DialogActions, DialogShell } from '../shell/DialogShell';
+import { FormField } from '../shell/FormField';
 import { canonicalMoney, formatMoneyInput, normalizeMoneyInput } from '../transactions/money';
 import { createCardOpeningDebt, type CardsApiError } from './cardsApi';
 
@@ -64,10 +64,10 @@ export function OpeningDebtDialog({
       closeDisabled={submitting}
     >
       <form onSubmit={submit} noValidate className="flex flex-col gap-6">
-        <Field
+        <FormField
           label="¿Cuánto debías?"
           htmlFor="opening-debt"
-          hint="No incluyas las compras que ya registraste acá."
+          hint="No incluyas las compras que ya anotaste."
         >
           <input
             id="opening-debt"
@@ -82,18 +82,20 @@ export function OpeningDebtDialog({
               setError(null);
             }}
             onBlur={() => setAmount((value) => normalizeMoneyInput(value, book.currency))}
-            className={inputClass}
+            className={INPUT_AMOUNT}
             placeholder={book.currency === 'CLP' ? '240.000' : '250,00'}
           />
-        </Field>
+        </FormField>
         {error && (
           <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
             {error}
           </p>
         )}
-        <button type="submit" disabled={submitting} className={`${primaryClass} w-full`}>
-          {submitting ? 'Guardando…' : 'Guardar deuda'}
-        </button>
+        <DialogActions>
+          <button type="submit" disabled={submitting} className={BUTTON_PRIMARY}>
+            {submitting ? 'Guardando…' : 'Guardar deuda'}
+          </button>
+        </DialogActions>
       </form>
     </DialogShell>
   );
