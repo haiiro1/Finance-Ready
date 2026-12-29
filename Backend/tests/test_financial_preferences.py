@@ -3,6 +3,7 @@ from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, create_engine, func, select
 from sqlmodel.pool import StaticPool
@@ -117,6 +118,38 @@ def test_provisioning_is_idempotent_and_preserves_renamed_seed(session):
     renamed_salary = next(category for category in categories if category.seed_key == "salary")
     assert renamed_salary.id == salary_id
     assert "Sueldo" not in {category.name for category in categories}
+
+
+def test_provisioned_user_costs_one_read_and_gaps_are_still_repaired(session):
+    user, _ = _make_user(session, "fast@example.com")
+    user_id = user.id
+    settings_service.ensure_financial_defaults(session, user_id)
+    session.commit()
+
+    statements = []
+    engine = session.get_bind()
+
+    def record(*args):
+        statements.append(args[2])
+
+    event.listen(engine, "before_cursor_execute", record)
+    settings_service.ensure_financial_defaults(session, user_id)
+    event.remove(engine, "before_cursor_execute", record)
+    assert len(statements) == 1
+
+    cash = session.exec(select(FinancialAccount).where(FinancialAccount.user_id == user_id)).one()
+    session.delete(cash)
+    fallback = session.exec(
+        select(FinancialCategory).where(FinancialCategory.seed_key == "uncategorized_expense")
+    ).one()
+    fallback.deleted_at = fallback.created_at
+    session.add(fallback)
+    session.commit()
+
+    settings_service.ensure_financial_defaults(session, user_id)
+    assert session.exec(select(func.count()).select_from(FinancialAccount)).one() == 1
+    session.refresh(fallback)
+    assert fallback.deleted_at is None
 
 
 def test_provisioning_adopts_existing_category_without_replacing_it(session):
