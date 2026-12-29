@@ -727,6 +727,33 @@ def test_loan_disbursement_and_payment_separate_principal_from_result(client, se
     assert loans_summary.json()["groups"][0]["income"] == "0"
 
 
+def test_events_can_be_searched_by_description(client, session):
+    _, token = _user(session, "search-ledger@example.com")
+    account = _account(client, token, "Cuenta buscador")
+    category = _category(client, token, "Comida buscador", "expense")
+    for description in ("Pan 100% integral", "Panadería", "Bencina"):
+        payload = _manual_payload("manual_expense", "100", account_id=account, category_id=category)
+        created = client.post(
+            _TRANSACTIONS, json={**payload, "description": description}, headers=_auth(token)
+        )
+        assert created.status_code == 201, created.text
+
+    def search(q, **params):
+        response = client.get(_TRANSACTIONS, params={"q": q, **params}, headers=_auth(token))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert {item["description"] for item in search(" PAN ")["items"]} == {
+        "Pan 100% integral",
+        "Panadería",
+    }
+    # The wildcard is searched literally.
+    assert [item["description"] for item in search("%")["items"]] == ["Pan 100% integral"]
+    first = search("pan", limit=1)
+    assert first["has_more"] is True
+    assert len(search("pan", limit=1, cursor=first["next_cursor"])["items"]) == 1
+
+
 def test_event_and_audit_roll_back_together(client, session, monkeypatch):
     _, token = _user(session, "atomic-ledger@example.com")
     account = _account(client, token, "Cuenta atómica")

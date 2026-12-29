@@ -1040,8 +1040,11 @@ def _event_filter_conditions(
     loans_only: bool,
     reconciled: bool | None,
     include_deleted: bool,
+    q: str | None = None,
 ):
     conditions = [FinancialEvent.user_id == user_id]
+    if q:
+        conditions.append(FinancialEvent.description.icontains(q, autoescape=True))
     if not include_deleted:
         conditions.append(FinancialEvent.deleted_at.is_(None))
     if from_date:
@@ -1150,6 +1153,7 @@ def list_events(
     include_deleted: bool,
     limit: int,
     loans_only: bool = False,
+    q: str | None = None,
     cursor: str | None,
 ) -> EventListResponse:
     filters = {
@@ -1165,6 +1169,7 @@ def list_events(
         "loans_only": loans_only,
         "reconciled": reconciled,
         "include_deleted": include_deleted,
+        "q": q,
     }
     conditions = _event_filter_conditions(
         user_id,
@@ -1180,6 +1185,7 @@ def list_events(
         loans_only=loans_only,
         reconciled=reconciled,
         include_deleted=include_deleted,
+        q=q,
     )
     if cursor:
         position = decode_cursor(
