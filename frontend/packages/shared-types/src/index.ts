@@ -702,11 +702,14 @@ export type PersonalDataExportRequest = {
 export type AccountDeletionRequest = {
   current_password: string;
   confirmation: string;
+  /** Suspends for this many days before the deletion, instead of the standard grace period. */
+  suspend_days?: number;
 };
 
 export type AccountDeletionPolicy = {
   enabled: boolean;
   grace_period_days: number;
+  suspension_days: number[];
 };
 
 export type AccountDeletionResponse = {

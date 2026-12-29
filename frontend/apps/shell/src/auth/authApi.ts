@@ -133,7 +133,7 @@ export async function updateProfile(
   if (!response.ok) {
     if (response.status === 401) throw new Error('La sesion ya no es valida');
     if (response.status === 422) {
-      throw new Error('El nombre debe tener como maximo 120 caracteres');
+      throw new Error('El nombre debe tener como máximo 120 caracteres');
     }
     throw new Error('No se pudo actualizar el perfil');
   }
@@ -199,9 +199,9 @@ export async function downloadPersonalData(
     body: JSON.stringify(request),
   });
   if (!response.ok) {
-    if (response.status === 400) throw new Error('El correo de confirmacion no coincide');
+    if (response.status === 400) throw new Error('El correo de confirmación no coincide');
     if (response.status === 401) throw new Error('La sesion ya no es valida');
-    throw new Error('No se pudo generar la exportacion');
+    throw new Error('No se pudo generar el archivo');
   }
 
   const blob = await response.blob();
@@ -237,12 +237,15 @@ export async function closeAccount(
     body: JSON.stringify(request),
   });
   if (!response.ok) {
-    if (response.status === 503) throw new Error('El cierre de cuentas no esta habilitado');
+    if (response.status === 503) throw new Error('Esta opción todavía no está disponible');
     if (response.status === 400) {
-      throw new Error('La Contraseña o la frase de confirmacion no coinciden');
+      throw new Error('La contraseña o la frase de confirmación no coinciden');
+    }
+    if (response.status === 429) {
+      throw new Error('Demasiados intentos. Espera unos minutos y vuelve a probar');
     }
     if (response.status === 409) {
-      throw new Error('Debes establecer una Contraseña local antes de cerrar la cuenta');
+      throw new Error('Primero debes crear una contraseña para tu cuenta');
     }
     if (response.status === 401) throw new Error('La sesion ya no es valida');
     throw new Error('No se pudo cerrar la cuenta');
@@ -318,17 +321,17 @@ export async function changePassword(
     body: JSON.stringify(request),
   });
   if (!response.ok) {
-    if (response.status === 400) throw new Error('La Contraseña actual es incorrecta');
+    if (response.status === 400) throw new Error('La contraseña actual es incorrecta');
     if (response.status === 409) {
-      throw new Error('Esta cuenta no tiene una Contraseña local. Usa la recuperacion de acceso.');
+      throw new Error('Tu cuenta no tiene contraseña. Créala desde “No recuerdo mi contraseña”.');
     }
     if (response.status === 422) {
       throw new Error(
-        'La nueva Contraseña debe tener al menos 8 caracteres, una letra y un numero',
+        'La nueva contraseña debe tener al menos 8 caracteres, una letra y un número',
       );
     }
     if (response.status === 401) throw new Error('La sesion ya no es valida');
-    throw new Error('No se pudo cambiar la Contraseña');
+    throw new Error('No se pudo cambiar la contraseña');
   }
   return response.json() as Promise<PasswordChangeResponse>;
 }
@@ -340,7 +343,7 @@ export async function revokeOtherSessions(token: string): Promise<RevokeOtherSes
   });
   if (!response.ok) {
     if (response.status === 401) throw new Error('La sesion ya no es valida');
-    throw new Error('No se pudieron cerrar las demas sesiones');
+    throw new Error('No se pudieron cerrar las demás sesiones');
   }
   return response.json() as Promise<RevokeOtherSessionsResponse>;
 }
