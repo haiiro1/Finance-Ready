@@ -71,7 +71,13 @@ test('"Más" links to the other sections and signs out', async () => {
   const { container, unmount } = await renderAt('/mas');
   await flush();
   const paths = [...container.querySelectorAll('main a')].map((item) => item.getAttribute('href'));
-  expect(paths).toEqual(['/prestamos-deudas', '/suscripciones', '/reportes', '/configuracion']);
+  expect(paths).toEqual([
+    '/prestamos-deudas',
+    '/suscripciones',
+    '/metas',
+    '/reportes',
+    '/configuracion',
+  ]);
   await click(button(container.querySelector('main')!, 'Cerrar sesión'));
   expect(logout).toHaveBeenCalledTimes(1);
   unmount();

@@ -10,6 +10,9 @@ import { DashboardApiError, getDashboard } from './dashboardApi';
 vi.mock('../auth/useAuth', () => ({
   useAuth: () => ({ user: { id: 1, email: 'dani@example.com' }, token: 't', logout: vi.fn() }),
 }));
+vi.mock('../goals/goalsApi', () => ({
+  listGoals: vi.fn(async () => ({ items: [], totals: [] })),
+}));
 vi.mock('../reportes/reportsApi', () => ({ getProjections: vi.fn() }));
 vi.mock('./dashboardApi', async (original) => ({
   ...(await original<typeof import('./dashboardApi')>()),

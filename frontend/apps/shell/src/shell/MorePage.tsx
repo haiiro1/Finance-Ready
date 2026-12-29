@@ -30,6 +30,9 @@ export function MorePage() {
         <MoreLink to="/suscripciones" title="Suscripciones">
           Lo que pagas todos los meses
         </MoreLink>
+        <MoreLink to="/metas" title="Metas">
+          Lo que quieres juntar y cuánto llevas
+        </MoreLink>
         <MoreLink to="/reportes" title="Reportes">
           En qué gastaste y qué viene
         </MoreLink>

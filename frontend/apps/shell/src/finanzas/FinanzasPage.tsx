@@ -2481,6 +2481,7 @@ function conflictMessage(code: string): string {
       'Este gasto tiene una parte de otra persona. Anúlalo y regístralo de nuevo.',
     shared_debt_has_payments:
       'La otra persona ya te pagó algo. Anula primero ese pago y después este gasto.',
+    goal_event_locked: 'Esta transferencia es de una meta. Corrígela en Metas.',
     opening_debt_locked: 'Para sacar esta deuda, cancélala en Deudas y préstamos.',
     event_already_reconciled: 'El registro ya fue marcado como revisado.',
     event_already_corrected: 'El registro ya tiene una corrección asociada.',

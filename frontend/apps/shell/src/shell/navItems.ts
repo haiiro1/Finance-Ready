@@ -1,5 +1,5 @@
 import type { ReactNode, SVGProps } from 'react';
-import { CardIcon, ChartIcon, HomeIcon, LoanIcon, RepeatIcon, SwapIcon } from './icons';
+import { CardIcon, ChartIcon, FlagIcon, HomeIcon, LoanIcon, RepeatIcon, SwapIcon } from './icons';
 
 export type NavItem = {
   label: string;
@@ -7,13 +7,14 @@ export type NavItem = {
   icon: (props: SVGProps<SVGSVGElement>) => ReactNode;
 };
 
-/** The six sections of the desktop menu. On phones they are split between TabBar and MorePage. */
+/** The seven sections of the desktop menu. On phones they are split between TabBar and MorePage. */
 export const navItems: NavItem[] = [
   { label: 'Inicio', path: '/dashboard', icon: HomeIcon },
   { label: 'Movimientos', path: '/finanzas', icon: SwapIcon },
   { label: 'Cuentas y tarjetas', path: '/bancos-tarjetas', icon: CardIcon },
   { label: 'Deudas y préstamos', path: '/prestamos-deudas', icon: LoanIcon },
   { label: 'Suscripciones', path: '/suscripciones', icon: RepeatIcon },
+  { label: 'Metas', path: '/metas', icon: FlagIcon },
   { label: 'Reportes', path: '/reportes', icon: ChartIcon },
 ];
 
@@ -22,6 +23,7 @@ export const MORE_PATHS = [
   '/mas',
   '/prestamos-deudas',
   '/suscripciones',
+  '/metas',
   '/reportes',
   '/configuracion',
 ];

@@ -33,6 +33,7 @@ const SuscripcionesPage = named(
   () => import('./suscripciones/SuscripcionesPage'),
   'SuscripcionesPage',
 );
+const MetasPage = named(() => import('./metas/MetasPage'), 'MetasPage');
 const ReportesPage = named(() => import('./reportes/ReportesPage'), 'ReportesPage');
 const ConfiguracionPage = named(
   () => import('./configuracion/ConfiguracionPage'),
@@ -69,6 +70,7 @@ function App() {
               <Route path="/bancos-tarjetas" element={<BancosTarjetasPage />} />
               <Route path="/prestamos-deudas" element={<PrestamosDeudasPage />} />
               <Route path="/suscripciones" element={<SuscripcionesPage />} />
+              <Route path="/metas" element={<MetasPage />} />
               <Route path="/reportes" element={<ReportesPage />} />
               <Route path="/configuracion" element={<ConfiguracionPage />} />
               <Route path="/mas" element={<MorePage />} />
