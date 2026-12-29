@@ -39,9 +39,17 @@ import {
   type CreditBookOption,
 } from '../cards/creditBooks';
 import { createCardCashAdvance, listAllBillingCycles } from '../cards/cardsApi';
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TEXT, PAGE } from '../shell/classes';
+import {
+  BUTTON_PRIMARY,
+  BUTTON_ROW,
+  BUTTON_SECONDARY,
+  BUTTON_TEXT,
+  INPUT,
+  PAGE,
+} from '../shell/classes';
 import { ChevronIcon } from '../shell/icons';
 import { PageHeader } from '../shell/PageHeader';
+import { ItemRow, ProgressBar, RowList, SectionCard } from '../shell/SectionCard';
 import { listFinancialCategories } from '../transactions/categoriesApi';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import {
@@ -71,7 +79,7 @@ import {
 } from './loansApi';
 import { useCardDebts, type CardDebt } from './cardDebts';
 import { DebtHistory, DebtsOverview } from './DebtsOverview';
-import { debtMascotLine, moneyTotal, totalsLine } from './debtSummary';
+import { debtMascotLine, installmentLine, moneyTotal, totalsLine } from './debtSummary';
 import { OldDebtDialog } from './OldDebtDialog';
 
 type LoadPhase = 'loading' | 'loaded' | 'error';
@@ -1301,7 +1309,7 @@ export function LoansWorkspace() {
   return (
     <CategoryCreatedContext.Provider value={addCategory}>
       <div className={PAGE}>
-        {focusedView ? (
+        {selectedLoan ? (
           <header>
             <button
               type="button"
@@ -1311,9 +1319,12 @@ export function LoansWorkspace() {
               <ChevronIcon back className="h-5 w-5" aria-hidden="true" />
               Volver
             </button>
-            <h1 className="text-3xl font-semibold tracking-tight text-foreground lg:text-4xl">
-              Deudas y préstamos
+            <h1 className="text-3xl font-semibold tracking-tight text-foreground wrap-anywhere lg:text-4xl">
+              {selectedLoan.name}
             </h1>
+            <p className="mt-1.5 text-muted-foreground lg:mt-2 lg:text-[17px]">
+              {directionLabel(selectedLoan.direction)}, {methodLabel(selectedLoan).toLowerCase()}
+            </p>
           </header>
         ) : (
           <PageHeader
@@ -2840,73 +2851,119 @@ function LoanDetail({
           .slice(0, index + 1)
           .every((item) => ['paid', 'cancelled'].includes(item.status)),
       );
+  const idle = !disbursementOpen && !paymentOpen && !prepaymentOpen;
+  const closed = loan.status === 'paid' || loan.status === 'cancelled';
+  const whole = closed || loan.status === 'draft' || needsDisbursement;
+  const amountLabel = whole
+    ? 'Monto de la deuda'
+    : loan.direction === 'borrowed'
+      ? 'Te falta pagar'
+      : 'Te falta recibir';
+  const next = loan.next_installment;
+  const status =
+    loan.status === 'draft'
+      ? 'Borrador, todavía no cuenta'
+      : loan.status === 'paid'
+        ? 'Pagada completa'
+        : loan.status === 'cancelled'
+          ? 'Cancelada'
+          : needsDisbursement
+            ? 'Falta anotar la entrega del dinero'
+            : next?.due_on
+              ? `${loan.is_overdue ? 'Venció' : 'Próxima cuota'} el ${formatDate(next.due_on)}`
+              : loan.is_overdue
+                ? 'Atrasada'
+                : 'Sin fecha de pago';
+  const line = installmentLine(loan);
   return (
-    <Card className="p-4 lg:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <>
+      <section
+        aria-label="Resumen"
+        className="flex flex-col gap-4 rounded-2xl bg-card px-5 py-5 text-card-foreground sm:px-8 sm:py-6"
+      >
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-foreground">{loan.name}</h2>
-            <StatusPill loan={loan} />
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {directionLabel(loan.direction)} · {formatAmount(loan.principal, loan.currency)} ·{' '}
-            {methodLabel(loan)}
+          <p className="text-muted-foreground">{amountLabel}</p>
+          <p className="font-display text-4xl font-semibold tabular-nums wrap-anywhere">
+            {formatAmount(whole ? loan.principal : loan.outstanding_principal, loan.currency)}
+          </p>
+          {!whole && (
+            <p className="text-muted-foreground">
+              de {formatAmount(loan.principal, loan.currency)}
+            </p>
+          )}
+          <p
+            className={`mt-2 font-semibold ${loan.is_overdue ? 'text-rose-700 dark:text-rose-300' : ''}`}
+          >
+            {status}
           </p>
         </div>
-      </div>
-      {loan.status === 'active' && !disbursementOpen && !paymentOpen && !prepaymentOpen && (
-        <div className="mt-4 flex flex-wrap gap-2 rounded-lg bg-muted/30 p-2">
-          {needsDisbursement ? (
-            <Button primary onClick={onOpenDisbursement}>
-              Registrar entrega del dinero
-            </Button>
-          ) : (
-            <>
-              <Button primary onClick={() => onOpenPayment()}>
-                Registrar pago
+        {line && (
+          <div>
+            <ProgressBar
+              percent={(loan.paid_installment_count / loan.installment_count) * 100}
+              label={line}
+            />
+            <p aria-hidden="true" className="mt-2 text-muted-foreground">
+              {line}
+            </p>
+          </div>
+        )}
+        {needsDisbursement && !disbursementOpen && (
+          <p className="rounded-[10px] border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+            Anota dónde se recibió o desde dónde se entregó el monto inicial antes de ingresar
+            pagos.
+          </p>
+        )}
+        {accounts.length === 0 && loan.status === 'active' && (
+          <p className="rounded-[10px] border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+            Necesitas una cuenta activa en {loan.currency} para registrar movimientos.
+          </p>
+        )}
+        {loan.status === 'active' && idle && (
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            {needsDisbursement ? (
+              <Button primary onClick={onOpenDisbursement}>
+                Registrar entrega del dinero
               </Button>
-              {canPrepay && <Button onClick={onOpenPrepayment}>Simular prepago</Button>}
-            </>
-          )}
-          <MoreActions
-            label="Cancelar deuda"
-            description="La obligación y sus cuotas dejarán de estar activas y se anulará el dinero que entregó o recibió: dejará de contar en saldos, resultados y vencimientos. El historial se conservará."
-            disabled={busyKey === `cancel-${loan.id}`}
-            onAction={onCancelLoan}
-          />
-        </div>
-      )}
-      {loan.status === 'draft' && (
-        <div className="mt-4 flex flex-wrap gap-2 rounded-lg bg-muted/30 p-2">
-          <Button primary onClick={onEditDraft}>
-            Editar y activar
-          </Button>
-          <MoreActions
-            label="Cancelar borrador"
-            description="El borrador quedará cancelado y ya no podrá activarse. El historial se conservará."
-            disabled={busyKey === `cancel-${loan.id}`}
-            onAction={onCancelLoan}
-          />
-        </div>
-      )}
-      {['paid', 'cancelled'].includes(loan.status) && (
-        <div className="mt-4 rounded-lg bg-muted/30 p-2">
-          <Button disabled={busyKey === `archive-${loan.id}`} onClick={onArchive}>
+            ) : (
+              <>
+                <Button primary onClick={() => onOpenPayment()}>
+                  Registrar pago
+                </Button>
+                {canPrepay && <Button onClick={onOpenPrepayment}>Simular prepago</Button>}
+              </>
+            )}
+            <MoreActions
+              label="Cancelar deuda"
+              description="La obligación y sus cuotas dejarán de estar activas y se anulará el dinero que entregó o recibió: dejará de contar en saldos, resultados y vencimientos. El historial se conservará."
+              disabled={busyKey === `cancel-${loan.id}`}
+              onAction={onCancelLoan}
+            />
+          </div>
+        )}
+        {loan.status === 'draft' && (
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <Button primary onClick={onEditDraft}>
+              Editar y activar
+            </Button>
+            <MoreActions
+              label="Cancelar borrador"
+              description="El borrador quedará cancelado y ya no podrá activarse. El historial se conservará."
+              disabled={busyKey === `cancel-${loan.id}`}
+              onAction={onCancelLoan}
+            />
+          </div>
+        )}
+        {closed && (
+          <Button
+            className="sm:self-start"
+            disabled={busyKey === `archive-${loan.id}`}
+            onClick={onArchive}
+          >
             Archivar
           </Button>
-        </div>
-      )}
-      {accounts.length === 0 && loan.status === 'active' && (
-        <p className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-foreground">
-          Necesitas una cuenta activa en {loan.currency} para registrar movimientos.
-        </p>
-      )}
-      {needsDisbursement && !disbursementOpen && (
-        <p className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-foreground">
-          Falta registrar dónde se recibió o desde dónde se entregó el monto inicial. Hazlo antes de
-          ingresar pagos.
-        </p>
-      )}
+        )}
+      </section>
       {disbursementOpen && (
         <DisbursementForm
           loan={loan}
@@ -2945,26 +3002,22 @@ function LoanDetail({
           onCancel={onCancelPrepayment}
         />
       )}
-      {!disbursementOpen && !paymentOpen && !prepaymentOpen && (
-        <div className="mt-4">
-          <h3 className="text-sm font-semibold text-foreground">Calendario de cuotas</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Capital, interés y cobros se muestran por separado.
-          </p>
+      {idle && (
+        <SectionCard title="Calendario de cuotas">
           {loading ? (
-            <p role="status" className="mt-4 text-sm text-muted-foreground">
+            <p role="status" className="border-t py-4 text-muted-foreground">
               Cargando calendario…
             </p>
           ) : (
-            <InstallmentTable
+            <InstallmentList
               installments={installments}
               currency={loan.currency}
               onPay={loan.status === 'active' && !needsDisbursement ? onOpenPayment : undefined}
             />
           )}
-        </div>
+        </SectionCard>
       )}
-    </Card>
+    </>
   );
 }
 
@@ -2991,15 +3044,15 @@ function MoreActions({
         onKeyDown={(event) => {
           if (event.key === 'Escape') setConfirming(false);
         }}
-        className="w-full rounded-lg border border-destructive/30 bg-background p-3 sm:w-auto sm:max-w-sm"
+        className="w-full rounded-[10px] border border-destructive/40 p-4"
       >
-        <p id={titleId} className="text-sm font-semibold text-foreground">
+        <p id={titleId} className="font-semibold text-foreground">
           ¿Confirmas esta cancelación?
         </p>
-        <p id={descriptionId} className="mt-1 text-xs text-muted-foreground">
+        <p id={descriptionId} className="mt-1 text-muted-foreground">
           {description}
         </p>
-        <div className="mt-3 flex gap-2">
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row">
           <Button autoFocus onClick={() => setConfirming(false)} disabled={disabled}>
             Volver
           </Button>
@@ -3007,7 +3060,7 @@ function MoreActions({
             type="button"
             disabled={disabled}
             onClick={onAction}
-            className="inline-flex h-9 items-center justify-center rounded-md bg-destructive px-3 text-sm font-medium text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="inline-flex min-h-12 items-center justify-center rounded-[10px] bg-destructive px-6 py-2 font-semibold text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
             {disabled ? 'Cancelando…' : label}
           </button>
@@ -3016,9 +3069,14 @@ function MoreActions({
     );
   }
   return (
-    <Button disabled={disabled} onClick={() => setConfirming(true)}>
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => setConfirming(true)}
+      className={`${BUTTON_TEXT} sm:ml-auto`}
+    >
       {label}
-    </Button>
+    </button>
   );
 }
 
@@ -3042,11 +3100,11 @@ function DisbursementForm({
   return (
     <form
       onSubmit={onSubmit}
-      className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-2"
+      className="grid gap-4 rounded-2xl bg-card px-5 py-5 text-card-foreground sm:px-8 sm:py-6 md:grid-cols-2"
     >
       <div className="md:col-span-2">
-        <h3 className="text-sm font-semibold text-foreground">Registrar entrega del dinero</h3>
-        <p className="mt-1 text-xs text-muted-foreground">
+        <h2 className="text-xl font-semibold sm:text-2xl">Registrar entrega del dinero</h2>
+        <p className="mt-1 text-muted-foreground">
           Este paso crea el movimiento inicial y permite registrar las cuotas sin duplicar ingresos
           o gastos.
         </p>
@@ -3178,13 +3236,13 @@ function PaymentForm({
   return (
     <form
       onSubmit={onSubmit}
-      className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-2 xl:grid-cols-3"
+      className="grid gap-4 rounded-2xl bg-card px-5 py-5 text-card-foreground sm:px-8 sm:py-6 md:grid-cols-2"
     >
-      <div className="md:col-span-2 xl:col-span-3">
-        <h3 className="text-sm font-semibold text-foreground">
+      <div className="md:col-span-2">
+        <h2 className="text-xl font-semibold sm:text-2xl">
           Registrar {loan.direction === 'borrowed' ? 'pago' : 'abono recibido'}
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
+        </h2>
+        <p className="mt-1 text-muted-foreground">
           Puedes corregir el desglose antes de confirmar. Después se conserva como movimiento real.
         </p>
       </div>
@@ -3254,7 +3312,7 @@ function PaymentForm({
       </Field>
       <details
         open={hasCosts || undefined}
-        className="rounded-lg border bg-background px-3 py-2 md:col-span-2 xl:col-span-3"
+        className="rounded-lg border bg-background px-3 py-2 md:col-span-2"
       >
         <summary className="cursor-pointer py-1 text-sm font-semibold text-foreground">
           Agregar interés, seguro o comisión
@@ -3316,7 +3374,7 @@ function PaymentForm({
           </select>
         </Field>
       )}
-      <div className="md:col-span-2 xl:col-span-3">
+      <div className="md:col-span-2">
         <Field
           label="Detalle del movimiento"
           help="Texto que aparecerá en Movimientos para ayudarte a reconocer este pago o abono."
@@ -3329,14 +3387,11 @@ function PaymentForm({
         </Field>
       </div>
       {form.error && (
-        <p
-          role="alert"
-          className="text-sm font-semibold text-destructive md:col-span-2 xl:col-span-3"
-        >
+        <p role="alert" className="text-sm font-semibold text-destructive md:col-span-2">
           {form.error}
         </p>
       )}
-      <div className="flex gap-2 border-t pt-3 md:col-span-2 xl:col-span-3">
+      <div className="flex gap-2 border-t pt-3 md:col-span-2">
         <Button primary type="submit" disabled={form.submitting || accounts.length === 0}>
           {form.submitting ? 'Confirmando…' : 'Confirmar pago'}
         </Button>
@@ -3382,11 +3437,11 @@ function PrepaymentForm({
   return (
     <form
       onSubmit={onSimulate}
-      className="mt-4 grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-2 xl:grid-cols-3"
+      className="grid gap-4 rounded-2xl bg-card px-5 py-5 text-card-foreground sm:px-8 sm:py-6 md:grid-cols-2"
     >
-      <div className="md:col-span-2 xl:col-span-3">
-        <h3 className="text-sm font-semibold text-foreground">Simular prepago</h3>
-        <p className="mt-1 text-xs text-muted-foreground">
+      <div className="md:col-span-2">
+        <h2 className="text-xl font-semibold sm:text-2xl">Simular prepago</h2>
+        <p className="mt-1 text-muted-foreground">
           La simulación no modifica la obligación hasta que confirmes.
         </p>
       </div>
@@ -3508,14 +3563,11 @@ function PrepaymentForm({
         </>
       )}
       {form.error && (
-        <p
-          role="alert"
-          className="text-sm font-semibold text-destructive md:col-span-2 xl:col-span-3"
-        >
+        <p role="alert" className="text-sm font-semibold text-destructive md:col-span-2">
           {form.error}
         </p>
       )}
-      <div className="flex flex-wrap gap-2 border-t pt-3 md:col-span-2 xl:col-span-3">
+      <div className="flex flex-wrap gap-2 border-t pt-3 md:col-span-2">
         <Button primary type="submit" disabled={form.submitting}>
           {form.submitting ? 'Calculando…' : result ? 'Recalcular' : 'Ver nuevo calendario'}
         </Button>
@@ -3524,7 +3576,7 @@ function PrepaymentForm({
         </Button>
       </div>
       {result && (
-        <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-foreground md:col-span-2 xl:col-span-3">
+        <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-foreground md:col-span-2">
           <p className="text-sm font-semibold">
             Efectivo estimado: {formatAmount(result.estimated_cash_required, result.currency)}
           </p>
@@ -3535,7 +3587,7 @@ function PrepaymentForm({
           <p className="mt-2 text-xs leading-relaxed">{result.disclaimer}</p>
           <div className="mt-3">
             <p className="text-xs font-semibold text-foreground">Nuevo calendario completo</p>
-            <InstallmentTable installments={result.installments} currency={result.currency} />
+            <InstallmentList installments={result.installments} currency={result.currency} />
           </div>
           <Button
             primary
@@ -3552,7 +3604,7 @@ function PrepaymentForm({
   );
 }
 
-function InstallmentTable({
+function InstallmentList({
   installments,
   currency,
   onPay,
@@ -3562,55 +3614,66 @@ function InstallmentTable({
   onPay?: (installment: LoanInstallment) => void;
 }) {
   if (installments.length === 0)
-    return <p className="mt-4 text-sm text-muted-foreground">No hay cuotas disponibles.</p>;
+    return <p className="border-t py-4 text-muted-foreground">No hay cuotas disponibles.</p>;
   return (
-    <div className="mt-3 max-h-[22rem] overflow-auto rounded-lg border">
-      <table className="w-full min-w-[760px] text-sm">
-        <thead className="sticky top-0 z-10 bg-muted text-left text-xs text-muted-foreground">
-          <tr>
-            <th className="px-3 py-2">Cuota</th>
-            <th className="px-3 py-2">Vence</th>
-            <th className="px-3 py-2 text-right">Capital</th>
-            <th className="px-3 py-2 text-right">Interés</th>
-            <th className="px-3 py-2 text-right">Costos</th>
-            <th className="px-3 py-2 text-right">Total</th>
-            <th className="px-3 py-2">Estado</th>
-            {onPay && <th className="px-3 py-2" />}
-          </tr>
-        </thead>
-        <tbody className="divide-y">
-          {installments.map((item) => (
-            <tr key={`${item.id ?? 'preview'}-${item.sequence}`}>
-              <td className="px-3 py-2 font-semibold text-foreground">{item.sequence}</td>
-              <td className="px-3 py-2 text-foreground">{formatDate(item.due_on)}</td>
-              <td className="px-3 py-2 text-right">
-                {formatAmount(item.principal_amount, currency)}
-              </td>
-              <td className="px-3 py-2 text-right">
-                {formatAmount(item.interest_amount, currency)}
-              </td>
-              <td className="px-3 py-2 text-right">
-                {formatAmount(item.insurance_amount, currency)} +{' '}
-                {formatAmount(item.fee_amount, currency)} +{' '}
-                {formatAmount(item.other_cost_amount, currency)}
-              </td>
-              <td className="px-3 py-2 text-right font-semibold">
-                {formatAmount(item.total_amount, currency)}
-              </td>
-              <td className="px-3 py-2">
-                <InstallmentStatus status={item.status} />
-              </td>
-              {onPay && (
-                <td className="px-3 py-2 text-right">
-                  {!['paid', 'cancelled'].includes(item.status) && (
-                    <Button onClick={() => onPay(item)}>Pagar</Button>
+    <div className="max-h-[28rem] overflow-y-auto">
+      <RowList>
+        {installments.map((item) => {
+          const due = formatDate(item.due_on);
+          const costs = (
+            [
+              ['interés', item.interest_amount],
+              ['seguro', item.insurance_amount],
+              ['comisión', item.fee_amount],
+              ['otros', item.other_cost_amount],
+            ] as const
+          ).filter(([, amount]) => isPositive(amount, currency));
+          return (
+            <ItemRow
+              key={`${item.id ?? 'preview'}-${item.sequence}`}
+              title={`Cuota ${item.sequence}`}
+              detail={
+                <>
+                  {item.status === 'overdue' ? (
+                    <span className="font-semibold text-rose-700 dark:text-rose-300">
+                      Venció el {due}
+                    </span>
+                  ) : item.status === 'paid' ? (
+                    `Pagada, vencía el ${due}`
+                  ) : item.status === 'cancelled' ? (
+                    'Cancelada'
+                  ) : item.status === 'partially_paid' ? (
+                    `Pago parcial, vence el ${due}`
+                  ) : (
+                    `Vence el ${due}`
                   )}
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                  {costs.length > 0 && (
+                    <span className="block">
+                      Capital {formatAmount(item.principal_amount, currency)}
+                      {costs.map(([name, amount]) => `, ${name} ${formatAmount(amount, currency)}`)}
+                    </span>
+                  )}
+                </>
+              }
+              amount={formatAmount(item.total_amount, currency)}
+              action={
+                onPay && !['paid', 'cancelled'].includes(item.status) ? (
+                  <button
+                    type="button"
+                    onClick={() => onPay(item)}
+                    aria-label={`Pagar la cuota ${item.sequence}`}
+                    className={`${BUTTON_ROW} sm:w-28`}
+                  >
+                    Pagar
+                  </button>
+                ) : onPay ? (
+                  <span className="hidden sm:block sm:w-28" />
+                ) : undefined
+              }
+            />
+          );
+        })}
+      </RowList>
     </div>
   );
 }
@@ -3645,7 +3708,7 @@ function Field({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={controlId} className="text-xs font-medium text-foreground">
+        <label htmlFor={controlId} className="font-semibold text-foreground">
           {label}
           {required && <span aria-hidden="true"> *</span>}
         </label>
@@ -3730,8 +3793,7 @@ function Help({ id, label, text }: { id: string; label: string; text: string }) 
   );
 }
 
-const inputClass =
-  'h-10 w-full rounded-[10px] border border-border/80 bg-background px-3 text-sm font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50';
+const inputClass = INPUT;
 
 function Button({
   primary = false,
@@ -3741,7 +3803,7 @@ function Button({
   return (
     <button
       type="button"
-      className={`inline-flex h-10 items-center justify-center rounded-[10px] px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${primary ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'border border-border/80 bg-background text-foreground hover:bg-muted/60'} ${className}`}
+      className={`${primary ? BUTTON_PRIMARY : BUTTON_SECONDARY} ${className}`}
       {...props}
     />
   );
@@ -3755,51 +3817,4 @@ function methodLabel(loan: LoanObligation): string {
   return loan.amortization_method === 'none'
     ? 'Sin interés'
     : `Cuota fija · ${loan.rate}% ${loan.rate_period === 'monthly' ? 'mensual' : 'anual efectiva'}`;
-}
-
-function StatusPill({ loan }: { loan: LoanObligation }) {
-  const label = loan.is_overdue
-    ? 'Atrasada'
-    : loan.status === 'draft'
-      ? 'Borrador'
-      : loan.status === 'active'
-        ? 'Activo'
-        : loan.status === 'paid'
-          ? 'Pagado'
-          : 'Cancelado';
-  const classes = loan.is_overdue
-    ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-    : loan.status === 'active'
-      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-      : loan.status === 'paid'
-        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-        : 'bg-muted text-muted-foreground';
-  return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${classes}`}>
-      {label}
-    </span>
-  );
-}
-
-function InstallmentStatus({ status }: { status: LoanInstallment['status'] }) {
-  const labels: Record<LoanInstallment['status'], string> = {
-    scheduled: 'Pendiente',
-    partially_paid: 'Pago parcial',
-    paid: 'Pagada',
-    overdue: 'Vencida',
-    cancelled: 'Cancelada',
-  };
-  const classes =
-    status === 'paid'
-      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-      : status === 'overdue'
-        ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-        : ['scheduled', 'partially_paid'].includes(status)
-          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-          : 'bg-muted text-muted-foreground';
-  return (
-    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${classes}`}>
-      {labels[status]}
-    </span>
-  );
 }

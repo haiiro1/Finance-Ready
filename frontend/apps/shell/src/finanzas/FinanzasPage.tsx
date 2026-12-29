@@ -1,5 +1,5 @@
 import { usePageTitle } from '../seo/usePageTitle';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode, SVGProps } from 'react';
 import type {
   CardCurrencyBook,
@@ -16,7 +16,6 @@ import type {
   ManualFinancialEventCreateRequest,
   ManualFinancialEventUpdateRequest,
 } from '@finance-ready/shared-types';
-import { Card } from '@finance-ready/ui-kit';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
@@ -28,6 +27,7 @@ import { listAllCounterparties, listAllLoans } from '../loans/loansApi';
 import { ChoicePills } from '../shell/ChoicePills';
 import {
   BUTTON_PRIMARY,
+  BUTTON_ROW,
   BUTTON_SECONDARY,
   BUTTON_TEXT,
   INPUT,
@@ -35,8 +35,9 @@ import {
   PAGE,
 } from '../shell/classes';
 import { DialogActions, DialogShell } from '../shell/DialogShell';
-import { FormField as BaseField } from '../shell/FormField';
+import { FormField } from '../shell/FormField';
 import { Mascot } from '../shell/Mascot';
+import { ItemRow, RowList } from '../shell/SectionCard';
 import { ExpenseCategories, MonthlyEvolution } from './AnalysisCards';
 import { getFinancialPreferences } from '../settings/settingsApi';
 import { listAllCategories } from '../transactions/categoriesApi';
@@ -144,8 +145,14 @@ const SHOWING: { value: Showing; label: string }[] = [
 const MONTH_ARROW =
   'grid h-11 w-11 flex-none place-items-center rounded-[10px] border border-input bg-card text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:border-white/25';
 
-const FIELD_CLASS =
-  'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60';
+const DISCLOSURE =
+  'cursor-pointer rounded-sm py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+const REVIEW_STATES = [
+  { value: '', label: 'Todos' },
+  { value: 'false', label: 'Por revisar' },
+  { value: 'true', label: 'Revisados' },
+];
 
 function asApiError(error: unknown): TransactionsApiError {
   if (error !== null && typeof error === 'object' && 'message' in error) {
@@ -828,16 +835,13 @@ export function FinanzasPage() {
         </div>
 
         {filtersOpen && (
-          <div className="pb-4">
-            <FiltersPanel
-              id="financial-filters-panel"
-              filters={filters}
-              references={references}
-              disabled={listBusy}
-              onChange={setFilters}
-              onClose={() => setFiltersOpen(false)}
-            />
-          </div>
+          <FiltersPanel
+            id="financial-filters-panel"
+            filters={filters}
+            references={references}
+            disabled={listBusy}
+            onChange={setFilters}
+          />
         )}
         {analysisOpen && canAnalyze && (
           <div id="financial-analysis" className="grid grid-cols-1 gap-4 pb-4 xl:grid-cols-2">
@@ -953,243 +957,165 @@ function FiltersPanel({
   references,
   disabled,
   onChange,
-  onClose,
 }: {
   id: string;
   filters: Filters;
   references: References;
   disabled: boolean;
   onChange: (filters: Filters) => void;
-  onClose: () => void;
 }) {
-  const [showAdvanced, setShowAdvanced] = useState(() =>
-    Boolean(filters.currency || filters.categoryId || filters.product),
-  );
-  const panelId = useId();
   const activeCount = detailedFilterCount(filters);
-  const advancedCount = [filters.currency, filters.categoryId, filters.product].filter(
-    Boolean,
-  ).length;
   const update = (field: keyof Filters, value: string) => onChange({ ...filters, [field]: value });
 
   return (
-    <Card id={id} className="overflow-hidden">
-      <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <FilterIcon className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-foreground">Filtrar movimientos</h3>
-              {activeCount > 0 && (
-                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">
-                  {activeCount} {activeCount === 1 ? 'activo' : 'activos'}
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Acota el historial por fecha, tipo o estado.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          {activeCount > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                onChange({
-                  ...EMPTY_FILTERS,
-                  from: filters.from,
-                  to: filters.to,
-                  result: filters.result,
-                  q: filters.q,
-                })
-              }
-              disabled={disabled}
-              className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Limpiar filtros
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar filtros"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <div id={id} className="flex flex-col gap-4 border-t pb-4 pt-4">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-4 lg:grid-cols-3">
+        <FilterField label="Desde">
+          <input
+            type="date"
+            value={filters.from}
+            max={filters.to || undefined}
+            onChange={(event) => update('from', event.target.value)}
+            disabled={disabled}
+            className={INPUT}
+          />
+        </FilterField>
+        <FilterField label="Hasta">
+          <input
+            type="date"
+            value={filters.to}
+            min={filters.from || undefined}
+            onChange={(event) => update('to', event.target.value)}
+            disabled={disabled}
+            className={INPUT}
+          />
+        </FilterField>
+        <FilterField label="Tipo" wide>
+          <select
+            value={filters.kind}
+            onChange={(event) => update('kind', event.target.value)}
+            disabled={disabled}
+            className={INPUT}
           >
-            <XIcon className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      <div className="border-t border-border bg-muted/20 px-4 py-4 sm:px-5">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-          <fieldset className="lg:col-span-2">
-            <legend className="mb-1.5 text-xs font-semibold text-foreground">Período</legend>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <FilterField label="Desde" subtle>
-                <input
-                  type="date"
-                  value={filters.from}
-                  max={filters.to || undefined}
-                  onChange={(event) => update('from', event.target.value)}
-                  disabled={disabled}
-                  className={FIELD_CLASS}
-                />
-              </FilterField>
-              <FilterField label="Hasta" subtle>
-                <input
-                  type="date"
-                  value={filters.to}
-                  min={filters.from || undefined}
-                  onChange={(event) => update('to', event.target.value)}
-                  disabled={disabled}
-                  className={FIELD_CLASS}
-                />
-              </FilterField>
-            </div>
-            <p className="mt-1.5 text-[11px] text-muted-foreground">
-              Fechas calendario de Chile (America/Santiago), ambas inclusive.
-            </p>
-          </fieldset>
-
-          <FilterField label="Tipo">
-            <select
-              value={filters.kind}
-              onChange={(event) => update('kind', event.target.value)}
-              disabled={disabled}
-              className={FIELD_CLASS}
-            >
-              <option value="">Todos los tipos</option>
-              {Object.entries(KIND_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
+            <option value="">Todos los tipos</option>
+            {Object.entries(KIND_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Categoría" wide>
+          <select
+            value={filters.categoryId}
+            onChange={(event) => update('categoryId', event.target.value)}
+            disabled={disabled}
+            className={INPUT}
+          >
+            <option value="">Todas las categorías</option>
+            {references.categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name} · {category.type === 'income' ? 'Ingreso' : 'Gasto'}
+                {category.deleted_at ? ' (eliminada)' : ''}
+              </option>
+            ))}
+          </select>
+        </FilterField>
+        <FilterField label="Cuenta, tarjeta o deuda" wide>
+          <select
+            value={filters.product}
+            onChange={(event) => update('product', event.target.value)}
+            disabled={disabled}
+            className={INPUT}
+          >
+            <option value="">Todas</option>
+            <optgroup label="Cuentas">
+              {references.accounts.map((account) => (
+                <option key={`account:${account.id}`} value={`account:${account.id}`}>
+                  {account.name}
+                  {account.archived_at ? ' (archivada)' : ''}
                 </option>
               ))}
-            </select>
-          </FilterField>
+            </optgroup>
+            <optgroup label="Tarjetas">
+              {references.cards.map((card) => (
+                <option key={`card:${card.id}`} value={`card:${card.id}`}>
+                  {card.alias}
+                  {card.archived_at ? ' (archivada)' : ''}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Deudas y préstamos">
+              {references.loans.map((loan) => (
+                <option key={`loan:${loan.id}`} value={`loan:${loan.id}`}>
+                  {loan.name}
+                  {loan.archived_at ? ' (archivado)' : ''}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </FilterField>
+        <FilterField label="Moneda" wide>
+          <select
+            value={filters.currency}
+            onChange={(event) => update('currency', event.target.value)}
+            disabled={disabled}
+            className={INPUT}
+          >
+            <option value="">Todas las monedas</option>
+            <option value="CLP">CLP</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+          </select>
+        </FilterField>
+      </div>
 
-          <FilterField label="Revisión">
-            <select
-              value={filters.reconciled}
-              onChange={(event) => update('reconciled', event.target.value)}
-              disabled={disabled}
-              className={FIELD_CLASS}
-            >
-              <option value="">Todos los estados</option>
-              <option value="false">Pendientes de revisar</option>
-              <option value="true">Revisados</option>
-            </select>
-          </FilterField>
-        </div>
-
-        <div className="mt-4 border-t border-border/70 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <ChoicePills
+          label="Revisión"
+          options={REVIEW_STATES}
+          value={filters.reconciled}
+          disabled={disabled}
+          onChange={(value) => update('reconciled', value)}
+        />
+        {activeCount > 0 && (
           <button
             type="button"
-            onClick={() => setShowAdvanced((current) => !current)}
-            aria-expanded={showAdvanced}
-            aria-controls={panelId}
-            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() =>
+              onChange({
+                ...EMPTY_FILTERS,
+                from: filters.from,
+                to: filters.to,
+                result: filters.result,
+                q: filters.q,
+              })
+            }
+            disabled={disabled}
+            className={BUTTON_TEXT}
           >
-            <ChevronDownIcon
-              className={`h-4 w-4 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
-              aria-hidden="true"
-            />
-            Más filtros
-            {advancedCount > 0 && (
-              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-bold text-foreground">
-                {advancedCount}
-              </span>
-            )}
+            Limpiar filtros
           </button>
-
-          {showAdvanced && (
-            <div id={panelId} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <FilterField label="Moneda">
-                <select
-                  value={filters.currency}
-                  onChange={(event) => update('currency', event.target.value)}
-                  disabled={disabled}
-                  className={FIELD_CLASS}
-                >
-                  <option value="">Todas las monedas</option>
-                  <option value="CLP">CLP</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
-              </FilterField>
-              <FilterField label="Categoría">
-                <select
-                  value={filters.categoryId}
-                  onChange={(event) => update('categoryId', event.target.value)}
-                  disabled={disabled}
-                  className={FIELD_CLASS}
-                >
-                  <option value="">Todas las categorías</option>
-                  {references.categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name} · {category.type === 'income' ? 'Ingreso' : 'Gasto'}
-                      {category.deleted_at ? ' (eliminada)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </FilterField>
-              <FilterField label="Producto">
-                <select
-                  value={filters.product}
-                  onChange={(event) => update('product', event.target.value)}
-                  disabled={disabled}
-                  className={FIELD_CLASS}
-                >
-                  <option value="">Todos los productos</option>
-                  <optgroup label="Cuentas">
-                    {references.accounts.map((account) => (
-                      <option key={`account:${account.id}`} value={`account:${account.id}`}>
-                        {account.name}
-                        {account.archived_at ? ' (archivada)' : ''}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Tarjetas">
-                    {references.cards.map((card) => (
-                      <option key={`card:${card.id}`} value={`card:${card.id}`}>
-                        {card.alias}
-                        {card.archived_at ? ' (archivada)' : ''}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Deudas y préstamos">
-                    {references.loans.map((loan) => (
-                      <option key={`loan:${loan.id}`} value={`loan:${loan.id}`}>
-                        {loan.name}
-                        {loan.archived_at ? ' (archivado)' : ''}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </FilterField>
-            </div>
-          )}
-        </div>
+        )}
       </div>
-    </Card>
+    </div>
   );
 }
 
 function FilterField({
   label,
   children,
-  subtle = false,
+  wide = false,
 }: {
   label: string;
   children: ReactNode;
-  subtle?: boolean;
+  /** Takes the whole row on phones; the two dates share one. */
+  wide?: boolean;
 }) {
   return (
-    <label className="flex flex-col gap-1.5 text-xs font-semibold text-foreground">
-      <span className={subtle ? 'sr-only' : undefined}>{label}</span>
+    <label
+      className={`flex min-w-0 flex-col gap-2 font-semibold text-foreground ${wide ? 'col-span-2 sm:col-span-1' : ''}`}
+    >
+      {label}
       {children}
     </label>
   );
@@ -1816,7 +1742,7 @@ function ManualEventDialog({
           />
         )}
 
-        <BaseField
+        <FormField
           label="¿Cuánto fue?"
           htmlFor="event-amount"
           error={fieldError?.field === 'amount' ? fieldError.message : null}
@@ -1847,7 +1773,7 @@ function ManualEventDialog({
               {currency === 'CLP' ? '$' : currency}
             </span>
           </div>
-        </BaseField>
+        </FormField>
 
         <PillField
           legend={
@@ -1927,7 +1853,7 @@ function ManualEventDialog({
         )}
 
         <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
-          <BaseField label="Descripción" htmlFor="event-description">
+          <FormField label="Descripción" htmlFor="event-description">
             <input
               id="event-description"
               value={description}
@@ -1944,8 +1870,8 @@ function ManualEventDialog({
               }
               className={INPUT}
             />
-          </BaseField>
-          <BaseField label="¿Cuándo?" htmlFor="occurred-on">
+          </FormField>
+          <FormField label="¿Cuándo?" htmlFor="occurred-on">
             <input
               id="occurred-on"
               type="date"
@@ -1955,7 +1881,7 @@ function ManualEventDialog({
               required
               className={INPUT}
             />
-          </BaseField>
+          </FormField>
         </div>
 
         {!event && entry === 'expense' && (
@@ -2149,7 +2075,7 @@ function EventDetailDialog({
   const errorAlert = error && (
     <p
       role="alert"
-      className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
+      className="rounded-[10px] border border-rose-300 bg-rose-50 px-4 py-3 text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-300"
     >
       {error}
     </p>
@@ -2168,71 +2094,54 @@ function EventDetailDialog({
       onClose={onClose}
       closeDisabled={submitting}
     >
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-6">
         {event.duplicate_warning && (
-          <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          <p className="rounded-[10px] border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
             Parece que ya existe un registro igual. Revísalo antes de continuar.
           </p>
         )}
         {!action && errorAlert}
 
-        <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/20 p-4">
-          <div>
-            <p className="text-xs font-semibold text-muted-foreground">{eventLabel}</p>
-            <p className={`mt-1 text-2xl font-bold ${amountTone}`}>
-              {money ? formatMoney(money.amount, money.currency) : 'Sin monto'}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {instrumentLabel(event, references)}
-            </p>
-          </div>
-          <span
-            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
-              isReviewed
-                ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300'
-                : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-            }`}
+        <div>
+          <p className="text-muted-foreground">{eventLabel}</p>
+          <p
+            className={`font-display text-4xl font-semibold tabular-nums wrap-anywhere ${amountTone}`}
           >
-            {isReviewed ? 'Revisado' : 'Por revisar'}
-          </span>
+            {money ? formatMoney(money.amount, money.currency) : 'Sin monto'}
+          </p>
         </div>
 
-        <dl className="grid grid-cols-1 gap-x-5 gap-y-3 text-sm sm:grid-cols-2">
+        <dl className="divide-y border-y">
           <DetailTerm label="Fecha" value={formatDate(event.occurred_on)} />
           <DetailTerm label="Cuenta o producto" value={instrumentLabel(event, references)} />
           <DetailTerm label="Categoría" value={categoryLabel(event, references)} />
           {shared && <DetailTerm label="Parte de otra persona" value={shared} />}
           {event.note && <DetailTerm label="Nota" value={event.note} />}
+          <DetailTerm label="Estado" value={isReviewed ? 'Revisado' : 'Por revisar'} />
+          {event.reconciliation_reference && (
+            <DetailTerm label="Comprobante" value={event.reconciliation_reference} />
+          )}
         </dl>
 
-        {!isReviewed ? (
-          <section className="rounded-lg border border-primary/30 bg-primary/5 p-4">
-            <div className="flex items-start gap-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">
-                ✓
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-bold text-foreground">
-                  ¿Este movimiento aparece correctamente en tu cuenta?
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  Compáralo con tu banco o comprobante. Si el monto y la fecha coinciden, márcalo
-                  como revisado.
-                </p>
-                {action !== 'reconcile' && (
-                  <button
-                    type="button"
-                    onClick={() => beginAction('reconcile')}
-                    className="mt-3 rounded-lg bg-primary px-3.5 py-2 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Sí, está correcto
-                  </button>
-                )}
-              </div>
+        {!isReviewed && (
+          <section className="flex flex-col gap-3">
+            <div>
+              <h3 className="text-xl font-semibold">¿Está bien este movimiento?</h3>
+              <p className="mt-1 text-muted-foreground">
+                Compáralo con tu banco o comprobante. Si el monto y la fecha coinciden, márcalo como
+                revisado.
+              </p>
             </div>
-
-            {action === 'reconcile' && (
-              <div className="mt-4 border-t border-primary/20 pt-4">
+            {action !== 'reconcile' ? (
+              <button
+                type="button"
+                onClick={() => beginAction('reconcile')}
+                className={BUTTON_PRIMARY}
+              >
+                Sí, está correcto
+              </button>
+            ) : (
+              <>
                 <FormField label="Comprobante o nota (opcional)" htmlFor="reconciliation-reference">
                   <input
                     id="reconciliation-reference"
@@ -2240,11 +2149,11 @@ function EventDetailDialog({
                     maxLength={120}
                     onChange={(input) => setReference(input.target.value)}
                     placeholder="Ej: transferencia 1234"
-                    className={FIELD_CLASS}
+                    className={INPUT}
                   />
                 </FormField>
-                <div className="mt-3">{errorAlert}</div>
-                <div className="mt-3 flex justify-end gap-2">
+                {errorAlert}
+                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
                   <button
                     type="button"
                     disabled={submitting}
@@ -2252,7 +2161,7 @@ function EventDetailDialog({
                       setAction(null);
                       setError(null);
                     }}
-                    className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+                    className={BUTTON_SECONDARY}
                   >
                     Volver
                   </button>
@@ -2260,255 +2169,191 @@ function EventDetailDialog({
                     type="button"
                     disabled={submitting}
                     onClick={() => void confirmAction()}
-                    className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    className={BUTTON_PRIMARY}
                   >
                     {submitting ? 'Guardando…' : 'Marcar como revisado'}
                   </button>
                 </div>
-              </div>
+              </>
             )}
           </section>
-        ) : (
-          <div className="flex items-start gap-3 rounded-lg border border-teal-200 bg-teal-50 p-4 text-teal-800 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-300">
-            <span className="font-bold">✓</span>
-            <div>
-              <p className="text-sm font-bold">Movimiento revisado</p>
-              <p className="mt-0.5 text-xs">
-                Confirmaste que coincide con tu cuenta o comprobante.
+        )}
+
+        <div className="divide-y border-y">
+          <details>
+            <summary className={DISCLOSURE}>Necesito corregir este registro</summary>
+            <div className="pb-4">
+              <p className="text-muted-foreground">
+                Edita los datos si aún no lo has revisado, o registra una corrección para mantener
+                el historial claro.
               </p>
-              {event.reconciliation_reference && (
-                <p className="mt-1 text-xs">Nota: {event.reconciliation_reference}</p>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {canEdit && (
+                  <button type="button" onClick={onEdit} className={BUTTON_ROW}>
+                    Editar datos
+                  </button>
+                )}
+                <button type="button" onClick={() => beginAction('reverse')} className={BUTTON_ROW}>
+                  Anular registro
+                </button>
+                {(event.kind === 'manual_expense' || event.kind === 'card_purchase') && (
+                  <button
+                    type="button"
+                    onClick={() => beginAction('refund')}
+                    className={BUTTON_ROW}
+                  >
+                    Registrar devolución
+                  </button>
+                )}
+                {!isCorrection && (
+                  <button
+                    type="button"
+                    onClick={() => beginAction('adjust')}
+                    className={BUTTON_ROW}
+                  >
+                    Otra corrección
+                  </button>
+                )}
+              </div>
+
+              {action && action !== 'reconcile' && (
+                <div className="mt-5 flex flex-col gap-4">
+                  <div>
+                    <h4 className="text-lg font-semibold">{correctionTitle}</h4>
+                    <p className="mt-1 text-muted-foreground">
+                      El registro original se conservará para que puedas entender qué ocurrió.
+                    </p>
+                  </div>
+                  <FormField label="Fecha" htmlFor="correction-date">
+                    <input
+                      id="correction-date"
+                      type="date"
+                      value={occurredOn}
+                      onChange={(input) => setOccurredOn(input.target.value)}
+                      className={INPUT}
+                    />
+                  </FormField>
+                  <FormField label="Cuéntanos qué pasó" htmlFor="correction-description">
+                    <input
+                      id="correction-description"
+                      value={description}
+                      maxLength={200}
+                      onChange={(input) => setDescription(input.target.value)}
+                      placeholder="Ej: registré el monto equivocado"
+                      className={INPUT}
+                    />
+                  </FormField>
+                  {errorAlert}
+                  <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setAction(null);
+                        setError(null);
+                      }}
+                      className={BUTTON_SECONDARY}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void confirmAction()}
+                      className={BUTTON_PRIMARY}
+                    >
+                      {submitting ? 'Guardando…' : 'Guardar corrección'}
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
-          </div>
-        )}
+          </details>
 
-        <details className="rounded-lg border border-border">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-foreground">
-            Necesito corregir este registro
-          </summary>
-          <div className="border-t border-border px-4 py-4">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Edita los datos si aún no lo has revisado, o registra una corrección para mantener el
-              historial claro.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {canEdit && (
+          <details>
+            <summary className={DISCLOSURE}>Ver detalles contables</summary>
+            <div className="pb-3">
+              <p className="mb-3 text-muted-foreground">
+                Información técnica usada para calcular saldos e historial.
+              </p>
+              <RowList>
+                {event.account_postings.map((posting) => (
+                  <ItemRow
+                    key={`account-${posting.id}`}
+                    title={
+                      posting.direction === 'inflow' ? 'Entrada de dinero' : 'Salida de dinero'
+                    }
+                    detail={
+                      references.accounts.find((account) => account.id === posting.account_id)
+                        ?.name ?? `Cuenta #${posting.account_id}`
+                    }
+                    amount={formatMoney(posting.amount, posting.currency)}
+                  />
+                ))}
+                {event.result_postings.map((posting) => (
+                  <ItemRow
+                    key={`result-${posting.id}`}
+                    title={`${posting.type === 'income' ? 'Ingreso' : 'Gasto'} · ${componentLabel(posting.component)}`}
+                    detail={
+                      references.categories.find((category) => category.id === posting.category_id)
+                        ?.name ?? `Categoría #${posting.category_id}`
+                    }
+                    amount={formatMoney(posting.amount, posting.currency)}
+                  />
+                ))}
+                {event.card_postings.map((posting) => (
+                  <ItemRow
+                    key={`card-${posting.id}`}
+                    title={
+                      posting.direction === 'increase'
+                        ? 'Aumenta la deuda de la tarjeta'
+                        : 'Disminuye la deuda de la tarjeta'
+                    }
+                    detail={cardBookLabel(posting.card_currency_book_id, references)}
+                    amount={formatMoney(posting.amount, posting.currency)}
+                  />
+                ))}
+                {event.loan_postings.map((posting) => (
+                  <ItemRow
+                    key={`loan-${posting.id}`}
+                    title={
+                      sharedDebt(event)
+                        ? 'Lo que te deben'
+                        : posting.direction === 'increase'
+                          ? 'Aumenta la deuda'
+                          : 'Disminuye la deuda'
+                    }
+                    detail={
+                      references.loans.find((loan) => loan.id === posting.loan_id)?.name ??
+                      `Préstamo #${posting.loan_id}`
+                    }
+                    amount={formatMoney(posting.principal_amount, posting.currency)}
+                  />
+                ))}
+              </RowList>
+              <p className="border-t pt-3 text-sm text-muted-foreground">{impactLabel(event)}</p>
+              {event.original_event_id && (
                 <button
                   type="button"
-                  onClick={onEdit}
-                  className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+                  onClick={() => onOpenRelated(event.original_event_id!)}
+                  className={BUTTON_TEXT}
                 >
-                  Editar datos
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => beginAction('reverse')}
-                className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
-              >
-                Anular registro
-              </button>
-              {(event.kind === 'manual_expense' || event.kind === 'card_purchase') && (
-                <button
-                  type="button"
-                  onClick={() => beginAction('refund')}
-                  className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
-                >
-                  Registrar devolución
-                </button>
-              )}
-              {!isCorrection && (
-                <button
-                  type="button"
-                  onClick={() => beginAction('adjust')}
-                  className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
-                >
-                  Otra corrección
+                  Ver el registro relacionado #{event.original_event_id}
                 </button>
               )}
             </div>
-          </div>
-        </details>
-
-        {action && action !== 'reconcile' && (
-          <div className="rounded-lg border border-border bg-muted/30 p-4">
-            <h4 className="text-sm font-bold text-foreground">{correctionTitle}</h4>
-            <p className="mt-1 text-xs text-muted-foreground">
-              El registro original se conservará para que puedas entender qué ocurrió.
-            </p>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
-              <FormField label="Fecha" htmlFor="correction-date">
-                <input
-                  id="correction-date"
-                  type="date"
-                  value={occurredOn}
-                  onChange={(input) => setOccurredOn(input.target.value)}
-                  className={FIELD_CLASS}
-                />
-              </FormField>
-              <FormField label="Cuéntanos qué pasó" htmlFor="correction-description">
-                <input
-                  id="correction-description"
-                  value={description}
-                  maxLength={200}
-                  onChange={(input) => setDescription(input.target.value)}
-                  placeholder="Ej: registré el monto equivocado"
-                  className={FIELD_CLASS}
-                />
-              </FormField>
-            </div>
-            <div className="mt-3">{errorAlert}</div>
-            <div className="mt-3 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setAction(null);
-                  setError(null);
-                }}
-                className="rounded-lg border border-input px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void confirmAction()}
-                className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-              >
-                {submitting ? 'Guardando…' : 'Guardar corrección'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <details className="rounded-lg border border-border/70">
-          <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-muted-foreground">
-            Ver detalles contables
-          </summary>
-          <div className="space-y-2 border-t border-border px-4 py-4">
-            <p className="mb-3 text-xs text-muted-foreground">
-              Información técnica usada para calcular saldos e historial.
-            </p>
-            {event.account_postings.map((posting) => (
-              <ComponentRow
-                key={`account-${posting.id}`}
-                label={posting.direction === 'inflow' ? 'Entrada de dinero' : 'Salida de dinero'}
-                detail={
-                  references.accounts.find((account) => account.id === posting.account_id)?.name ??
-                  `Cuenta #${posting.account_id}`
-                }
-                amount={posting.amount}
-                currency={posting.currency}
-              />
-            ))}
-            {event.result_postings.map((posting) => (
-              <ComponentRow
-                key={`result-${posting.id}`}
-                label={`${posting.type === 'income' ? 'Ingreso' : 'Gasto'} · ${componentLabel(posting.component)}`}
-                detail={
-                  references.categories.find((category) => category.id === posting.category_id)
-                    ?.name ?? `Categoría #${posting.category_id}`
-                }
-                amount={posting.amount}
-                currency={posting.currency}
-              />
-            ))}
-            {event.card_postings.map((posting) => (
-              <ComponentRow
-                key={`card-${posting.id}`}
-                label={
-                  posting.direction === 'increase'
-                    ? 'Aumenta la deuda de la tarjeta'
-                    : 'Disminuye la deuda de la tarjeta'
-                }
-                detail={cardBookLabel(posting.card_currency_book_id, references)}
-                amount={posting.amount}
-                currency={posting.currency}
-              />
-            ))}
-            {event.loan_postings.map((posting) => (
-              <ComponentRow
-                key={`loan-${posting.id}`}
-                label={
-                  sharedDebt(event)
-                    ? 'Lo que te deben'
-                    : posting.direction === 'increase'
-                      ? 'Aumenta la deuda'
-                      : 'Disminuye la deuda'
-                }
-                detail={
-                  references.loans.find((loan) => loan.id === posting.loan_id)?.name ??
-                  `Préstamo #${posting.loan_id}`
-                }
-                amount={posting.principal_amount}
-                currency={posting.currency}
-              />
-            ))}
-            <p className="pt-2 text-xs text-muted-foreground">{impactLabel(event)}</p>
-            {event.original_event_id && (
-              <button
-                type="button"
-                onClick={() => onOpenRelated(event.original_event_id!)}
-                className="text-xs font-semibold text-primary hover:underline"
-              >
-                Ver el registro relacionado #{event.original_event_id}
-              </button>
-            )}
-          </div>
-        </details>
+          </details>
+        </div>
       </div>
     </DialogShell>
   );
 }
 
-function FormField({
-  label,
-  htmlFor,
-  children,
-}: {
-  label: string;
-  htmlFor: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-xs font-bold text-popover-foreground">
-        {label}
-      </label>
-      {children}
-    </div>
-  );
-}
-
 function DetailTerm({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 text-sm text-foreground">{value}</dd>
-    </div>
-  );
-}
-
-function ComponentRow({
-  label,
-  detail,
-  amount,
-  currency,
-}: {
-  label: string;
-  detail: string;
-  amount: string;
-  currency: CurrencyCode;
-}) {
-  return (
-    <div className="flex flex-col justify-between gap-1 rounded-lg border border-border px-3 py-2 text-sm sm:flex-row sm:items-center">
-      <div>
-        <p className="font-semibold text-foreground">{label}</p>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <p className="font-bold text-foreground">{formatMoney(amount, currency)}</p>
+    <div className="flex justify-between gap-6 py-3">
+      <dt className="flex-none text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right font-semibold wrap-anywhere">{value}</dd>
     </div>
   );
 }
@@ -2660,40 +2505,6 @@ function XIcon(props: SVGProps<SVGSVGElement>) {
     >
       <path d="M18 6 6 18" />
       <path d="m6 6 12 12" />
-    </svg>
-  );
-}
-
-function FilterIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M4 6h16" />
-      <path d="M7 12h10" />
-      <path d="M10 18h4" />
-    </svg>
-  );
-}
-
-function ChevronDownIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="m6 9 6 6 6-6" />
     </svg>
   );
 }
