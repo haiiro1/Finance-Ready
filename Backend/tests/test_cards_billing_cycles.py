@@ -321,6 +321,34 @@ def test_expired_cycle_closes_and_next_month_is_materialized(client, session, mo
     assert updated.json()["due_on"] == "2026-05-01"
 
 
+@pytest.mark.parametrize(
+    ("closing_day", "due_day", "due_dates"),
+    [
+        (5, 20, ["2026-01-20", "2026-02-20"]),
+        (25, 10, ["2026-02-10", "2026-03-10"]),
+        (15, 15, ["2026-02-15", "2026-03-15"]),
+        (20, 31, ["2026-01-31", "2026-02-28"]),
+        # In February both days clamp to the 28th, so the payment moves to March.
+        (30, 31, ["2026-01-31", "2026-03-31"]),
+    ],
+)
+def test_due_date_is_the_first_due_day_after_closing(
+    client, session, monkeypatch, closing_day, due_day, due_dates
+):
+    current = {"today": date(2026, 1, 3)}
+    monkeypatch.setattr(card_service, "_today", lambda _session, _user_id: current["today"])
+    _, token = _make_user(session, "due-date@example.com")
+    card_id = _card(client, token, _institution(client, token))
+    book_id = _credit_book(client, token, card_id, closing_day=closing_day, due_day=due_day).json()[
+        "id"
+    ]
+    current["today"] = date(2026, 2, 1)
+    cycles = client.get(
+        f"{_CARDS}/{card_id}/currency-books/{book_id}/cycles", headers=_auth(token)
+    ).json()["items"]
+    assert [cycle["due_on"] for cycle in reversed(cycles)] == due_dates
+
+
 def test_only_first_open_cycle_can_be_adjusted(client, session, monkeypatch):
     monkeypatch.setattr(card_service, "_today", lambda _session, _user_id: date(2026, 9, 15))
     _, token = _make_user(session, "cycle-adjust@example.com")
