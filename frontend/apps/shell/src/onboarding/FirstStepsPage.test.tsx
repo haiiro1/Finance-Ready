@@ -80,8 +80,7 @@ test('other sections open as usual for a new user', async () => {
 });
 
 test.each([
-  ['Una cuenta del banco', '/bancos-tarjetas?configurar=cuenta'],
-  ['Una tarjeta', '/bancos-tarjetas?configurar=tarjeta'],
+  ['Una cuenta o tarjeta de crédito', '/bancos-tarjetas?configurar=cuenta'],
   ['Plata en efectivo', '/bancos-tarjetas?agregar=efectivo'],
 ])('"%s" opens its form and saves that the user has been here', async (text, path) => {
   await open();

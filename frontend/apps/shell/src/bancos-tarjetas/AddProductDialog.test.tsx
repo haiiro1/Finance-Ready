@@ -116,7 +116,7 @@ afterEach(() => {
 
 test('creates the bank and the account from one form', async () => {
   const container = await open('choose');
-  await click(button(container, /Una cuenta del banco/));
+  await click(button(container, /Una cuenta o tarjeta/));
   await save(container, 'Guardar cuenta');
   expect(alert(container)).toBe('Elige tu banco.');
   await click(button(container, 'BancoEstado'));
@@ -266,6 +266,15 @@ test('a card is always a credit card: debit and prepaid are not asked for', asyn
   expect(container.textContent).not.toContain('Débito');
   expect(container.textContent).not.toContain('Prepago');
   expect(container.textContent).toContain('¿Cuánto cupo tiene?');
+});
+
+test('the credit card is picked beside the account types, keeping the bank', async () => {
+  const container = await open('account', { institutions: [bank(7, 'BancoEstado')] });
+  await click(button(container, 'BancoEstado'));
+  await click(button(container, 'Tarjeta de crédito'));
+  expect(container.textContent).toContain('¿Cuánto cupo tiene?');
+  await click(button(container, 'Corriente'));
+  expect(container.textContent).toContain('¿Cuánto tiene hoy?');
 });
 
 test('cash fills in the empty account every user starts with', async () => {

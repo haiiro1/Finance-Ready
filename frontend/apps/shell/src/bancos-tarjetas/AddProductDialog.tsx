@@ -58,6 +58,12 @@ const ACCOUNT_TYPES: { value: AccountType; label: string; kind: FinancialAccount
   { value: 'billetera', label: 'Billetera o prepago', kind: 'digital_wallet' },
 ];
 
+// The credit card sits beside the account types, not as a product of its own.
+const PRODUCT_TYPES: { value: AccountType | 'credito'; label: string }[] = [
+  ...ACCOUNT_TYPES,
+  { value: 'credito', label: 'Tarjeta de crédito' },
+];
+
 const NETWORKS = ['Visa', 'Mastercard', 'American Express'];
 const CURRENCIES: CurrencyCode[] = ['CLP', 'USD', 'EUR'];
 const CURRENCY_LABELS: Record<CurrencyCode, string> = {
@@ -427,13 +433,16 @@ export function AddProductDialog({
             </Group>
           )}
 
-          {step === 'account' && (
-            <Group label="¿Qué tipo de cuenta es?">
+          {step !== 'cash' && (
+            <Group label="¿Qué es?">
               <ChoicePills
-                options={ACCOUNT_TYPES}
-                value={accountType}
-                disabled={submitting}
-                onChange={(value) => edit(() => setAccountType(value))}
+                options={PRODUCT_TYPES}
+                value={step === 'card' ? 'credito' : accountType}
+                disabled={locked}
+                onChange={(value) => {
+                  if (value !== 'credito') setAccountType(value);
+                  goTo(value === 'credito' ? 'card' : 'account');
+                }}
               />
             </Group>
           )}
