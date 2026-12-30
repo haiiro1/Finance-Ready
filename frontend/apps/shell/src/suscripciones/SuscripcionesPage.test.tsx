@@ -9,6 +9,7 @@ import type {
   SubscriptionParticipant,
 } from '@finance-ready/shared-types';
 import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
+import { listAllCategories } from '../transactions/categoriesApi';
 import { SuscripcionesPage } from './SuscripcionesPage';
 import {
   changeSubscriptionStatus,
@@ -300,4 +301,21 @@ test('a paused subscription can be resumed from its row', async () => {
   await flush();
   expect(changeSubscriptionStatus).toHaveBeenCalledWith('token', 1, 'resume');
   expect(container.textContent).toContain('Reanudaste Streaming.');
+});
+
+test('"Sin categoría" is offered once when the category is optional', async () => {
+  vi.mocked(listAllCategories).mockResolvedValueOnce([
+    category,
+    { ...category, id: 8, name: 'Sin categoría', is_protected: true },
+  ]);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
+  await flush();
+  await click(button(container, 'Agregar suscripción'));
+  await flush();
+  const select = byLabel(container, 'Categoría (opcional)') as unknown as HTMLSelectElement;
+  expect([...select.options].map((option) => option.text)).toEqual(['Sin categoría', 'Servicios']);
 });
