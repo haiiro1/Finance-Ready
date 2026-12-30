@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlmodel import func, select
@@ -430,3 +431,39 @@ def test_dashboard_adds_what_is_pending_from_shared_subscriptions(client, sessio
     )
     [owed] = shared()
     assert owed["currency"] == "CLP" and Decimal(owed["amount"]) == 2000
+
+
+def test_an_earlier_charge_can_be_recorded_without_moving_the_next_one(client, session):
+    auth = _user(session, "earlier@example.com")
+    account = _account(client, auth)
+    category = _category(client, auth)
+    sub = _create(client, auth, amount="11000", account_id=account, category_id=category).json()
+    ana = _participant(client, auth, "Ana")
+    client.put(
+        f"{_SUBS}/{sub['id']}/shares",
+        json={"owner_weight": 4, "shares": [{"participant_id": ana}]},
+        headers=auth,
+    )
+    path = f"{_SUBS}/{sub['id']}/renewals"
+    past = client.get(path, headers=auth).json()["past_due_on"]
+    assert len(past) == 12 and past == sorted(past, reverse=True)
+    assert past[0] < sub["next_renewal_on"]
+
+    def pay(due_on, key, action="pay"):
+        return client.post(
+            f"{path}/{action}", json={"due_on": due_on, "idempotency_key": key}, headers=auth
+        )
+
+    paid = pay(past[1], "old")
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["subscription"]["next_renewal_on"] == sub["next_renewal_on"]
+    assert pay(past[1], "old").json() == paid.json()
+    [owed] = client.get(f"{_SUBS}/responsibilities", headers=auth).json()["items"]
+    assert (owed["due_on"], owed["amount"]) == (past[1], "2200")
+    # Not twice, not off the calendar, and there is nothing to skip in the past.
+    off_calendar = (date.fromisoformat(past[0]) + timedelta(days=1)).isoformat()
+    for rejected in (pay(past[1], "again"), pay(off_calendar, "off"), pay(past[0], "s", "skip")):
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == "renewal_not_due"
+    assert past[1] not in client.get(path, headers=auth).json()["past_due_on"]
+    assert _pay(client, auth, sub["id"], "next")["renewal"]["due_on"] == sub["next_renewal_on"]

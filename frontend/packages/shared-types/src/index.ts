@@ -975,6 +975,8 @@ export type SubscriptionRenewal = {
 export type SubscriptionRenewalList = {
   recorded: SubscriptionRenewal[];
   upcoming: SubscriptionRenewal[];
+  /** Earlier charges not recorded yet. Optional: the web can be deployed before the API. */
+  past_due_on?: string[];
 };
 
 export type RenewalPayRequest = {
