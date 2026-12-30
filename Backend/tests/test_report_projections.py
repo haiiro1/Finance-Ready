@@ -217,3 +217,16 @@ def test_items_say_where_they_come_from(client, session):
     ):
         assert first[("subscription_renewal", subscription_id)]["charged_to"] == name
     assert client.get(_PROJ, headers=_auth(other)).json()["items"] == []
+
+
+def test_a_calendar_year_lists_only_what_falls_due_in_it(client, session):
+    _, token = _user(session, "year@example.com")
+    today = _today(client, token)
+    _subscription(client, token, today + timedelta(days=1))
+    next_year = today.year + 1
+    body = client.get(_PROJ, params={"year": next_year}, headers=_auth(token)).json()
+    assert body["horizon_end"] == date(next_year, 12, 31).isoformat()
+    assert [item["due_on"][:4] for item in body["items"]] == [str(next_year)] * 12
+    for year in (today.year - 1, today.year + projections.MAX_YEARS_AHEAD + 1):
+        response = client.get(_PROJ, params={"year": year}, headers=_auth(token))
+        assert response.status_code == 422

@@ -1300,21 +1300,29 @@ function CategoryField({
   disabled: boolean;
   optional?: boolean;
 }) {
+  // The system category is also called "Sin categoría": when the field is optional,
+  // the empty option stands for both, so it is listed only once.
+  const isSystem = (item: FinancialCategory) => optional && item.is_protected;
+  const systemSelected = references.categories.some(
+    (item) => isSystem(item) && String(item.id) === value,
+  );
   return (
     <FormField label={optional ? 'Categoría (opcional)' : 'Categoría'} htmlFor={id}>
       <select
         id={id}
-        value={value}
+        value={systemSelected ? '' : value}
         onChange={(event) => onChange(event.target.value)}
         className={INPUT_CLASS}
         disabled={disabled}
       >
         <option value="">{optional ? 'Sin categoría' : 'Elige una categoría'}</option>
-        {references.categories.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name}
-          </option>
-        ))}
+        {references.categories
+          .filter((item) => !isSystem(item))
+          .map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
       </select>
       <NewCategoryInline
         token={token}

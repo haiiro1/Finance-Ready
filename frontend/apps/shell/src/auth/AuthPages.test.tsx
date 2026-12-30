@@ -54,11 +54,22 @@ test('an unconfirmed email leads to the code page', async () => {
   expect(alert?.querySelector('a')?.getAttribute('href')).toBe('/verify-email');
 });
 
-test('asks for the password once and still confirms it to the API', async () => {
+test('a different confirmation creates nothing', async () => {
+  const page = await open(<RegisterPage />);
+  byLabel(page, 'Correo').value = 'dani@example.com';
+  byLabel(page, 'Contraseña').value = 'Prueba12345';
+  byLabel(page, 'Confirmar contraseña').value = 'Prueba12346';
+  await submit(page);
+  expect(register).not.toHaveBeenCalled();
+  expect(page.querySelector('[role="alert"]')?.textContent).toContain('no coinciden');
+});
+
+test('sends the password and its confirmation to the API', async () => {
   vi.mocked(register).mockRejectedValue(new Error('Ya hay una cuenta con ese correo.'));
   const page = await open(<RegisterPage />);
   byLabel(page, 'Correo').value = 'dani@example.com';
   byLabel(page, 'Contraseña').value = 'Prueba12345';
+  byLabel(page, 'Confirmar contraseña').value = 'Prueba12345';
   await submit(page);
   expect(register).toHaveBeenCalledWith({
     email: 'dani@example.com',

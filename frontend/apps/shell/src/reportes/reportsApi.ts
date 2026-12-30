@@ -9,6 +9,10 @@ export function getObservedReport(
   return request<ObservedReport>(token, `/reports/observed?${query}`);
 }
 
-export function getProjections(token: string, horizonMonths: number): Promise<ProjectionReport> {
-  return request<ProjectionReport>(token, `/reports/projections?horizon_months=${horizonMonths}`);
+export function getProjections(
+  token: string,
+  horizon: number | { year: number },
+): Promise<ProjectionReport> {
+  const query = typeof horizon === 'number' ? `horizon_months=${horizon}` : `year=${horizon.year}`;
+  return request<ProjectionReport>(token, `/reports/projections?${query}`);
 }

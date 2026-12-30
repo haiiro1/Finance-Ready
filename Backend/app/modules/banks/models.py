@@ -48,6 +48,10 @@ class FinancialAccount(SQLModel, table=True):
             name="ck_financial_accounts_opening_nonnegative",
         ),
         CheckConstraint(
+            "overdraft_limit >= 0",
+            name="ck_financial_accounts_overdraft_nonnegative",
+        ),
+        CheckConstraint(
             "currency != 'CLP' OR opening_amount = CAST(opening_amount AS BIGINT)",
             name="ck_financial_accounts_clp_scale",
         ),
@@ -93,6 +97,11 @@ class FinancialAccount(SQLModel, table=True):
     currency: str = Field(nullable=False, max_length=3)
     opening_amount: Decimal = Field(sa_column=Column(Numeric(19, 4), nullable=False))
     opening_on: date = Field(nullable=False)
+    # Bank line of credit: how far below zero the account may go.
+    overdraft_limit: Decimal = Field(
+        default=Decimal("0"),
+        sa_column=Column(Numeric(19, 4), nullable=False, server_default="0"),
+    )
     seed_key: str | None = Field(default=None, nullable=True, max_length=64)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)

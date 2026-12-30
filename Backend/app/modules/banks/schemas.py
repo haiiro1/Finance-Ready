@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 
-from pydantic import ConfigDict, field_validator, model_validator
+from pydantic import ConfigDict, ValidationInfo, field_validator, model_validator
 from sqlmodel import SQLModel
 
 from app.modules.settings.schemas import CurrencyCode
@@ -40,24 +40,26 @@ def _clean_alias(value: str | None) -> str | None:
     return cleaned
 
 
-def parse_decimal_string(value: object) -> Decimal:
+def parse_decimal_string(value: object, field: str = "opening_amount") -> Decimal:
     if not isinstance(value, str) or not _DECIMAL_PATTERN.fullmatch(value):
-        raise ValueError("opening_amount must be an unsigned decimal string")
+        raise ValueError(f"{field} must be an unsigned decimal string")
     try:
         amount = Decimal(value)
     except InvalidOperation:
-        raise ValueError("opening_amount must be a valid decimal string") from None
+        raise ValueError(f"{field} must be a valid decimal string") from None
     if amount >= _MAX_OPENING_AMOUNT:
-        raise ValueError("opening_amount exceeds NUMERIC(19,4) precision")
+        raise ValueError(f"{field} exceeds NUMERIC(19,4) precision")
     return amount
 
 
-def validate_currency_scale(currency: CurrencyCode | str, amount: Decimal) -> None:
+def validate_currency_scale(
+    currency: CurrencyCode | str, amount: Decimal, field: str = "opening_amount"
+) -> None:
     currency_value = currency.value if isinstance(currency, CurrencyCode) else currency
     scale = max(0, -amount.as_tuple().exponent)
     allowed_scale = 0 if currency_value == "CLP" else 2
     if scale > allowed_scale:
-        raise ValueError(f"{currency_value} opening_amount supports {allowed_scale} decimals")
+        raise ValueError(f"{currency_value} {field} supports {allowed_scale} decimals")
 
 
 def validate_institution_requirement(kind: AccountKind | str, institution_id: int | None) -> None:
@@ -134,16 +136,17 @@ class AccountCreate(SQLModel):
     currency: CurrencyCode
     opening_amount: Decimal
     opening_on: date
+    overdraft_limit: Decimal = Decimal("0")
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
         return _clean_name(value, 120)
 
-    @field_validator("opening_amount", mode="before")
+    @field_validator("opening_amount", "overdraft_limit", mode="before")
     @classmethod
-    def validate_amount_format(cls, value: object) -> Decimal:
-        return parse_decimal_string(value)
+    def validate_amount_format(cls, value: object, info: ValidationInfo) -> Decimal:
+        return parse_decimal_string(value, info.field_name)
 
     @model_validator(mode="after")
     def validate_financial_fields(self) -> "AccountCreate":
@@ -161,16 +164,17 @@ class AccountUpdate(SQLModel):
     currency: CurrencyCode | None = None
     opening_amount: Decimal | None = None
     opening_on: date | None = None
+    overdraft_limit: Decimal | None = None
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str | None) -> str | None:
         return _clean_name(value, 120) if value is not None else None
 
-    @field_validator("opening_amount", mode="before")
+    @field_validator("opening_amount", "overdraft_limit", mode="before")
     @classmethod
-    def validate_amount_format(cls, value: object) -> Decimal | None:
-        return parse_decimal_string(value) if value is not None else None
+    def validate_amount_format(cls, value: object, info: ValidationInfo) -> Decimal | None:
+        return parse_decimal_string(value, info.field_name) if value is not None else None
 
     @model_validator(mode="after")
     def at_least_one_field(self) -> "AccountUpdate":
@@ -193,6 +197,7 @@ class AccountResponse(SQLModel):
     currency: CurrencyCode
     opening_amount: str
     opening_on: date
+    overdraft_limit: str
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None

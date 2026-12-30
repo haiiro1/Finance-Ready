@@ -18,6 +18,7 @@ _AUDITABLE_FIELDS = {
         "currency",
         "opening_amount",
         "opening_on",
+        "overdraft_limit",
         "archived_at",
     },
     "financial_card": {
@@ -115,6 +116,7 @@ _AUDITABLE_FIELDS = {
         "posted_on",
         "description",
         "note",
+        "payment_method",
         "original_event_id",
         "reconciliation_status",
         "reconciled_at",

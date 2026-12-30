@@ -111,6 +111,7 @@ def _account_response(account: FinancialAccount) -> AccountResponse:
         currency=account.currency,
         opening_amount=_decimal_string(account.opening_amount),
         opening_on=account.opening_on,
+        overdraft_limit=_decimal_string(account.overdraft_limit),
         created_at=account.created_at,
         updated_at=account.updated_at,
         archived_at=account.archived_at,
@@ -133,6 +134,7 @@ def _account_snapshot(account: FinancialAccount) -> dict[str, object]:
         "currency": account.currency,
         "opening_amount": account.opening_amount,
         "opening_on": account.opening_on,
+        "overdraft_limit": account.overdraft_limit,
         "archived_at": account.archived_at,
     }
 
@@ -406,7 +408,25 @@ def _validate_related_institution(
         raise InstitutionArchivedError()
 
 
+def _validate_overdraft(kind: str, currency: str, overdraft_limit: Decimal) -> None:
+    try:
+        validate_currency_scale(
+            currency, Decimal(_decimal_string(overdraft_limit)), "overdraft_limit"
+        )
+    except ValueError as exc:
+        raise InvalidAccountValueError(
+            "invalid_currency_scale", str(exc), "overdraft_limit"
+        ) from None
+    if overdraft_limit > 0 and kind != "checking":
+        raise InvalidAccountValueError(
+            "overdraft_requires_checking",
+            "Only checking accounts can have a line of credit",
+            "overdraft_limit",
+        )
+
+
 def create_account(session: Session, user_id: int, data: AccountCreate) -> AccountResponse:
+    _validate_overdraft(data.kind.value, data.currency.value, data.overdraft_limit)
     _validate_related_institution(session, user_id, data.institution_id)
     account = FinancialAccount(
         user_id=user_id,
@@ -417,6 +437,7 @@ def create_account(session: Session, user_id: int, data: AccountCreate) -> Accou
         currency=data.currency.value,
         opening_amount=data.opening_amount,
         opening_on=data.opening_on,
+        overdraft_limit=data.overdraft_limit,
     )
     session.add(account)
     try:
@@ -531,7 +552,11 @@ def update_account(
     opening_amount = (
         data.opening_amount if data.opening_amount is not None else account.opening_amount
     )
+    overdraft_limit = (
+        data.overdraft_limit if data.overdraft_limit is not None else account.overdraft_limit
+    )
     _validate_account_values(kind, currency, opening_amount, institution_id)
+    _validate_overdraft(kind, currency, overdraft_limit)
     _validate_related_institution(session, user_id, institution_id)
     linked_cards = list(
         session.exec(
@@ -556,6 +581,7 @@ def update_account(
     account.kind = kind
     account.currency = currency
     account.opening_amount = opening_amount
+    account.overdraft_limit = overdraft_limit
     if data.name is not None:
         account.name = data.name
         account.normalized_name = normalize_name(data.name)

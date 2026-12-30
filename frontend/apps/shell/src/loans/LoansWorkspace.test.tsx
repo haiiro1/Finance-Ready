@@ -7,7 +7,7 @@ import type {
   LoanInstallment,
   LoanObligation,
 } from '@finance-ready/shared-types';
-import { button, click, deferred, flush, render } from '../test/dom';
+import { button, change, click, deferred, flush, render } from '../test/dom';
 import { LoansWorkspace } from './LoansWorkspace';
 import { listAllInstallments, listAllLoans, payLoan } from './loansApi';
 
@@ -153,4 +153,42 @@ test('loan payment: locks while sending, keeps the key on retry, confirms only a
 
   expect(vi.mocked(payLoan).mock.calls[1][2].idempotency_key).toBe(sent.idempotency_key);
   expect(container.textContent).toContain('Pago registrado junto con su movimiento financiero.');
+});
+
+test('the oldest pending installment is recommended, paying another one ahead is a choice', async () => {
+  vi.mocked(listAllInstallments).mockResolvedValue([
+    { ...installment(31, 1), status: 'paid', paid_amount: '300000' },
+    { ...installment(32, 2), status: 'overdue', paid_amount: '100000' },
+    installment(33, 3),
+  ]);
+  vi.mocked(payLoan).mockResolvedValue({} as never);
+  const { container } = await render(
+    <MemoryRouter>
+      <LoansWorkspace />
+    </MemoryRouter>,
+  );
+  await flush();
+  await click(button(container, 'Pagar cuota'));
+  await flush();
+  await flush();
+  const recommended = container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
+  expect(recommended.getAttribute('aria-pressed')).toBe('true');
+  expect(recommended.textContent?.replace(/\s/g, ' ')).toMatch(
+    /pagar la cuota 2Venció.*\$ 200\.000/,
+  );
+
+  await change(
+    container.querySelector<HTMLSelectElement>('select[aria-label="Otra cuota"]')!,
+    '33',
+  );
+  expect(recommended.getAttribute('aria-pressed')).toBe('false');
+  expect(container.textContent).toContain('La cuota 2 seguirá pendiente');
+
+  await click(recommended);
+  await click(button(container, 'Confirmar pago'));
+  await flush();
+  expect(vi.mocked(payLoan).mock.calls[0][2]).toMatchObject({
+    installment_id: 32,
+    principal_amount: '200000',
+  });
 });

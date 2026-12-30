@@ -49,3 +49,34 @@ test('a session refresh (new token) keeps the amount being typed', async () => {
   await flush();
   expect(amount.value).toBe('250');
 });
+
+test('the oldest billed period is recommended over the open one', async () => {
+  vi.mocked(getCardObligation).mockResolvedValue({ obligation: '1000' } as never);
+  const cycles = [
+    { id: 2, status: 'open', closing_on: '2027-01-01', due_on: '2027-01-10' },
+    { id: 1, status: 'closed', closing_on: '2026-12-01', due_on: '2026-12-10' },
+  ];
+  const noop = () => undefined;
+  const container = document.body.appendChild(document.createElement('div'));
+  await act(async () =>
+    createRoot(container).render(
+      <CardPaymentDialog
+        token="a"
+        card={{ id: 3, alias: 'Visa' } as FinancialCard}
+        book={{ id: 7, currency: 'CLP' } as CardCurrencyBook}
+        cycles={cycles as CardBillingCycle[]}
+        accounts={[{ id: 2, currency: 'CLP', archived_at: null } as FinancialAccount]}
+        today="2026-12-28"
+        onClose={noop}
+        onPaid={noop}
+        onUnauthorized={noop}
+      />,
+    ),
+  );
+  await flush();
+  const [first, second] = container.querySelectorAll('button[aria-pressed]');
+  expect(first.getAttribute('aria-pressed')).toBe('true');
+  expect(first.textContent).toContain('Te toca pagar');
+  expect(first.textContent).toContain('venció');
+  expect(second.textContent).toContain('Adelantar');
+});

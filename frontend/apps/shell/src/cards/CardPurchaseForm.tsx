@@ -13,6 +13,7 @@ import {
   formatMoneyInput,
   normalizeMoneyInput,
 } from '../transactions/money';
+import { shiftMonths } from '../loans/oldDebt';
 import { SharedPartFields } from '../transactions/SharedPartFields';
 import {
   EMPTY_SHARED_PART,
@@ -24,7 +25,12 @@ import { DialogActions } from '../shell/DialogShell';
 import { BUTTON_PRIMARY, INPUT } from '../shell/classes';
 import { createCardPurchase, listAllBillingCycles, type CardsApiError } from './cardsApi';
 import { formatShortDate } from './cardReadings';
-import { currentOpenCycle, unpaidStatement, type CreditBookOption } from './creditBooks';
+import {
+  currentOpenCycle,
+  installmentsBefore,
+  unpaidStatement,
+  type CreditBookOption,
+} from './creditBooks';
 
 /** What a card purchase shares with any other expense. */
 export type PurchaseFields = {
@@ -38,6 +44,8 @@ export type PurchaseFields = {
 export type CardPurchaseDraft = {
   amount: string | null;
   installments: number;
+  /** Installments paid before recording the purchase: they no longer use the credit limit. */
+  paidInstallments: number;
   /** When the first installment is due. */
   dueOn: string | null;
 };
@@ -49,6 +57,7 @@ const ERROR_MESSAGES: Record<string, string> = {
     'Ese estado de cuenta ya está pagado. Elige el siguiente o revisa los períodos en Cuentas y tarjetas.',
   purchase_outside_cycle: 'La fecha de compra no puede ser posterior al cierre del ciclo actual.',
   credit_limit_exceeded: 'La compra supera el cupo disponible de la tarjeta.',
+  installment_amount_too_small: 'El monto es muy chico para tantas cuotas.',
   credit_book_required: 'Solo se pueden registrar compras en cuotas en tarjetas de crédito.',
   category_not_found: 'La categoría seleccionada ya no está disponible.',
   invalid_currency_scale: 'Revisa los decimales permitidos para la moneda de la tarjeta.',
@@ -128,6 +137,8 @@ export function CardPurchaseForm({
   const [ownAmount, setAmount] = useState('');
   const amount = fields?.amount ?? ownAmount;
   const [installments, setInstallments] = useState('1');
+  // Null until the person corrects the number worked out from the purchase date.
+  const [typedPaid, setTypedPaid] = useState<string | null>(null);
   const [ownCategoryId, setCategoryId] = useState(0);
   const chosenCategoryId = fields?.categoryId ?? ownCategoryId;
   // Falls back to the first category until the person picks one that exists.
@@ -146,12 +157,36 @@ export function CardPurchaseForm({
       ? loadedCycles.statement
       : null;
   const period =
-    chosenPeriod ?? (statement && occurredOn >= statement.period_start ? 'statement' : 'current');
+    chosenPeriod ??
+    (statement && (occurredOn >= statement.period_start || Number(installments) > 1)
+      ? 'statement'
+      : 'current');
   const cycle = statement && period === 'statement' ? statement : currentCycle;
+  const count = Number.parseInt(installments, 10);
+  const paidInstallments =
+    typedPaid ??
+    String(
+      cycle && count > 1
+        ? Math.min(count, installmentsBefore(cycle, occurredOn, selected?.book.closing_day ?? null))
+        : 0,
+    );
+  const paidCount = count > 1 ? Number(paidInstallments || '0') : 0;
+  const firstDueOn =
+    cycle && Number.isInteger(paidCount) && paidCount >= 0 && paidCount < count
+      ? shiftMonths(cycle.due_on, -paidCount)
+      : null;
+  const periodQuestion =
+    count > 1 ? '¿Cuándo pagas la próxima cuota?' : '¿Cuándo pagas esta compra?';
   const [ownDescription, setDescription] = useState(defaultDescription);
   const description = fields?.description ?? ownDescription;
   const [ownSharedPart, setSharedPart] = useState(EMPTY_SHARED_PART);
   const sharedPart = fields?.sharedPart ?? ownSharedPart;
+  // Paying the bank says nothing about being paid back, so this one is always asked.
+  const [theirPaid, setTheirPaid] = useState('');
+  const theirPaidCount = Number(theirPaid);
+  const asksTheirPaid = sharedPart.on && firstDueOn !== null && paidCount > 0;
+  const sharedAmount = asksTheirPaid ? canonicalMoney(sharedPart.amount, currency).value : null;
+  const sharedPerson = sharedPart.person.trim() || 'esa persona';
   const [interest, setInterest] = useState('');
   const [fee, setFee] = useState('');
   const [costCategoryId, setCostCategoryId] = useState(0);
@@ -190,12 +225,13 @@ export function CardPurchaseForm({
   useEffect(() => {
     onDraftChange?.({
       amount: amount.trim() ? canonicalMoney(amount, currency).value : null,
-      installments: Number.parseInt(installments, 10) || 0,
+      installments: count || 0,
+      paidInstallments: firstDueOn ? paidCount : 0,
       dueOn: cycle?.due_on ?? null,
     });
     // onDraftChange is expected to be a stable state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, installments, currency, cycle?.due_on]);
+  }, [amount, installments, paidInstallments, currency, cycle?.due_on]);
 
   const submit = async (formEvent?: FormEvent) => {
     formEvent?.preventDefault();
@@ -211,9 +247,12 @@ export function CardPurchaseForm({
     if (!billed.value) return setError(billed.error);
     const { shared, error: sharedError } = parseSharedPart(sharedPart, billed.value, currency);
     if (sharedError) return setError(sharedError);
-    const count = Number.parseInt(installments, 10);
     if (!Number.isInteger(count) || count < 1 || count > 60)
       return setError('Las cuotas deben estar entre 1 y 60.');
+    if (!Number.isInteger(paidCount) || paidCount < 0 || paidCount >= count)
+      return setError(
+        `Las cuotas ya pagadas deben estar entre 0 y ${count - 1}. Si pagaste todas, no queda deuda en la tarjeta.`,
+      );
     if (!occurredOn || occurredOn > cycle.closing_on) {
       return setError(
         `La fecha de compra debe ser anterior o igual al cierre del ciclo (${formatDate(cycle.closing_on)}).`,
@@ -224,6 +263,16 @@ export function CardPurchaseForm({
         fixedDescription === undefined
           ? 'Escribe una descripción.'
           : 'Escribe un nombre para identificarla.',
+      );
+    if (
+      asksTheirPaid &&
+      (!theirPaid.trim() ||
+        !Number.isInteger(theirPaidCount) ||
+        theirPaidCount < 0 ||
+        theirPaidCount >= count)
+    )
+      return setError(
+        `Escribe cuántas cuotas ya te pagó ${sharedPerson}, entre 0 y ${count - 1}. Si ninguna, pon 0.`,
       );
     const interestValue = interest.trim() ? canonicalMoney(interest, currency) : null;
     const feeValue = fee.trim() ? canonicalMoney(fee, currency) : null;
@@ -256,10 +305,13 @@ export function CardPurchaseForm({
       interest_amount: interestValue?.value ?? null,
       fee_amount: feeValue?.value ?? null,
       installments: count,
+      paid_installments: paidCount,
       occurred_on: occurredOn,
       description: finalDescription,
       ...conversion,
-      ...(shared && { shared }),
+      ...(shared && {
+        shared: { ...shared, ...(asksTheirPaid && { paid_installments: theirPaidCount }) },
+      }),
     };
     const payload = JSON.stringify(purchase);
     if (attempt.current?.payload !== payload) {
@@ -339,9 +391,9 @@ export function CardPurchaseForm({
       )}
       {statement && currentCycle && (
         <div className="flex flex-col gap-2">
-          <p className="font-semibold text-foreground">¿Cuándo pagas esta compra?</p>
+          <p className="font-semibold text-foreground">{periodQuestion}</p>
           <ChoicePills
-            label="¿Cuándo pagas esta compra?"
+            label={periodQuestion}
             options={[
               { value: 'statement', label: `El ${formatShortDate(statement.due_on)}` },
               { value: 'current', label: `El ${formatShortDate(currentCycle.due_on)}` },
@@ -360,7 +412,10 @@ export function CardPurchaseForm({
             <>
               Sale en el estado de cuenta que cerró el{' '}
               <strong>{formatDate(cycle.closing_on)}</strong>. Si ya anotaste el total de ese
-              estado, no la agregues: quedaría dos veces.
+              estado,{' '}
+              {count > 1
+                ? 'elige la otra fecha: así esta cuota no queda dos veces.'
+                : 'no la agregues: quedaría dos veces.'}
             </>
           ) : cycle ? (
             <>
@@ -404,6 +459,48 @@ export function CardPurchaseForm({
             className={fieldClass}
           />
         </Labeled>
+        {Number(installments) > 1 && (
+          <Labeled
+            id={`${id}-paid-installments`}
+            label="¿Cuántas ya pagaste?"
+            help={
+              !cycle
+                ? undefined
+                : !firstDueOn
+                  ? 'Según la fecha, ya la pagaste completa. Corrige el número si te quedan cuotas.'
+                  : paidCount > 0
+                    ? `Empezaste a pagarla el ${formatDate(firstDueOn)}. ${count - paidCount === 1 ? 'Queda 1 cuota' : `Quedan ${count - paidCount} cuotas`}: solo eso suma a tu deuda y ocupa cupo.`
+                    : `La primera cuota se paga el ${formatDate(firstDueOn)}.`
+            }
+          >
+            <input
+              id={`${id}-paid-installments`}
+              type="number"
+              min={0}
+              value={paidInstallments}
+              disabled={submitting}
+              onChange={(event) => setTypedPaid(event.target.value)}
+              className={fieldClass}
+            />
+          </Labeled>
+        )}
+        {asksTheirPaid && (
+          <Labeled
+            id={`${id}-their-paid`}
+            label={`¿Cuántas ya te pagó ${sharedPerson}?`}
+            help={`Al banco ya le pagaste ${paidCount}. Si te las devolvió todas, pon ${paidCount}${sharedAmount ? `: de los ${formatMoney(sharedAmount, currency)} solo queda en Deudas lo que falta` : ''}.`}
+          >
+            <input
+              id={`${id}-their-paid`}
+              type="number"
+              min={0}
+              value={theirPaid}
+              disabled={submitting}
+              onChange={(event) => setTheirPaid(event.target.value)}
+              className={fieldClass}
+            />
+          </Labeled>
+        )}
         {!fields && (
           <>
             <Labeled id={`${id}-category`} label="Categoría del gasto">

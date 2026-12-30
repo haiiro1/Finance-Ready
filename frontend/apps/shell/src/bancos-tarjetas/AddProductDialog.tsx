@@ -536,7 +536,8 @@ export function AddProductDialog({
                   />
                 </FormField>
                 <p className="col-span-2 text-sm text-muted-foreground">
-                  Si no debes nada, déjalo vacío. No cuenta como gasto.
+                  Si no debes nada, déjalo vacío. No cuenta como gasto. No sumes las compras que ya
+                  anotaste con “Crédito” en una cuenta: ya se descontaron de ahí.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:gap-x-4">

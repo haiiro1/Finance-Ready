@@ -329,6 +329,16 @@ function formatOptionalMoney(value: string, currency: CurrencyCode): string {
   return canonical ? formatCanonicalMoneyInput(canonical, currency) : '';
 }
 
+/** The installment to pay now: the oldest one still pending. */
+function nextToPay(installments: LoanInstallment[]): LoanInstallment | undefined {
+  return installments.find((item) => !['paid', 'cancelled'].includes(item.status));
+}
+
+function remainingAmount(item: LoanInstallment, currency: CurrencyCode): string {
+  const remaining = Number(item.total_amount) - Number(item.paid_amount ?? 0);
+  return remaining.toFixed(currency === 'CLP' ? 0 : 2);
+}
+
 function normalize(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es-CL');
 }
@@ -358,6 +368,8 @@ function errorMessage(error: LoansApiError): string {
     prepayment_schedule_has_later_payments:
       'Primero revierte los pagos posteriores a este prepago.',
     currency_mismatch: 'La cuenta debe usar la misma moneda que la obligación.',
+    insufficient_funds:
+      'La cuenta no tiene plata suficiente. Paga menos, usa otra cuenta o, si tiene línea de crédito, anótala en Cuentas y tarjetas.',
     idempotency_conflict: 'La operación ya fue enviada con datos diferentes.',
     loan_has_payments: 'Esta deuda ya tiene pagos. Anúlalos en Movimientos antes de cancelarla.',
     shared_debt_from_purchase:
@@ -937,9 +949,7 @@ export function LoansWorkspace() {
   }
 
   async function payNow(loan: LoanObligation) {
-    const next = (await openDetail(loan))?.find(
-      (item) => !['paid', 'cancelled'].includes(item.status),
-    );
+    const next = nextToPay((await openDetail(loan)) ?? []);
     if (next) openPayment(loan, next);
   }
 
@@ -1024,13 +1034,20 @@ export function LoansWorkspace() {
   }
 
   function applyInstallmentToPayment(loan: LoanObligation, installment: LoanInstallment) {
-    const pristine = installment.paid_amount === '0' || installment.paid_amount === '0.00';
+    // Without interest or costs, what is left of a partly paid installment is all principal.
+    const pristine =
+      isZero(installment.paid_amount) || installment.principal_amount === installment.total_amount;
     setPaymentForm((current) => ({
       ...current,
       idempotencyKey: crypto.randomUUID(),
       installmentId: installment.id ? String(installment.id) : '',
       principal: pristine
-        ? formatCanonicalMoneyInput(installment.principal_amount, loan.currency)
+        ? formatCanonicalMoneyInput(
+            isZero(installment.paid_amount)
+              ? installment.principal_amount
+              : remainingAmount(installment, loan.currency),
+            loan.currency,
+          )
         : '',
       interest: pristine ? formatOptionalMoney(installment.interest_amount, loan.currency) : '',
       insurance: pristine ? formatOptionalMoney(installment.insurance_amount, loan.currency) : '',
@@ -1043,8 +1060,7 @@ export function LoansWorkspace() {
 
   function openPayment(loan: LoanObligation, installment?: LoanInstallment) {
     const availableAccounts = eligibleAccounts(loan);
-    const target =
-      installment ?? installments.find((item) => !['paid', 'cancelled'].includes(item.status));
+    const target = installment ?? nextToPay(installments);
     setPrepaymentForm(EMPTY_PREPAYMENT);
     setPrepaymentResult(null);
     setPaymentForm({
@@ -1624,6 +1640,7 @@ function LoanForm({
   const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({
     amount: null,
     installments: 1,
+    paidInstallments: 0,
     dueOn: null,
   });
   const canUseCard =
@@ -2721,7 +2738,7 @@ function CardPurchaseSummary({
     limit && snapshot && draft.amount
       ? amountUnits(limit, currency) -
         amountUnits(snapshot.obligation, currency) -
-        amountUnits(draft.amount, currency)
+        pendingUnits(amountUnits(draft.amount, currency), draft)
       : null;
   return (
     <div className="flex flex-col gap-3.5">
@@ -2738,7 +2755,7 @@ function CardPurchaseSummary({
         <dt className="text-muted-foreground">Cuotas</dt>
         <dd className="text-right font-semibold text-foreground">
           {draft.installments >= 1
-            ? `${draft.installments} ${draft.installments === 1 ? 'ciclo' : 'ciclos'}`
+            ? `${draft.installments} ${draft.installments === 1 ? 'ciclo' : 'ciclos'}${draft.paidInstallments > 0 ? `, ${draft.paidInstallments} ya ${draft.paidInstallments === 1 ? 'pagada' : 'pagadas'}` : ''}`
             : '—'}
         </dd>
         <dt className="text-muted-foreground">Primera cuota</dt>
@@ -2772,6 +2789,16 @@ function unitsToAmount(units: bigint, currency: CurrencyCode): string {
   const negative = units < 0n;
   const absolute = negative ? -units : units;
   return `${negative ? '-' : ''}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
+}
+
+/** What the purchase still owes, rounding each installment half up like the API does. */
+function pendingUnits(
+  total: bigint,
+  { installments, paidInstallments }: CardPurchaseDraft,
+): bigint {
+  if (installments < 1 || paidInstallments < 1 || paidInstallments >= installments) return total;
+  const count = BigInt(installments);
+  return total - ((total * 2n + count) / (count * 2n)) * BigInt(paidInstallments);
 }
 
 function amountUnits(value: string, currency: CurrencyCode): bigint {
@@ -3014,6 +3041,7 @@ function LoanDetail({
             <InstallmentList
               installments={installments}
               currency={loan.currency}
+              lent={loan.direction === 'lent'}
               onPay={loan.status === 'active' && !needsDisbursement ? onOpenPayment : undefined}
             />
           )}
@@ -3211,6 +3239,88 @@ function DisbursementForm({
   );
 }
 
+/** Recommends the installment due now; paying another one ahead is up to the person. */
+function InstallmentChoice({
+  loan,
+  installments,
+  selectedId,
+  disabled,
+  onSelect,
+}: {
+  loan: LoanObligation;
+  installments: LoanInstallment[];
+  selectedId: string;
+  disabled: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const next = nextToPay(installments);
+  if (!next) return null;
+  const others = installments.filter(
+    (item) => item.id && item.id !== next.id && !['paid', 'cancelled'].includes(item.status),
+  );
+  const selected = others.find((item) => String(item.id) === selectedId);
+  const late = next.status === 'overdue';
+  const borrowed = loan.direction === 'borrowed';
+  return (
+    <div className="flex flex-col gap-3 md:col-span-2">
+      <button
+        type="button"
+        aria-pressed={!selected}
+        disabled={disabled}
+        onClick={() => onSelect(String(next.id))}
+        className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] border-2 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          selected ? 'border-border bg-card hover:border-input' : 'border-primary bg-primary/10'
+        }`}
+      >
+        <span>
+          <span className="block font-semibold text-foreground">
+            {borrowed ? 'Te toca pagar' : 'Toca que te paguen'}{' '}
+            {installments.length > 1 ? `la cuota ${next.sequence}` : 'esto'}
+          </span>
+          <span
+            className={`block text-sm ${late ? 'font-semibold text-rose-700 dark:text-rose-300' : 'text-muted-foreground'}`}
+          >
+            {next.due_on
+              ? `${late ? 'Venció' : 'Vence'} el ${formatDate(next.due_on)}`
+              : 'Sin fecha de pago'}
+          </span>
+        </span>
+        <span className="text-xl font-semibold tabular-nums text-foreground">
+          {formatAmount(remainingAmount(next, loan.currency), loan.currency)}
+        </span>
+      </button>
+      {others.length > 0 && (
+        <details open={selected ? true : undefined}>
+          <summary className="min-h-11 cursor-pointer py-2 font-semibold text-foreground">
+            {borrowed ? 'Prefiero pagar otra cuota' : 'Me pagaron otra cuota'}
+          </summary>
+          <select
+            aria-label="Otra cuota"
+            value={selected ? selectedId : ''}
+            disabled={disabled}
+            onChange={(event) => onSelect(event.target.value || String(next.id))}
+            className={inputClass}
+          >
+            <option value="">Elige una cuota</option>
+            {others.map((item) => (
+              <option key={item.id} value={String(item.id)}>
+                Cuota {item.sequence}, {item.status === 'overdue' ? 'venció' : 'vence'} el{' '}
+                {formatDate(item.due_on)},{' '}
+                {formatAmount(remainingAmount(item, loan.currency), loan.currency)}
+              </option>
+            ))}
+          </select>
+          {selected && (
+            <p role="status" className="mt-2 text-sm text-muted-foreground">
+              La cuota {next.sequence} seguirá pendiente. Para volver a ella, elígela arriba.
+            </p>
+          )}
+        </details>
+      )}
+    </div>
+  );
+}
+
 function PaymentForm({
   loan,
   form,
@@ -3248,28 +3358,13 @@ function PaymentForm({
           Puedes corregir el desglose antes de confirmar. Después se conserva como movimiento real.
         </p>
       </div>
-      <Field
-        label="Cuota que estás pagando"
-        help="Selecciona la cuota a la que se aplicará este pago o abono. Si ya tiene pagos parciales, ingresa solo lo que falta."
-        required
-      >
-        <select
-          value={form.installmentId}
-          onChange={(e) => onInstallmentChange(e.target.value)}
-          className={inputClass}
-        >
-          <option value="">Selecciona una cuota</option>
-          {installments
-            .filter((item) => item.id && !['paid', 'cancelled'].includes(item.status))
-            .map((item) => (
-              <option key={item.id ?? `installment-${item.sequence}`} value={item.id ?? ''}>
-                Cuota {item.sequence} ·{' '}
-                {item.due_on ? `vence ${formatDate(item.due_on)}` : 'sin fecha'} ·{' '}
-                {formatAmount(item.total_amount, loan.currency)}
-              </option>
-            ))}
-        </select>
-      </Field>
+      <InstallmentChoice
+        loan={loan}
+        installments={installments}
+        selectedId={form.installmentId}
+        disabled={form.submitting}
+        onSelect={onInstallmentChange}
+      />
       <Field
         label={loan.direction === 'borrowed' ? 'Cuenta desde donde pagas' : 'Cuenta donde recibes'}
         help={
@@ -3609,14 +3704,17 @@ function PrepaymentForm({
 function InstallmentList({
   installments,
   currency,
+  lent = false,
   onPay,
 }: {
   installments: LoanInstallment[];
   currency: CurrencyCode;
+  lent?: boolean;
   onPay?: (installment: LoanInstallment) => void;
 }) {
   if (installments.length === 0)
     return <p className="border-t py-4 text-muted-foreground">No hay cuotas disponibles.</p>;
+  const next = onPay && nextToPay(installments);
   return (
     <div className="max-h-[28rem] overflow-y-auto">
       <RowList>
@@ -3633,7 +3731,18 @@ function InstallmentList({
           return (
             <ItemRow
               key={`${item.id ?? 'preview'}-${item.sequence}`}
-              title={`Cuota ${item.sequence}`}
+              title={
+                item === next ? (
+                  <>
+                    Cuota {item.sequence}
+                    <span className="ml-2 inline-block rounded-full bg-primary/10 px-2.5 py-0.5 text-sm text-primary dark:text-teal-300">
+                      Toca ahora
+                    </span>
+                  </>
+                ) : (
+                  `Cuota ${item.sequence}`
+                )
+              }
               detail={
                 <>
                   {item.status === 'overdue' ? (
@@ -3663,13 +3772,17 @@ function InstallmentList({
                   <button
                     type="button"
                     onClick={() => onPay(item)}
-                    aria-label={`Pagar la cuota ${item.sequence}`}
-                    className={`${BUTTON_ROW} sm:w-28`}
+                    aria-label={`${item === next || item.status === 'overdue' ? 'Pagar' : 'Adelantar'} la cuota ${item.sequence}`}
+                    className={`${item === next ? BUTTON_PRIMARY : BUTTON_ROW} sm:w-32 sm:px-3`}
                   >
-                    Pagar
+                    {item !== next && item.status !== 'overdue'
+                      ? 'Adelantar'
+                      : lent
+                        ? 'Ya me pagó'
+                        : 'Pagar'}
                   </button>
                 ) : onPay ? (
-                  <span className="hidden sm:block sm:w-28" />
+                  <span className="hidden sm:block sm:w-32" />
                 ) : undefined
               }
             />

@@ -38,6 +38,7 @@ from app.modules.transactions.models import (
     LoanPosting,
     ResultPosting,
 )
+from app.modules.transactions.operational import account_position, resolve_cutoff
 from app.modules.transactions.schemas import (
     CardCashAdvanceCreate,
     CardOpeningDebtCreate,
@@ -251,6 +252,28 @@ def _installment_paid_components(
     return {"principal": principal, **result_totals}
 
 
+def _require_funds(
+    session: Session,
+    user_id: int,
+    account: FinancialAccount,
+    amount: Decimal,
+    occurred_on: date,
+) -> None:
+    """A debt can only be paid with the account balance plus its line of credit."""
+    if occurred_on < account.opening_on:
+        return  # The opening balance already includes it.
+    # The lock keeps two simultaneous payments from spending the same money.
+    session.refresh(account, with_for_update=True)
+    cutoff = max(occurred_on, resolve_cutoff(session, user_id, None))
+    balance = Decimal(account_position(session, user_id, account.id, cutoff).position)
+    if amount > balance + account.overdraft_limit:
+        raise InvalidEventValueError(
+            "insufficient_funds",
+            "The account does not have enough money for this payment",
+            "account_id",
+        )
+
+
 def _finish_idempotent(
     session: Session,
     event: FinancialEvent,
@@ -290,7 +313,7 @@ def create_card_purchase(
         except ValueError as exc:
             raise InvalidEventValueError("invalid_currency_scale", str(exc), "shared") from None
 
-    def add_principal(event: FinancialEvent) -> None:
+    def add_principal(event: FinancialEvent, due_dates: list[date]) -> None:
         own_amount = data.billed_amount - (data.shared.amount if data.shared else Decimal("0"))
         if own_amount > 0:
             session.add(
@@ -306,7 +329,15 @@ def create_card_purchase(
                 )
             )
         if data.shared:
-            add_shared_debt(session, event, book.currency, data.shared)
+            amounts = _split(data.shared.amount, data.installments, book.currency)
+            add_shared_debt(
+                session,
+                event,
+                book.currency,
+                data.shared,
+                list(zip(due_dates, amounts, strict=True)) if data.installments > 1 else None,
+                data.shared.paid_installments,
+            )
 
     return _create_card_charge(
         session,
@@ -341,7 +372,7 @@ def create_card_cash_advance(
             "account_id",
         )
 
-    def add_principal(event: FinancialEvent) -> None:
+    def add_principal(event: FinancialEvent, due_dates: list[date]) -> None:
         session.add(
             AccountPosting(
                 user_id=user_id,
@@ -376,10 +407,12 @@ def _create_card_charge(
     kind: str,
     principal: Decimal,
     principal_field: str,
-    add_principal: Callable[[FinancialEvent], None],
+    add_principal: Callable[[FinancialEvent, list[date]], None],
 ) -> EventResponse:
     original_amount = getattr(data, "original_amount", None)
     original_currency = getattr(data, "original_currency", None)
+    paid = getattr(data, "paid_installments", 0)
+    pending = data.installments - paid
     if book.book_type != "credit":
         raise EventStateError(
             "credit_book_required", "Purchases in installments require a credit book"
@@ -419,9 +452,9 @@ def _create_card_charge(
     )
     if not cycles or cycles[0].id != cycle.id:
         raise EventStateError("billing_cycle_locked", "First billing cycle must be current")
-    for used_cycle in cycles[: data.installments]:
+    for used_cycle in cycles[:pending]:
         _reject_paid_cycle(session, user_id, used_cycle)
-    while len(cycles) < data.installments:
+    while len(cycles) < pending:
         next_cycle = cards_service._next_cycle(book, cycles[-1])
         session.add(next_cycle)
         session.flush()
@@ -445,9 +478,10 @@ def _create_card_charge(
         )
         cycles.append(next_cycle)
     total = principal + (data.interest_amount or Decimal("0")) + (data.fee_amount or Decimal("0"))
+    pending_amounts = _split(total, data.installments, book.currency)[paid:]
     if (
         book.credit_limit is not None
-        and _card_outstanding(session, user_id, book.id) + total > book.credit_limit
+        and _card_outstanding(session, user_id, book.id) + sum(pending_amounts) > book.credit_limit
     ):
         raise EventStateError("credit_limit_exceeded", "Purchase exceeds the credit limit")
     event = FinancialEvent(
@@ -468,7 +502,8 @@ def _create_card_charge(
     session.add(event)
     try:
         session.flush()
-        add_principal(event)
+        past = [due_date(cycles[0].due_on, offset) for offset in range(-paid, 0)]
+        add_principal(event, past + [item.due_on for item in cycles[:pending]])
         for component, amount in (
             ("interest", data.interest_amount),
             ("fee", data.fee_amount),
@@ -486,11 +521,7 @@ def _create_card_charge(
                         currency=book.currency,
                     )
                 )
-        for target_cycle, amount in zip(
-            cycles[: data.installments],
-            _split(total, data.installments, book.currency),
-            strict=True,
-        ):
+        for target_cycle, amount in zip(cycles[:pending], pending_amounts, strict=True):
             session.add(
                 CardPosting(
                     user_id=user_id,
@@ -630,6 +661,7 @@ def pay_card_cycle(
             "Payment cannot exceed the billing cycle outstanding amount",
             "amount",
         )
+    _require_funds(session, user_id, account, data.amount, data.occurred_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="card_payment",
@@ -823,6 +855,8 @@ def _apply_loan_payment(
     total = principal + sum(
         (amount or Decimal("0") for amount in components.values()), Decimal("0")
     )
+    if loan.direction == "borrowed":
+        _require_funds(session, user_id, account, total, occurred_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="loan_payment",
@@ -1067,6 +1101,8 @@ def prepay_loan(
     accrued = data.accrued_interest_amount or Decimal("0")
     fee = data.prepayment_fee_amount or Decimal("0")
     total = data.prepayment_amount + accrued + fee
+    if loan.direction == "borrowed":
+        _require_funds(session, user_id, account, total, data.effective_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="loan_payment",

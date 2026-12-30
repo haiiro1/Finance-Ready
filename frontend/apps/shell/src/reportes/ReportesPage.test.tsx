@@ -209,3 +209,38 @@ test('presets request whole calendar periods', async () => {
   expect(presetPeriod('quarter', '2026-01-10')).toEqual({ from: '2025-11-01', to: '2026-01-31' });
   expect(presetPeriod('year', '2026-07-04')).toEqual({ from: '2026-01-01', to: '2026-12-31' });
 });
+
+test('the year view walks past and coming years without asking twice', async () => {
+  vi.mocked(getObservedReport).mockResolvedValue(report);
+  const { container } = await render(
+    <MemoryRouter>
+      <ReportesPage />
+    </MemoryRouter>,
+  );
+  await flush();
+  const arrow = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  await click(button(container, 'Por año'));
+  await flush();
+  expect(container.textContent).toContain('Previsto para lo que queda de 2026');
+
+  // A past year: only what was recorded, and its months come with the same report.
+  vi.mocked(getObservedReport).mockClear();
+  await click(arrow('Año anterior'));
+  await flush();
+  expect(vi.mocked(getObservedReport).mock.calls).toEqual([
+    ['token', { from: '2025-01-01', to: '2025-12-31' }],
+  ]);
+  expect(container.textContent).toContain('En qué gastaste en 2025');
+  expect(container.textContent).not.toContain('Previsto');
+
+  // A coming year: only what is expected.
+  vi.mocked(getObservedReport).mockClear();
+  await click(arrow('Año siguiente'));
+  await click(arrow('Año siguiente'));
+  await flush();
+  expect(getObservedReport).not.toHaveBeenCalled();
+  expect(getProjections).toHaveBeenLastCalledWith('token', { year: 2027 });
+  expect(container.textContent).toContain('Previsto para 2027');
+  expect(container.textContent).not.toContain('En qué gastaste');
+});

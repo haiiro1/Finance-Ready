@@ -56,7 +56,8 @@ def _user(session: Session, email: str) -> dict[str, str]:
 def auth_fixture(session: Session, client):
     auth = _user(session, "goals@example.com")
     # Same day in every test, whatever the hour: "today" follows the user's timezone.
-    client.patch("/api/v1/settings/preferences", json={"timezone": "UTC"}, headers=auth)
+    response = client.patch("/api/v1/settings/financial", json={"timezone": "UTC"}, headers=auth)
+    assert response.status_code == 200, response.text
     return auth
 
 

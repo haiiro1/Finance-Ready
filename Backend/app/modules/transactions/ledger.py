@@ -255,6 +255,7 @@ def event_response(session: Session, event: FinancialEvent) -> EventResponse:
         posted_on=event.posted_on,
         description=event.description,
         note=event.note,
+        payment_method=event.payment_method,
         original_event_id=event.original_event_id,
         reconciliation_status=event.reconciliation_status,
         reconciled_at=event.reconciled_at,
@@ -370,6 +371,7 @@ def event_snapshot(session: Session, event: FinancialEvent) -> dict[str, object]
         "posted_on": event.posted_on,
         "description": event.description,
         "note": event.note,
+        "payment_method": event.payment_method,
         "original_event_id": event.original_event_id,
         "reconciliation_status": event.reconciliation_status,
         "reconciled_at": event.reconciled_at,
@@ -397,9 +399,19 @@ def audit_event(
 
 
 def add_shared_debt(
-    session: Session, event: FinancialEvent, currency: str, shared: SharedPart
+    session: Session,
+    event: FinancialEvent,
+    currency: str,
+    shared: SharedPart,
+    schedule: list[tuple[date | None, Decimal]] | None = None,
+    paid: int = 0,
 ) -> None:
-    """Record what someone else owes from this expense as a debt in the user's favor."""
+    """Record what someone else owes from this expense as a debt in the user's favor.
+
+    A purchase in installments passes their due dates and amounts, and how many were paid back.
+    """
+    schedule = schedule or [(None, shared.amount)]
+    first_due_on = schedule[0][0]
     alias = normalize_name(shared.person)
     person = session.exec(
         select(FinancialCounterparty).where(
@@ -446,8 +458,9 @@ def add_shared_debt(
         principal=shared.amount,
         amortization_method="none",
         rate=Decimal("0"),
-        installment_count=1,
-        started_on=event.occurred_on,
+        installment_count=len(schedule),
+        started_on=min(event.occurred_on, first_due_on or event.occurred_on),
+        first_due_on=first_due_on,
         insurance_amount=Decimal("0"),
         fee_amount=Decimal("0"),
         other_cost_amount=Decimal("0"),
@@ -455,26 +468,30 @@ def add_shared_debt(
     )
     session.add(loan)
     session.flush()
-    session.add(
-        LoanInstallment(
-            user_id=event.user_id,
-            loan_id=loan.id,
-            sequence=1,
-            principal_amount=shared.amount,
-            interest_amount=Decimal("0"),
-            insurance_amount=Decimal("0"),
-            fee_amount=Decimal("0"),
-            other_cost_amount=Decimal("0"),
-            total_amount=shared.amount,
+    for sequence, (due_on, amount) in enumerate(schedule, start=1):
+        session.add(
+            LoanInstallment(
+                user_id=event.user_id,
+                loan_id=loan.id,
+                sequence=sequence,
+                due_on=due_on,
+                principal_amount=amount,
+                interest_amount=Decimal("0"),
+                insurance_amount=Decimal("0"),
+                fee_amount=Decimal("0"),
+                other_cost_amount=Decimal("0"),
+                total_amount=amount,
+                paid_amount=amount if sequence <= paid else Decimal("0"),
+                status="paid" if sequence <= paid else "scheduled",
+            )
         )
-    )
     session.add(
         LoanPosting(
             user_id=event.user_id,
             event_id=event.id,
             loan_id=loan.id,
             direction="increase",
-            principal_amount=shared.amount,
+            principal_amount=sum(amount for _, amount in schedule[paid:]),
             currency=currency,
         )
     )
@@ -531,8 +548,14 @@ def _reject_goal_event(session: Session, event: FinancialEvent) -> None:
 
 def _set_shared_debt_active(session: Session, loan: LoanObligation, active: bool) -> None:
     """The debt lives and dies with the expense that created it."""
+    # Installments paid back before this app were never part of the recorded debt.
+    recorded = session.exec(
+        select(LoanPosting.principal_amount)
+        .join(FinancialEvent, FinancialEvent.id == LoanPosting.event_id)
+        .where(LoanPosting.loan_id == loan.id, FinancialEvent.kind.in_(_SHAREABLE_KINDS))
+    ).one()
     if not active and (
-        loans_service._loan_outstanding_principal(session, loan.user_id, loan.id) < loan.principal
+        loans_service._loan_outstanding_principal(session, loan.user_id, loan.id) < recorded
     ):
         raise EventStateError(
             "shared_debt_has_payments",
@@ -636,6 +659,7 @@ def create_manual_event(session: Session, user_id: int, data: ManualEventCreate)
         occurred_at=data.occurred_at,
         description=data.description,
         note=data.note,
+        payment_method=data.payment_method.value if data.payment_method else None,
         idempotency_key=data.idempotency_key,
         payload_hash=fingerprint,
     )
@@ -680,6 +704,7 @@ def _manual_payload(
         "occurred_at": event.occurred_at,
         "description": event.description,
         "note": event.note,
+        "payment_method": event.payment_method,
     }
     if event.kind == "account_transfer":
         values["source_account_id"] = next(
@@ -721,6 +746,7 @@ def update_manual_event(
     event.occurred_at = merged.occurred_at
     event.description = merged.description
     event.note = merged.note
+    event.payment_method = merged.payment_method.value if merged.payment_method else None
     event.updated_at = datetime.now(timezone.utc)
     session.add(event)
     try:

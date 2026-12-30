@@ -31,7 +31,18 @@ def observed_report(
 @router.get("/projections", response_model=ProjectionResponse)
 def projected_commitments(
     horizon_months: int = Query(default=3, ge=1, le=projections.MAX_HORIZON_MONTHS),
+    year: int | None = Query(default=None, ge=2000, le=2200),
     current_user: User = Depends(get_financial_user),
     session: Session = Depends(get_session),
 ):
-    return projections.projections(session, current_user.id, horizon_months)
+    try:
+        return projections.projections(session, current_user.id, horizon_months, year)
+    except projections.InvalidYearError:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_year",
+                "message": "El año está fuera del rango disponible",
+                "field": "year",
+            },
+        ) from None

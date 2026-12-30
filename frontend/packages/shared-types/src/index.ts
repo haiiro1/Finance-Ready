@@ -109,6 +109,8 @@ export type FinancialAccount = {
   currency: CurrencyCode;
   opening_amount: string;
   opening_on: string;
+  /** Bank line of credit: how far below zero the account may go. */
+  overdraft_limit: string;
   created_at: string;
   updated_at: string;
   archived_at: string | null;
@@ -121,6 +123,7 @@ export type FinancialAccountCreateRequest = {
   currency: CurrencyCode;
   opening_amount: string;
   opening_on: string;
+  overdraft_limit?: string;
 };
 
 export type FinancialAccountUpdateRequest = Partial<FinancialAccountCreateRequest>;
@@ -469,6 +472,9 @@ export type LoanPosting = {
   currency: CurrencyCode;
 };
 
+/** How an expense was paid when its card is not recorded here; it only labels the expense. */
+export type PaymentMethod = 'debit' | 'credit';
+
 export type FinancialEvent = {
   id: number;
   kind: FinancialEventKind;
@@ -477,6 +483,7 @@ export type FinancialEvent = {
   posted_on: string | null;
   description: string;
   note: string | null;
+  payment_method: PaymentMethod | null;
   original_event_id: number | null;
   reconciliation_status: ReconciliationStatus;
   reconciled_at: string | null;
@@ -552,6 +559,9 @@ export type AccountPosition = {
 /** The part of an expense that someone else will pay back. */
 export type SharedPart = { person: string; amount: string };
 
+/** `paid_installments`: how many that person already paid back before recording the purchase. */
+export type CardSharedPart = SharedPart & { paid_installments?: number };
+
 export type CardOpeningDebtRequest = {
   card_currency_book_id: number;
   /** The statement that bills it; without one, the current period. */
@@ -570,6 +580,7 @@ export type CardPurchaseRequest = {
   interest_amount?: string | null;
   fee_amount?: string | null;
   installments: number;
+  paid_installments?: number;
   occurred_on: string;
   description: string;
   idempotency_key: string;
@@ -579,7 +590,7 @@ export type CardPurchaseRequest = {
   rate_source?: string | null;
   rate_observed_at?: string | null;
   converted_at?: string | null;
-  shared?: SharedPart;
+  shared?: CardSharedPart;
 };
 
 export type CardCashAdvanceRequest = {
@@ -668,6 +679,7 @@ export type ManualFinancialEventCreateRequest = {
   occurred_on: string;
   description: string;
   note?: string | null;
+  payment_method?: PaymentMethod | null;
   shared?: SharedPart;
 };
 
