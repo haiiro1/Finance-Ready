@@ -4,12 +4,15 @@ import { MemoryRouter } from 'react-router-dom';
 import type {
   FinancialAccount,
   FinancialCategory,
+  FinancialCounterparty,
   LoanInstallment,
   LoanObligation,
+  SubscriptionResponsibility,
 } from '@finance-ready/shared-types';
 import { button, change, click, deferred, flush, render } from '../test/dom';
 import { LoansWorkspace } from './LoansWorkspace';
-import { listAllInstallments, listAllLoans, payLoan } from './loansApi';
+import { listAllCounterparties, listAllInstallments, listAllLoans, payLoan } from './loansApi';
+import { listResponsibilities, reimburse } from '../subscriptions/subscriptionsApi';
 
 // Stable like the real AuthProvider: a new logout per render would re-run the load effects forever.
 const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
@@ -32,6 +35,10 @@ vi.mock('../cards/cardsApi', () => ({
   listAllBillingCycles: vi.fn(async () => []),
   getCardObligation: vi.fn(),
   createCardCashAdvance: vi.fn(),
+}));
+vi.mock('../subscriptions/subscriptionsApi', () => ({
+  listResponsibilities: vi.fn(async () => ({ items: [] })),
+  reimburse: vi.fn(),
 }));
 vi.mock('./loansApi', async (original) => ({
   ...(await original<typeof import('./loansApi')>()),
@@ -191,4 +198,94 @@ test('the oldest pending installment is recommended, paying another one ahead is
     installment_id: 32,
     principal_amount: '200000',
   });
+});
+
+const charge = (id: number, person: string, dueOn: string): SubscriptionResponsibility => ({
+  id,
+  subscription_id: 1,
+  subscription_name: 'YouTube',
+  renewal_id: id,
+  due_on: dueOn,
+  participant_id: 1,
+  participant_alias: person,
+  amount: '2200',
+  reimbursed_amount: '0',
+  pending_amount: '2200',
+  currency: 'CLP',
+  status: 'pending',
+  created_at: stamp,
+});
+
+test('shared subscriptions are owed by person and month next to their other debts', async () => {
+  const year = new Date().getFullYear();
+  vi.mocked(listAllLoans).mockResolvedValue([
+    {
+      ...loan,
+      id: 20,
+      direction: 'lent',
+      counterparty_id: 3,
+      institution_id: null,
+      name: 'Entradas',
+      principal: '10000',
+      outstanding_principal: '10000',
+      installment_count: 1,
+      first_due_on: null,
+      next_installment: null,
+    } as LoanObligation,
+  ]);
+  vi.mocked(listAllCounterparties).mockResolvedValueOnce([
+    { id: 3, alias: 'sandra ', archived_at: null } as FinancialCounterparty,
+  ]);
+  vi.mocked(listResponsibilities).mockResolvedValueOnce({
+    items: [
+      charge(2, 'Sandra', `${year}-02-28`),
+      charge(1, 'Sandra', `${year}-01-28`),
+      charge(3, 'Seba', `${year}-01-28`),
+    ],
+  });
+  const { container } = await render(
+    <MemoryRouter>
+      <LoansWorkspace />
+    </MemoryRouter>,
+  );
+  await flush();
+  const text = () => container.textContent!.replace(/\s/g, ' ');
+  expect(text()).toContain('te deben $ 16.600.');
+  expect(text()).toContain(
+    'Sandra$ 14.400YouTube, eneroCobro del 28 de enero$ 2.200Ya me pagóYouTube, febrero',
+  );
+  expect(text()).toContain('Entradas');
+  expect(text()).toContain('SebaYouTube, cobro del 28 de enero$ 2.200');
+  expect(text()).not.toContain('cuota');
+
+  vi.mocked(reimburse).mockResolvedValueOnce({} as never);
+  await click(container.querySelector('[aria-label="Ya me pagó: Sandra, YouTube, enero"]')!);
+  await click(button(document.body, 'Registrar pago'));
+  await flush();
+  expect(vi.mocked(reimburse).mock.calls[0].slice(1)).toMatchObject([
+    1,
+    { account_id: 4, amount: '2200' },
+  ]);
+  expect(listResponsibilities).toHaveBeenCalledTimes(2);
+  expect(text()).toContain('Registraste que Sandra te pagó $ 2.200.');
+});
+
+test('debts still show when shared subscriptions fail to load', async () => {
+  vi.mocked(listResponsibilities).mockRejectedValueOnce({
+    status: 500,
+    code: 'server_error',
+    message: '',
+    field: null,
+  });
+  const { container } = await render(
+    <MemoryRouter>
+      <LoansWorkspace />
+    </MemoryRouter>,
+  );
+  await flush();
+  expect(container.textContent).toContain('Crédito de consumo');
+  expect(container.textContent).toContain('No pudimos cargar tus suscripciones compartidas');
+  await click(button(container, 'Reintentar'));
+  await flush();
+  expect(container.textContent).toContain('Nadie te debe por ahora.');
 });

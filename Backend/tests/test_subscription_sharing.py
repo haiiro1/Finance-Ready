@@ -346,3 +346,87 @@ def test_summary_monthly_cost_my_part_and_owed(client, session, monkeypatch):
         "upcoming_shared": [],
         "in_clp": None,
     }
+
+
+def test_expense_already_owed_as_a_debt_cannot_be_split_again(client, session):
+    auth = _user(session, "double@example.com")
+    account = _account(client, auth)
+    category = _category(client, auth)
+    sub = _create(client, auth, amount="11000", account_id=account, category_id=category).json()
+    expense = client.post(
+        _TRANSACTIONS,
+        json={
+            "kind": "manual_expense",
+            "account_id": account,
+            "category_id": category,
+            "amount": "11000",
+            "currency": "CLP",
+            "occurred_on": "2026-09-15",
+            "description": "YouTube",
+            "shared": {"person": "Sandra", "amount": "2200"},
+        },
+        headers=auth,
+    ).json()
+    sandra = _participant(client, auth, "Sandra")
+
+    def share(shares):
+        rule = client.put(
+            f"{_SUBS}/{sub['id']}/shares",
+            json={"owner_weight": 4, "shares": shares},
+            headers=auth,
+        )
+        assert rule.status_code == 200, rule.text
+
+    def link(key):
+        return client.post(
+            f"{_SUBS}/{sub['id']}/renewals/pay",
+            json={
+                "due_on": sub["next_renewal_on"],
+                "idempotency_key": key,
+                "event_id": expense["id"],
+            },
+            headers=auth,
+        )
+
+    share([{"participant_id": sandra}])
+    blocked = link("twice")
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "event_already_shared"
+    assert client.get(f"{_SUBS}/responsibilities", headers=auth).json()["items"] == []
+    # Without a split there is nothing to count twice.
+    share([])
+    assert link("once").status_code == 200
+
+
+def test_dashboard_adds_what_is_pending_from_shared_subscriptions(client, session):
+    auth = _user(session, "home@example.com")
+    account = _account(client, auth)
+    category = _category(client, auth)
+    sub = _create(client, auth, amount="11000", account_id=account, category_id=category).json()
+    ana = _participant(client, auth, "Ana")
+    client.put(
+        f"{_SUBS}/{sub['id']}/shares",
+        json={"owner_weight": 4, "shares": [{"participant_id": ana}]},
+        headers=auth,
+    )
+
+    def shared():
+        response = client.get(f"{_TRANSACTIONS}/dashboard", headers=auth)
+        assert response.status_code == 200, response.text
+        return response.json()["shared"]
+
+    assert shared() == []
+    paid = _pay(client, auth, sub["id"], "home-1")
+    [item] = client.get(f"{_SUBS}/responsibilities", headers=auth).json()["items"]
+    client.post(
+        f"{_SUBS}/responsibilities/{item['id']}/reimbursements",
+        json={
+            "account_id": account,
+            "amount": "200",
+            "occurred_on": paid["renewal"]["due_on"],
+            "idempotency_key": "home-r",
+        },
+        headers=auth,
+    )
+    [owed] = shared()
+    assert owed["currency"] == "CLP" and Decimal(owed["amount"]) == 2000

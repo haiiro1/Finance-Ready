@@ -14,6 +14,8 @@ export function errorMessage(error: TransactionsApiError): string {
     subscription_cancelled: 'La suscripción está cancelada.',
     subscription_archived: 'La suscripción está archivada.',
     subscription_paused: 'Reanuda la suscripción para registrar cobros.',
+    event_already_shared:
+      'Ese gasto ya tiene una parte anotada en Deudas. Elige otro o regístralo sin esa parte, para no contar lo mismo dos veces.',
     event_not_linkable: 'Solo puedes vincular gastos o compras con tarjeta.',
     idempotency_conflict: 'Los datos cambiaron desde el intento anterior. Intenta de nuevo.',
     invalid_currency_scale: 'Revisa los decimales del monto.',

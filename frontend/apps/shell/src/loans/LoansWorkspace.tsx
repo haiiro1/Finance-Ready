@@ -26,6 +26,7 @@ import type {
   LoanDisbursementMode,
   LoanRatePeriod,
   LoanSchedule,
+  SubscriptionResponsibility,
 } from '@finance-ready/shared-types';
 import { Card } from '@finance-ready/ui-kit';
 import { useAuth } from '../auth/useAuth';
@@ -78,6 +79,8 @@ import {
   type LoansApiError,
 } from './loansApi';
 import { useCardDebts, type CardDebt } from './cardDebts';
+import { useSharedDebts } from './sharedDebts';
+import { ReimbursementDialog } from '../suscripciones/SharedPayments';
 import { DebtHistory, DebtsOverview } from './DebtsOverview';
 import { debtMascotLine, installmentLine, moneyTotal, totalsLine } from './debtSummary';
 import { OldDebtDialog } from './OldDebtDialog';
@@ -433,6 +436,9 @@ export function LoansWorkspace() {
   const [cardReloadKey, setCardReloadKey] = useState(0);
   const cardDebts = useCardDebts(token, creditBooks.books, cardReloadKey);
   const [payingCard, setPayingCard] = useState<CardDebt | null>(null);
+  const [sharedReloadKey, setSharedReloadKey] = useState(0);
+  const sharedDebts = useSharedDebts(token, sharedReloadKey, logout);
+  const [reimbursing, setReimbursing] = useState<SubscriptionResponsibility | null>(null);
   const closeCardPayment = useCallback(() => setPayingCard(null), []);
 
   const reload = useCallback(
@@ -519,6 +525,11 @@ export function LoansWorkspace() {
 
   const cardsError = creditBooks.error ?? cardDebts.error;
   const cardsLoading = !cardsError && (creditBooks.loading || cardDebts.debts === null);
+  const sharedLoading = !sharedDebts.error && sharedDebts.debts === null;
+  const owedToMe = (sharedDebts.debts ?? []).map((item) => ({
+    person: item.participant_alias,
+    money: { amount: item.pending_amount, currency: item.currency },
+  }));
   const currentLoans = activeLoans.filter((loan) => loan.status === 'active');
   const owedLoans = currentLoans.filter((loan) => loan.direction === 'borrowed');
   const lentLoans = currentLoans.filter((loan) => loan.direction === 'lent');
@@ -534,7 +545,10 @@ export function LoansWorkspace() {
       currency: debt.option.book.currency,
     })),
   ]);
-  const lentTotal = moneyTotal(lentLoans.map(outstanding));
+  const lentTotal = moneyTotal([
+    ...lentLoans.map(outstanding),
+    ...owedToMe.map((item) => item.money),
+  ]);
   const mascotLine = debtMascotLine(
     [
       ...owedLoans.map((loan) => ({
@@ -543,12 +557,15 @@ export function LoansWorkspace() {
       })),
       ...owedCards.map((debt) => ({ name: debt.option.card.alias, dueOn: debt.dueOn })),
     ],
-    lentLoans
-      .filter((loan) => !isZero(loan.outstanding_principal))
-      .map((loan) => ({
-        person: counterpartyById.get(loan.counterparty_id ?? 0)?.alias ?? loan.name,
-        money: outstanding(loan),
-      })),
+    [
+      ...lentLoans
+        .filter((loan) => !isZero(loan.outstanding_principal))
+        .map((loan) => ({
+          person: counterpartyById.get(loan.counterparty_id ?? 0)?.alias ?? loan.name,
+          money: outstanding(loan),
+        })),
+      ...owedToMe,
+    ],
     localToday(),
   );
 
@@ -1345,8 +1362,16 @@ export function LoansWorkspace() {
         ) : (
           <PageHeader
             title="Deudas y préstamos"
-            subtitle={cardsLoading ? 'Sumando lo que debes…' : totalsLine(owedTotal, lentTotal)}
-            says={cardsLoading || cardDebts.error ? null : mascotLine}
+            subtitle={
+              cardsLoading || sharedLoading
+                ? 'Sumando lo que debes…'
+                : totalsLine(owedTotal, lentTotal)
+            }
+            says={
+              cardsLoading || cardDebts.error || sharedLoading || sharedDebts.error
+                ? null
+                : mascotLine
+            }
             underMore
             actions={
               <>
@@ -1459,12 +1484,32 @@ export function LoansWorkspace() {
           />
         )}
 
+        {reimbursing && token && (
+          <ReimbursementDialog
+            token={token}
+            item={reimbursing}
+            accounts={accounts.filter(
+              (account) =>
+                account.archived_at === null && account.currency === reimbursing.currency,
+            )}
+            onClose={() => setReimbursing(null)}
+            onDone={(message) => {
+              setReimbursing(null);
+              setSharedReloadKey((value) => value + 1);
+              setSuccess(message);
+            }}
+            onUnauthorized={logout}
+          />
+        )}
+
         {!focusedView && (
           <>
             <DebtsOverview
               loans={activeLoans}
               cards={cardsLoading ? null : cardDebts.debts}
               cardsError={cardsError}
+              shared={sharedDebts.debts}
+              sharedError={sharedDebts.error}
               today={localToday()}
               institutionById={institutionById}
               counterpartyById={counterpartyById}
@@ -1473,6 +1518,11 @@ export function LoansWorkspace() {
                   ? setBooksAttempt((value) => value + 1)
                   : setCardReloadKey((value) => value + 1)
               }
+              onRetryShared={() => setSharedReloadKey((value) => value + 1)}
+              onReimburse={(item) => {
+                clearMessages();
+                setReimbursing(item);
+              }}
               onOpen={(loan) => void openDetail(loan)}
               onPay={(loan) => void payNow(loan)}
               onContinueDraft={editDraft}

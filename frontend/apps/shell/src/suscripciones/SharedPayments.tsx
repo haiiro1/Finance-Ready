@@ -111,7 +111,7 @@ export function SharedPaymentsPanel({
         <div>
           <h3 className="text-sm font-semibold text-foreground">Pagos compartidos</h3>
           <p className="mt-1 text-sm text-muted-foreground">
-            Lo que te deben por suscripciones que pagas tú.
+            Lo que te deben por suscripciones que pagas tú. También está en Deudas.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -471,7 +471,8 @@ function ParticipantsEditor({
   );
 }
 
-function ReimbursementDialog({
+/** Notes money a person paid back for one charge; also used from Deudas. */
+export function ReimbursementDialog({
   token,
   item,
   accounts,

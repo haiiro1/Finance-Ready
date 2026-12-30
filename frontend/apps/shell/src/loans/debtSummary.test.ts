@@ -44,5 +44,8 @@ test('the raccoon mentions what is most urgent', () => {
   expect(say('2026-12-28')).toBe('Hoy toca pagar Notebook.');
   expect(say('2027-01-04')).toBe('El 4 de enero toca pagar Notebook.');
   expect(say('2027-01-05')).toBe('Cami todavía te debe $ 45.000.');
+  expect(plain(debtMascotLine([], [...lent, { ...lent[0], person: 'cami' }], '2026-12-28'))).toBe(
+    'Cami todavía te debe $ 90.000.',
+  );
   expect(debtMascotLine([], [], '2026-12-28')).toBe('Qué rico no deberle a nadie.');
 });

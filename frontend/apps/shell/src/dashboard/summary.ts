@@ -44,6 +44,7 @@ export function debtLine(data: FinancialDashboard): string {
       data.default_currency,
       ...(data.cards ?? []).map((row) => row.currency),
       ...(data.loans ?? []).map((row) => row.currency),
+      ...(data.shared ?? []).map((row) => row.currency),
     ]),
   ];
   const sentences = currencies.flatMap((currency) => {
@@ -73,9 +74,11 @@ export function debtLine(data: FinancialDashboard): string {
     } else if (owesLoan) {
       result.push(`Debes ${money(loan.payable_principal)}.`);
     }
-    if (loan && isPositiveAmount(loan.receivable_principal)) {
-      result.push(`Te deben ${money(loan.receivable_principal)}.`);
-    }
+    const lent = sumAmounts([
+      loan?.receivable_principal ?? '0',
+      data.shared?.find((row) => row.currency === currency)?.amount ?? '0',
+    ]);
+    if (isPositiveAmount(lent)) result.push(`Te deben ${money(lent)}.`);
     return result;
   });
   // An active loan whose money was never recorded has installments but no principal owed yet.

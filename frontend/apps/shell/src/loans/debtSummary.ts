@@ -16,6 +16,19 @@ export function moneyTotal(items: Money[]): string {
   }).join(' y ');
 }
 
+/** Same person however it was typed, like the backend compares names. */
+export function personKey(name: string): string {
+  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** "enero", or "noviembre de 2026" when it is not this year. */
+export function monthName(value: string, today: string): string {
+  return new Intl.DateTimeFormat('es-CL', {
+    month: 'long',
+    ...(value.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
+  }).format(new Date(`${value}T12:00:00`));
+}
+
 /** "Debes $ 560.400 y te deben $ 45.000." */
 export function totalsLine(owed: string, lent: string): string {
   if (owed && lent) return `Debes ${owed} y te deben ${lent}.`;
@@ -58,8 +71,9 @@ export function debtMascotLine(
       : `El ${formatShortDate(next.dueOn!)} toca pagar ${next.name}.`;
   }
   if (lent[0]) {
-    const { person, money } = lent[0];
-    return `${person} todavía te debe ${formatMoney(money.amount, money.currency)}.`;
+    const { person } = lent[0];
+    const theirs = lent.filter((item) => personKey(item.person) === personKey(person));
+    return `${person} todavía te debe ${moneyTotal(theirs.map((item) => item.money))}.`;
   }
   return owed.length ? null : 'Qué rico no deberle a nadie.';
 }
