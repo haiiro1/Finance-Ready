@@ -178,11 +178,14 @@ export function CardPaymentDialog({
       ) : (
         <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-6">
           <fieldset>
-            <legend className="mb-2 font-semibold text-foreground">¿Qué período pagas?</legend>
+            <legend className="mb-2 font-semibold text-foreground">¿Qué pagas?</legend>
             <div className="grid gap-2 sm:grid-cols-2">
-              {options.map((option) => {
+              {options.map((option, index) => {
                 const active = option.cycle.id === cycleId;
                 const billed = option.cycle.status === 'closed';
+                // Oldest first, so the first one is what corresponds now.
+                const next = index === 0;
+                const late = billed && option.cycle.due_on < today;
                 return (
                   <button
                     key={option.cycle.id}
@@ -190,17 +193,23 @@ export function CardPaymentDialog({
                     aria-pressed={active}
                     disabled={submitting}
                     onClick={() => chooseCycle(option)}
-                    className={`rounded-[10px] border-2 bg-card px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                      active ? 'border-primary' : 'border-border hover:border-input'
-                    }`}
+                    className={`rounded-[10px] border-2 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      next ? 'sm:col-span-2' : ''
+                    } ${active ? 'border-primary bg-primary/10' : 'border-border bg-card hover:border-input'}`}
                   >
                     <span className="block font-semibold text-foreground">
-                      {billed ? 'Facturado' : 'Por facturar'}
+                      {!billed
+                        ? next
+                          ? 'Lo próximo, todavía no se factura'
+                          : 'Adelantar'
+                        : next
+                          ? 'Te toca pagar'
+                          : 'También facturado'}
                     </span>
                     <span className="block text-sm text-muted-foreground">
                       {formatMoney(option.pending, currency)},{' '}
                       {billed
-                        ? `paga hasta el ${formatShortDate(option.cycle.due_on)}`
+                        ? `${late ? 'venció' : 'paga hasta'} el ${formatShortDate(option.cycle.due_on)}`
                         : `cierra el ${formatShortDate(option.cycle.closing_on)}`}
                     </span>
                   </button>
