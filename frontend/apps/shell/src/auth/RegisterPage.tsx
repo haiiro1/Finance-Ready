@@ -22,6 +22,9 @@ export function RegisterPage() {
     const form = e.currentTarget;
     const email = (form.elements.namedItem('email') as HTMLInputElement).value;
     const password = (form.elements.namedItem('password') as HTMLInputElement).value;
+    const passwordConfirmation = (
+      form.elements.namedItem('password_confirmation') as HTMLInputElement
+    ).value;
     const fullName = (form.elements.namedItem('full_name') as HTMLInputElement).value.trim();
     const honeypot = (form.elements.namedItem('website') as HTMLInputElement).value;
 
@@ -31,13 +34,18 @@ export function RegisterPage() {
       return;
     }
 
+    if (password !== passwordConfirmation) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
     try {
       const res = await apiRegister({
         email,
         password,
-        password_confirmation: password,
+        password_confirmation: passwordConfirmation,
         full_name: fullName || undefined,
       });
       navigate('/verify-email', {
@@ -88,6 +96,13 @@ export function RegisterPage() {
           required
           autoComplete="new-password"
           hint="Al menos 8 caracteres, con una letra y un número."
+          {...PASSWORD_RULES}
+        />
+        <PasswordField
+          label="Confirmar contraseña"
+          name="password_confirmation"
+          required
+          autoComplete="new-password"
           {...PASSWORD_RULES}
         />
 

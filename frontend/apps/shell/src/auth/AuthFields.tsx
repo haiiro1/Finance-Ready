@@ -32,7 +32,7 @@ export function Field({ label, hint, name, ...props }: FieldProps) {
   );
 }
 
-/** The password can be shown, so no page asks for it twice. */
+/** A password that can be shown while it is typed. */
 export function PasswordField({ label, hint, name, ...props }: FieldProps) {
   const [visible, setVisible] = useState(false);
   return (
