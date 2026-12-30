@@ -35,6 +35,7 @@ from app.modules.transactions.models import CardPosting, FinancialEvent
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0")
 MAX_HORIZON_MONTHS = 12
+MAX_YEARS_AHEAD = 5
 LIMITATIONS = [
     "Solo incluye compromisos registrados: cuotas de préstamos, montos ya cargados a ciclos de "
     "tarjeta y renovaciones de suscripciones activas.",
@@ -55,6 +56,10 @@ def horizon_end(cutoff: date, months: int) -> date:
     index = cutoff.month - 1 + months
     year, month = cutoff.year + index // 12, index % 12 + 1
     return date(year, month, min(cutoff.day, calendar.monthrange(year, month)[1]))
+
+
+class InvalidYearError(Exception):
+    pass
 
 
 def _loans(session: Session, user_id: int, end: date) -> list[ProjectedCommitment]:
@@ -229,18 +234,28 @@ def _totals(items: list[ProjectedCommitment]) -> dict[tuple[str, str], list[Deci
     return totals
 
 
-def projections(session: Session, user_id: int, months: int) -> ProjectionResponse:
+def projections(
+    session: Session, user_id: int, months: int, year: int | None = None
+) -> ProjectionResponse:
+    """Next `months` months, or everything due in calendar `year` (plus what is overdue)."""
+
     def build(generated_at: datetime) -> ProjectionResponse:
         preferences = operational.preferences_for(session, user_id)
         cutoff = generated_at.astimezone(ZoneInfo(preferences.timezone)).date()
+        horizon = months
         end = horizon_end(cutoff, months)
+        if year is not None:
+            if not cutoff.year <= year <= cutoff.year + MAX_YEARS_AHEAD:
+                raise InvalidYearError
+            end = date(year, 12, 31)
+            horizon = (year - cutoff.year) * 12 + 12 - cutoff.month
         items: list[ProjectedCommitment] = []
         sources: list[str] = []
         holder = ProjectionResponse(
             generated_at=generated_at,
             timezone=preferences.timezone,
             cutoff_on=cutoff,
-            horizon_months=months,
+            horizon_months=horizon,
             horizon_end=end,
             sources=[],
             errors={},
@@ -268,6 +283,8 @@ def projections(session: Session, user_id: int, months: int) -> ProjectionRespon
             items.extend(found)
         for item in items:
             item.overdue = item.due_on < cutoff
+        if year is not None:
+            items[:] = [item for item in items if item.overdue or item.due_on.year == year]
         items.sort(key=lambda item: (item.due_on, item.currency, item.source, item.source_id))
         overdue = _totals([item for item in items if item.overdue])
         by_currency: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])

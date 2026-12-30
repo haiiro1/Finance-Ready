@@ -34,9 +34,11 @@ type Preset = Exclude<PeriodPreset, 'custom' | 'quarter'>;
 const PRESETS: Array<{ value: Preset; label: string }> = [
   { value: 'month', label: 'Este mes' },
   { value: 'previous', label: 'Mes anterior' },
-  { value: 'year', label: 'Este año' },
+  { value: 'year', label: 'Por año' },
 ];
 const HISTORY_MONTHS = 6;
+const YEARS_BACK = 10;
+const YEARS_AHEAD = 5; // same limit as the backend
 const COMMITMENT_MONTHS = 3;
 const SOURCE_NAMES: Record<string, string> = {
   loans: 'las deudas',
@@ -52,28 +54,35 @@ function loadError(error: TransactionsApiError): string {
   return error?.code === 'network_error' ? error.message : 'No se pudo cargar el reporte.';
 }
 
-/** One GET that reloads when `key` changes; `key` must describe everything `load` reads. */
-function useLoad<T>(key: string, load: () => Promise<T>, onUnauthorized: () => void) {
-  const [state, setState] = useState<Loaded<T> | null>(null);
+/**
+ * One GET per distinct `key` (it must describe everything `load` reads), kept while the page is
+ * open so going back to a period does not ask again. A null key asks nothing.
+ */
+function useLoad<T>(key: string | null, load: () => Promise<T>, onUnauthorized: () => void) {
+  const [loaded, setLoaded] = useState(() => new Map<string, Loaded<T>>());
+  const needed = key !== null && !loaded.has(key);
   useEffect(() => {
+    if (!needed) return;
     let active = true;
+    // Kept even if the user already moved on: the answer is still good for that key.
+    const keep = (state: Loaded<T>) => setLoaded((all) => new Map(all).set(state.key, state));
     load()
-      .then((data) => {
-        if (active) setState({ key, data, error: null });
-      })
+      .then((data) => keep({ key, data, error: null }))
       .catch((caught: unknown) => {
-        if (!active) return;
         const error = caught as TransactionsApiError;
-        if (error?.status === 401) return onUnauthorized();
-        setState({ key, data: null, error: loadError(error) });
+        if (error?.status === 401) {
+          if (active) onUnauthorized();
+          return;
+        }
+        keep({ key, data: null, error: loadError(error) });
       });
     return () => {
       active = false;
     };
     // `load` is a new function on every render; `key` says when to run it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, onUnauthorized]);
-  return state?.key === key ? state : null;
+  }, [key, needed, onUnauthorized]);
+  return key === null ? null : (loaded.get(key) ?? null);
 }
 
 /** "2026-07" … "2026-12", ending in the month of `today`. */
@@ -93,27 +102,32 @@ export function ReportesPage() {
   const [today] = useState(localToday);
   const isDesktop = useIsDesktop();
   const [preset, setPreset] = useState<Preset>('month');
+  const thisYear = Number(today.slice(0, 4));
+  const [year, setYear] = useState(thisYear);
   const [attempt, setAttempt] = useState(0);
   const [categories, setCategories] = useState<FinancialCategory[]>([]);
-  const period = presetPeriod(preset, today);
-  const months = lastMonths(today, HISTORY_MONTHS);
+  const byYear = preset === 'year';
+  const future = byYear && year > thisYear;
+  const past = byYear && year < thisYear;
+  const period = presetPeriod(preset, byYear ? `${year}-01-01` : today);
+  const months = byYear ? lastMonths(`${year}-12`, 12) : lastMonths(today, HISTORY_MONTHS);
   const retry = () => setAttempt((value) => value + 1);
   // The route is protected, so there is always a token here.
   const auth = token ?? '';
 
   const report = useLoad<ObservedReport>(
-    `${auth}:${period.from}:${period.to}:${attempt}`,
+    future ? null : `${auth}:${period.from}:${period.to}:${attempt}`,
     () => getObservedReport(auth, period),
     logout,
   );
-  const history = useLoad<ObservedReport>(
-    `${auth}:${months[0]}:${attempt}`,
+  const lastSixMonths = useLoad<ObservedReport>(
+    byYear ? null : `${auth}:${months[0]}:${attempt}`,
     () => getObservedReport(auth, { from: `${months[0]}-01`, to: presetPeriod('month', today).to }),
     logout,
   );
   const projections = useLoad<ProjectionReport>(
-    `${auth}:${attempt}`,
-    () => getProjections(auth, COMMITMENT_MONTHS),
+    past ? null : `${auth}:${byYear ? year : 'next'}:${attempt}`,
+    () => getProjections(auth, byYear ? { year } : COMMITMENT_MONTHS),
     logout,
   );
 
@@ -130,19 +144,29 @@ export function ReportesPage() {
   }, [auth]);
 
   const activityError = report?.error ?? report?.data?.errors.activity;
+  const history = byYear ? report : lastSixMonths;
 
   return (
     <div className={PAGE}>
       <PageHeader
         title="Reportes"
         subtitle="En qué se te va la plata y cuánto tienes comprometido."
-        says={report?.data ? comparisonLine(report.data, preset) : null}
+        says={report?.data ? comparisonLine(report.data, preset, past) : null}
         underMore
       />
 
       <ChoicePills label="Período" options={PRESETS} value={preset} onChange={setPreset} />
 
-      {!report ? (
+      {byYear && (
+        <YearPicker
+          year={year}
+          min={thisYear - YEARS_BACK}
+          max={thisYear + YEARS_AHEAD}
+          onChange={setYear}
+        />
+      )}
+
+      {future ? null : !report ? (
         <Waiting>Cargando reporte…</Waiting>
       ) : !report.data || activityError ? (
         <Failure message={activityError ?? 'No se pudo cargar el reporte.'} onRetry={retry} />
@@ -150,35 +174,83 @@ export function ReportesPage() {
         <Categories
           report={report.data}
           categories={categories}
-          title={spendingTitle(preset, monthName(period.from), isDesktop)}
+          title={
+            past
+              ? `En qué gastaste en ${year}`
+              : spendingTitle(preset, monthName(period.from), isDesktop)
+          }
         />
       )}
 
-      {!history ? (
+      {future ? null : !history ? (
         <Waiting>Cargando los últimos meses…</Waiting>
       ) : !history.data?.activity ? (
-        <Failure message={history.error ?? 'No se pudo cargar el reporte.'} onRetry={retry} />
+        // In the year view the failure is the report's, already shown above.
+        byYear ? null : (
+          <Failure message={history.error ?? 'No se pudo cargar el reporte.'} onRetry={retry} />
+        )
       ) : (
         <History
+          key={months[0]}
           months={months}
+          today={today}
           rows={history.data.activity.monthly}
           currency={history.data.default_currency}
         />
       )}
 
-      {!projections ? (
+      {past ? null : !projections ? (
         <Waiting>Cargando compromisos…</Waiting>
       ) : !projections.data ? (
         <Failure message="No se pudieron cargar los compromisos." onRetry={retry} />
       ) : (
-        <Commitments report={projections.data} onRetry={retry} />
+        <Commitments report={projections.data} year={byYear ? year : null} onRetry={retry} />
       )}
     </div>
   );
 }
 
+function YearPicker({
+  year,
+  min,
+  max,
+  onChange,
+}: {
+  year: number;
+  min: number;
+  max: number;
+  onChange: (year: number) => void;
+}) {
+  const arrow = `${BUTTON_ROW} disabled:opacity-40`;
+  return (
+    <div className="flex items-center justify-center gap-4 sm:justify-start">
+      <button
+        type="button"
+        className={arrow}
+        aria-label="Año anterior"
+        disabled={year <= min}
+        onClick={() => onChange(year - 1)}
+      >
+        ‹
+      </button>
+      <span className="text-lg font-semibold tabular-nums" aria-live="polite">
+        {year}
+      </span>
+      <button
+        type="button"
+        className={arrow}
+        aria-label="Año siguiente"
+        disabled={year >= max}
+        onClick={() => onChange(year + 1)}
+      >
+        ›
+      </button>
+    </div>
+  );
+}
+
 /** "Gastaste $ 59.460 menos que en noviembre.", in the default currency. */
-function comparisonLine(report: ObservedReport, preset: Preset): string | null {
+function comparisonLine(report: ObservedReport, preset: Preset, past: boolean): string | null {
   const currency = report.default_currency;
   const now = report.activity?.groups.find((item) => item.currency === currency);
   const before = report.comparison?.groups.find((item) => item.currency === currency);
@@ -187,7 +259,9 @@ function comparisonLine(report: ObservedReport, preset: Preset): string | null {
   // A month in progress is compared with the same days of the earlier one.
   const earlier = monthName(report.comparison_from);
   let than: string;
-  if (preset === 'year') {
+  if (past) {
+    than = `en ${report.comparison_from.slice(0, 4)}`;
+  } else if (preset === 'year') {
     than = report.is_partial ? 'a esta altura del año pasado' : 'el año pasado';
   } else {
     than = report.is_partial ? `a esta altura de ${earlier}` : `en ${earlier}`;
@@ -275,14 +349,19 @@ function Categories({
 /** Income and expense of the last months, in the default currency. */
 function History({
   months,
+  today,
   rows,
   currency,
 }: {
   months: string[];
+  today: string;
   rows: FinancialMonthlySummary[];
   currency: CurrencyCode;
 }) {
-  const [picked, setPicked] = useState(months[months.length - 1]);
+  const current = today.slice(0, 7);
+  const [picked, setPicked] = useState(
+    months.includes(current) ? current : months[months.length - 1],
+  );
   const data = months.map((month) => {
     const row = rows.find((item) => item.month.startsWith(month) && item.currency === currency);
     return { month, income: row?.income ?? '0', expense: row?.expense ?? '0' };
@@ -294,6 +373,8 @@ function History({
   const money = (value: string) => formatMoney(value, currency);
   const shown = data.find((item) => item.month === picked) ?? data[data.length - 1];
   const short = (month: string) => capitalize(monthName(month).slice(0, 3));
+  const full = months.length > 6;
+  const bar = full ? 'w-2 sm:w-3' : 'w-4 sm:w-5';
 
   return (
     <SectionCard title="Entradas y gastos por mes">
@@ -302,7 +383,7 @@ function History({
         <Legend color="bg-[#c4721f]">Gastaste</Legend>
       </div>
       {/* Below desktop the amounts don't fit under each bar: they show for the chosen month. */}
-      <dl className="flex gap-3 pb-3 lg:hidden" aria-live="polite">
+      <dl className={`flex gap-3 pb-3 ${full ? '' : 'lg:hidden'}`} aria-live="polite">
         {[
           { label: 'Entró', value: shown.income, color: 'bg-[#008a7c]' },
           { label: 'Gastaste', value: shown.expense, color: 'bg-[#c4721f]' },
@@ -331,16 +412,26 @@ function History({
           >
             <span className="flex h-32 w-full items-end justify-center gap-0.5 border-border sm:h-40 sm:border-b">
               <span
-                className="w-4 rounded-t bg-[#008a7c] sm:w-5"
+                className={`rounded-t bg-[#008a7c] ${bar}`}
                 style={{ height: height(item.income) }}
               />
               <span
-                className="w-4 rounded-t bg-[#c4721f] sm:w-5"
+                className={`rounded-t bg-[#c4721f] ${bar}`}
                 style={{ height: height(item.expense) }}
               />
             </span>
-            {short(item.month)}
-            <span className="hidden text-center font-normal tabular-nums text-muted-foreground lg:block">
+            {full ? (
+              <>
+                <span className="sm:hidden">{short(item.month).charAt(0)}</span>
+                <span className="hidden sm:inline">{short(item.month)}</span>
+              </>
+            ) : (
+              short(item.month)
+            )}
+            {/* Twelve pairs of amounts don't fit under the bars: the chosen month shows below. */}
+            <span
+              className={`hidden text-center font-normal tabular-nums text-muted-foreground ${full ? '' : 'lg:block'}`}
+            >
               {money(item.income)}
               <br />
               {money(item.expense)}
@@ -348,7 +439,7 @@ function History({
           </button>
         ))}
       </div>
-      <p className="pb-2 text-sm text-muted-foreground lg:hidden">
+      <p className={`pb-2 text-sm text-muted-foreground ${full ? '' : 'lg:hidden'}`}>
         Toca un mes para ver sus montos.
       </p>
     </SectionCard>
@@ -382,7 +473,16 @@ function commitmentTitle(items: ProjectedCommitment[]): string {
 }
 
 /** What is already known to be due, month by month. Totals are the backend's. */
-function Commitments({ report, onRetry }: { report: ProjectionReport; onRetry: () => void }) {
+function Commitments({
+  report,
+  year,
+  onRetry,
+}: {
+  report: ProjectionReport;
+  year: number | null;
+  onRetry: () => void;
+}) {
+  const later = year !== null && year > Number(report.cutoff_on.slice(0, 4));
   const failed = Object.keys(report.errors);
   const months = report.months
     .filter((month) => isPositiveAmount(month.payable))
@@ -390,7 +490,21 @@ function Commitments({ report, onRetry }: { report: ProjectionReport; onRetry: (
   const overdue = report.overdue.filter((item) => isPositiveAmount(item.payable));
 
   return (
-    <SectionCard title="Lo que ya tienes comprometido">
+    <SectionCard
+      title={
+        year === null
+          ? 'Lo que ya tienes comprometido'
+          : later
+            ? `Previsto para ${year}`
+            : `Previsto para lo que queda de ${year}`
+      }
+    >
+      {year !== null && (
+        <p className="pb-3 text-muted-foreground">
+          Todavía no es gasto. Son las cuotas, tarjetas y suscripciones que ya anotaste; las compras
+          nuevas no se cuentan.
+        </p>
+      )}
       {failed.length > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 pb-3">
           <p className="text-foreground">
@@ -400,14 +514,18 @@ function Commitments({ report, onRetry }: { report: ProjectionReport; onRetry: (
           <Retry onRetry={onRetry} />
         </div>
       )}
-      {overdue.length > 0 && (
+      {!later && overdue.length > 0 && (
         <p className="pb-3 font-semibold text-amber-800 dark:text-amber-300">
           Tienes vencido sin pagar{' '}
           {overdue.map((item) => formatMoney(item.payable, item.currency)).join(' + ')}.
         </p>
       )}
       {months.length === 0 ? (
-        <p className={EMPTY}>No tienes cuotas, tarjetas ni suscripciones por pagar.</p>
+        <p className={EMPTY}>
+          {year === null
+            ? 'No tienes cuotas, tarjetas ni suscripciones por pagar.'
+            : `No hay nada anotado por pagar en ${year}.`}
+        </p>
       ) : (
         <RowList>
           {months.map((month) => {
