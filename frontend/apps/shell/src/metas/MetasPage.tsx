@@ -162,9 +162,9 @@ function GoalsWorkspace({ token, onUnauthorized }: { token: string; onUnauthoriz
             ) : (
               <>
                 <RowList>{active.map(row)}</RowList>
-                {active.some((goal) => goal.expected_amount !== null) && (
+                {active.some((goal) => goal.pace === 'behind') && (
                   <p className="border-t py-3 text-sm text-muted-foreground">
-                    La marca de cada barra es lo que deberías llevar hoy para llegar a la fecha.
+                    Lo amarillo de la barra es lo que te falta para ir al día.
                   </p>
                 )}
               </>

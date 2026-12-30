@@ -194,3 +194,18 @@ test('the preview rounds up and the status covers every pace', () => {
   expect(text({ pace: 'on_track', expected_amount: '400000' })).toContain('Vas al día.');
   expect(text({ pace: 'on_track', expected_amount: '1' })).toContain('$ 399.999 adelante');
 });
+
+test('the bar grows with any contribution and a new goal shows no mark at zero', async () => {
+  const fresh = { ...goal, expected_amount: '0', pace: 'on_track' as const };
+  const bar = async (saved_amount: string) => {
+    document.body.innerHTML = '';
+    vi.mocked(listGoals).mockResolvedValue({ items: [{ ...fresh, saved_amount }], totals: [] });
+    const page = await open();
+    expect(plain(page)).not.toContain('Lo amarillo');
+    const parts = page.querySelectorAll<HTMLElement>('li [role="img"] > span');
+    expect(parts).toHaveLength(1);
+    return parts[0].style.width;
+  };
+  expect(await bar('100000')).toContain('10%');
+  expect(await bar('104000')).toContain('10.4%');
+});

@@ -186,9 +186,9 @@ function GoalDetail({
         </p>
         <PaceBar goal={goal} large />
         <p className="font-semibold">{archived ? 'Archivada' : goalNews(goal).text}</p>
-        {goal.expected_amount !== null && (
+        {goal.expected_amount !== null && isPositiveAmount(goal.expected_amount) && (
           <p className="text-sm text-muted-foreground">
-            La marca es lo que deberías llevar hoy:{' '}
+            Para llegar a la fecha, hoy deberías ir en{' '}
             {formatMoney(goal.expected_amount, goal.currency)}.
           </p>
         )}
