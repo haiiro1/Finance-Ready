@@ -934,33 +934,6 @@ function CardForm({
             placeholder="Ej: Visa principal"
           />
         </FormField>
-        <FormField label="Tipo" htmlFor="card-type">
-          <select
-            id="card-type"
-            value={form.type}
-            disabled={form.submitting}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                type: event.target.value as FinancialCardType,
-                linkedAccountId: '',
-                error: null,
-              }))
-            }
-            className={INPUT}
-          >
-            <option value="debit">Débito</option>
-            <option value="credit">Crédito</option>
-            <option value="prepaid">Prepago</option>
-          </select>
-          <p className="text-sm text-muted-foreground">
-            {form.type === 'debit'
-              ? 'Usa la plata de una de tus cuentas.'
-              : form.type === 'credit'
-                ? 'Tiene un cupo y se paga cada mes.'
-                : 'Tiene su propio saldo.'}
-          </p>
-        </FormField>
         <FormField label="Banco" htmlFor="card-institution">
           <select
             id="card-institution"

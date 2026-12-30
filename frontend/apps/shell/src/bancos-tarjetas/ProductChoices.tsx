@@ -6,10 +6,9 @@ export type AddStep = 'choose' | Product;
 const CHOICES: { product: Product; title: string; detail: string }[] = [
   {
     product: 'account',
-    title: 'Una cuenta del banco',
-    detail: 'Corriente, vista, CuentaRUT o ahorro',
+    title: 'Una cuenta o tarjeta de crédito',
+    detail: 'Corriente, vista, CuentaRUT, ahorro, prepago o crédito',
   },
-  { product: 'card', title: 'Una tarjeta', detail: 'De crédito, débito o prepago' },
   { product: 'cash', title: 'Plata en efectivo', detail: 'Lo que tienes en la billetera' },
 ];
 

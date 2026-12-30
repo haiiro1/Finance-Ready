@@ -116,7 +116,7 @@ afterEach(() => {
 
 test('creates the bank and the account from one form', async () => {
   const container = await open('choose');
-  await click(button(container, /Una cuenta del banco/));
+  await click(button(container, /Una cuenta o tarjeta/));
   await save(container, 'Guardar cuenta');
   expect(alert(container)).toBe('Elige tu banco.');
   await click(button(container, 'BancoEstado'));
@@ -261,21 +261,20 @@ test('the part already billed goes to its statement and is not repeated on retry
   expect(onSaved).toHaveBeenCalledTimes(1);
 });
 
-test('a debit card uses the only account of its bank, or asks for the account first', async () => {
-  const container = await open('card', {
-    institutions: [bank(7, 'BancoEstado')],
-    accounts: [account(4, 'CuentaRUT', 7)],
-  });
-  await click(button(container, 'Débito'));
-  await click(button(container, 'Santander'));
-  expect(container.textContent).toContain('todavía no tienes una de Santander');
+test('a card is always a credit card: debit and prepaid are not asked for', async () => {
+  const container = await open('card', { institutions: [bank(7, 'BancoEstado')] });
+  expect(container.textContent).not.toContain('Débito');
+  expect(container.textContent).not.toContain('Prepago');
+  expect(container.textContent).toContain('¿Cuánto cupo tiene?');
+});
+
+test('the credit card is picked beside the account types, keeping the bank', async () => {
+  const container = await open('account', { institutions: [bank(7, 'BancoEstado')] });
   await click(button(container, 'BancoEstado'));
-  await save(container, 'Guardar tarjeta');
-  expect(createCard).toHaveBeenCalledWith(
-    'token',
-    expect.objectContaining({ type: 'debit', linked_account_id: 4, institution_id: 7 }),
-  );
-  expect(createCurrencyBook).not.toHaveBeenCalled();
+  await click(button(container, 'Tarjeta de crédito'));
+  expect(container.textContent).toContain('¿Cuánto cupo tiene?');
+  await click(button(container, 'Corriente'));
+  expect(container.textContent).toContain('¿Cuánto tiene hoy?');
 });
 
 test('cash fills in the empty account every user starts with', async () => {

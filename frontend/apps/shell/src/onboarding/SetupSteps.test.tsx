@@ -25,7 +25,7 @@ test('shows the current step and its actions', async () => {
     <SetupSteps step="tarjeta" onAction={onAction} onSkip={onSkip} onExit={onExit} />,
   );
   expect(container.textContent).toContain('Paso 2 de 3');
-  expect(container.querySelector('h2')?.textContent).toBe('Agrega una tarjeta');
+  expect(container.querySelector('h2')?.textContent).toBe('Agrega una tarjeta de crédito');
   await click(button(container, 'Agregar tarjeta'));
   await click(button(container, 'No tengo tarjeta'));
   await click(button(container, 'Cerrar'));
