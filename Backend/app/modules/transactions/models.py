@@ -63,6 +63,11 @@ class FinancialEvent(SQLModel, table=True):
             name="ck_financial_events_kind",
         ),
         CheckConstraint(
+            "payment_method IS NULL OR "
+            "(kind = 'manual_expense' AND payment_method IN ('debit', 'credit'))",
+            name="ck_financial_events_payment_method",
+        ),
+        CheckConstraint(
             "reconciliation_status IN ('unreconciled', 'reconciled')",
             name="ck_financial_events_reconciliation_status",
         ),
@@ -105,6 +110,8 @@ class FinancialEvent(SQLModel, table=True):
     posted_on: date | None = Field(default=None, nullable=True)
     description: str = Field(nullable=False, max_length=200)
     note: str | None = Field(default=None, nullable=True, max_length=500)
+    # How an expense was paid when its card is not recorded here. It never changes the postings.
+    payment_method: str | None = Field(default=None, nullable=True, max_length=16)
     original_amount: Decimal | None = Field(
         default=None, sa_column=Column(Numeric(19, 4), nullable=True)
     )

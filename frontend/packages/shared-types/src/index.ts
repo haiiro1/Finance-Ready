@@ -472,6 +472,9 @@ export type LoanPosting = {
   currency: CurrencyCode;
 };
 
+/** How an expense was paid when its card is not recorded here; it only labels the expense. */
+export type PaymentMethod = 'debit' | 'credit';
+
 export type FinancialEvent = {
   id: number;
   kind: FinancialEventKind;
@@ -480,6 +483,7 @@ export type FinancialEvent = {
   posted_on: string | null;
   description: string;
   note: string | null;
+  payment_method: PaymentMethod | null;
   original_event_id: number | null;
   reconciliation_status: ReconciliationStatus;
   reconciled_at: string | null;
@@ -675,6 +679,7 @@ export type ManualFinancialEventCreateRequest = {
   occurred_on: string;
   description: string;
   note?: string | null;
+  payment_method?: PaymentMethod | null;
   shared?: SharedPart;
 };
 

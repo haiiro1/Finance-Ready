@@ -372,6 +372,38 @@ def test_manual_event_edit_reconcile_lock_and_reversal(client, session):
     assert adjustment.json()["original_event_id"] == second.json()["id"]
 
 
+def test_expense_payment_method_only_labels_the_expense(client, session):
+    _, token = _user(session, "method@example.com")
+    account = _account(client, token, "Cuenta", opening="1000")
+    expense = _category(client, token, "Compras", "expense")
+    income = _category(client, token, "Ventas", "income")
+    payload = _manual_payload("manual_expense", "300", account_id=account, category_id=expense)
+    created = client.post(
+        _TRANSACTIONS, json={**payload, "payment_method": "credit"}, headers=_auth(token)
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["payment_method"] == "credit"
+    # No card debt appears: the money leaves the account now, once.
+    assert created.json()["card_postings"] == []
+    assert created.json()["loan_postings"] == []
+    assert [(item["direction"], item["amount"]) for item in created.json()["account_postings"]] == [
+        ("outflow", "300")
+    ]
+
+    url = f"{_TRANSACTIONS}/{created.json()['id']}"
+    edited = client.patch(url, json={"amount": "200"}, headers=_auth(token))
+    assert edited.json()["payment_method"] == "credit"
+    cleared = client.patch(url, json={"payment_method": None}, headers=_auth(token))
+    assert cleared.json()["payment_method"] is None
+
+    wrong_kind = _manual_payload("manual_income", "10", account_id=account, category_id=income)
+    for body in (
+        {**wrong_kind, "payment_method": "debit"},
+        {**payload, "payment_method": "cheque"},
+    ):
+        assert client.post(_TRANSACTIONS, json=body, headers=_auth(token)).status_code == 422
+
+
 def test_manual_event_retry_with_same_key_does_not_duplicate(client, session):
     _, token = _user(session, "retry@example.com")
     account = _account(client, token, "Cuenta")

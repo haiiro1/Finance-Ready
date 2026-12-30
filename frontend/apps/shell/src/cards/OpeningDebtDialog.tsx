@@ -137,7 +137,7 @@ export function OpeningDebtDialog({
         <FormField
           label="¿Cuánto debías?"
           htmlFor="opening-debt"
-          hint="No incluyas las compras que ya anotaste."
+          hint="No incluyas las compras que ya anotaste, tampoco las que marcaste con “Crédito” en una cuenta: ya se descontaron de ahí."
         >
           <input
             id="opening-debt"

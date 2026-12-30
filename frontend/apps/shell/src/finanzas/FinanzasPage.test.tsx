@@ -168,3 +168,16 @@ test('every category is on screen, so a new one is never hidden', async () => {
   const container = await open('/finanzas?registrar=gasto');
   for (const name of names) expect(button(container, name)).toBeTruthy();
 });
+
+test('an expense can say it was paid by credit without having a card', async () => {
+  const container = await open('/finanzas?registrar=gasto');
+  await change(container.querySelector<HTMLInputElement>('#event-amount')!, '5000');
+  await click(button(container, 'Crédito'));
+  expect(plain(container)).toContain('Cuando pagues la tarjeta, no lo anotes de nuevo.');
+  await click(button(container, 'Guardar gasto'));
+  await flush();
+  expect(vi.mocked(createManualFinancialEvent).mock.calls[0][1]).toMatchObject({
+    account_id: 4,
+    payment_method: 'credit',
+  });
+});

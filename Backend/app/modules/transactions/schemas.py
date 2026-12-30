@@ -106,6 +106,11 @@ class EventKind(str, Enum):
     adjustment = "adjustment"
 
 
+class PaymentMethod(str, Enum):
+    debit = "debit"
+    credit = "credit"
+
+
 class ReconciliationStatus(str, Enum):
     unreconciled = "unreconciled"
     reconciled = "reconciled"
@@ -181,6 +186,7 @@ class ManualEventCreate(SQLModel):
     occurred_at: datetime | None = None
     description: str
     note: str | None = None
+    payment_method: PaymentMethod | None = None
     # Optional so older clients keep working; a retry with the same key returns the same event.
     idempotency_key: str | None = None
     shared: SharedPart | None = None
@@ -234,6 +240,8 @@ class ManualEventCreate(SQLModel):
             raise ValueError("manual income and expense require account_id and category_id")
         elif self.source_account_id is not None or self.target_account_id is not None:
             raise ValueError("manual income and expense do not accept transfer accounts")
+        if self.payment_method is not None and self.kind != EventKind.manual_expense:
+            raise ValueError("only expenses accept payment_method")
         if self.shared is not None:
             if self.kind != EventKind.manual_expense:
                 raise ValueError("only expenses can be shared")
@@ -256,6 +264,7 @@ class ManualEventUpdate(SQLModel):
     occurred_at: datetime | None = None
     description: str | None = None
     note: str | None = None
+    payment_method: PaymentMethod | None = None
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -340,6 +349,7 @@ class EventResponse(SQLModel):
     posted_on: date | None
     description: str
     note: str | None
+    payment_method: PaymentMethod | None
     original_event_id: int | None
     reconciliation_status: ReconciliationStatus
     reconciled_at: datetime | None

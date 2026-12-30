@@ -156,6 +156,7 @@ _DOMAIN_COLLECTIONS: dict[
                 "posted_on",
                 "description",
                 "note",
+                "payment_method",
                 "original_amount",
                 "original_currency",
                 "exchange_rate",

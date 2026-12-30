@@ -255,6 +255,7 @@ def event_response(session: Session, event: FinancialEvent) -> EventResponse:
         posted_on=event.posted_on,
         description=event.description,
         note=event.note,
+        payment_method=event.payment_method,
         original_event_id=event.original_event_id,
         reconciliation_status=event.reconciliation_status,
         reconciled_at=event.reconciled_at,
@@ -370,6 +371,7 @@ def event_snapshot(session: Session, event: FinancialEvent) -> dict[str, object]
         "posted_on": event.posted_on,
         "description": event.description,
         "note": event.note,
+        "payment_method": event.payment_method,
         "original_event_id": event.original_event_id,
         "reconciliation_status": event.reconciliation_status,
         "reconciled_at": event.reconciled_at,
@@ -657,6 +659,7 @@ def create_manual_event(session: Session, user_id: int, data: ManualEventCreate)
         occurred_at=data.occurred_at,
         description=data.description,
         note=data.note,
+        payment_method=data.payment_method.value if data.payment_method else None,
         idempotency_key=data.idempotency_key,
         payload_hash=fingerprint,
     )
@@ -701,6 +704,7 @@ def _manual_payload(
         "occurred_at": event.occurred_at,
         "description": event.description,
         "note": event.note,
+        "payment_method": event.payment_method,
     }
     if event.kind == "account_transfer":
         values["source_account_id"] = next(
@@ -742,6 +746,7 @@ def update_manual_event(
     event.occurred_at = merged.occurred_at
     event.description = merged.description
     event.note = merged.note
+    event.payment_method = merged.payment_method.value if merged.payment_method else None
     event.updated_at = datetime.now(timezone.utc)
     session.add(event)
     try:

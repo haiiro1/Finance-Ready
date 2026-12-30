@@ -116,6 +116,7 @@ _AUDITABLE_FIELDS = {
         "posted_on",
         "description",
         "note",
+        "payment_method",
         "original_event_id",
         "reconciliation_status",
         "reconciled_at",

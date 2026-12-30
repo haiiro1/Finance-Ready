@@ -15,6 +15,7 @@ import type {
   LoanObligation,
   ManualFinancialEventCreateRequest,
   ManualFinancialEventUpdateRequest,
+  PaymentMethod,
 } from '@finance-ready/shared-types';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
@@ -1388,12 +1389,19 @@ type ExpenseDraft = {
   description: string;
   note: string;
   sharedPart: SharedPartDraft;
+  paymentMethod?: PaymentMethod | null;
 };
 
 const ENTRIES: { value: NewEntry; label: string }[] = [
   { value: 'expense', label: 'Un gasto' },
   { value: 'income', label: 'Un ingreso' },
   { value: 'transfer', label: 'Entre mis cuentas' },
+];
+
+const PAYMENT_METHODS: { value: PaymentMethod | 'none'; label: string }[] = [
+  { value: 'none', label: 'Sin indicar' },
+  { value: 'debit', label: 'Débito' },
+  { value: 'credit', label: 'Crédito' },
 ];
 
 /** The credit cards an expense can be paid with, one option per currency. */
@@ -1495,6 +1503,17 @@ function ManualEventDialog({
   const [description, setDescription] = useState(event?.description ?? draft?.description ?? '');
   const [note, setNote] = useState(event?.note ?? draft?.note ?? '');
   const [sharedPart, setSharedPart] = useState(draft?.sharedPart ?? EMPTY_SHARED_PART);
+  const [chosenMethod, setPaymentMethod] = useState<PaymentMethod | null>(
+    event?.payment_method ?? draft?.paymentMethod ?? null,
+  );
+  // Cash is not paid by card, unless it is the only account the person keeps here.
+  const asksMethod =
+    entry === 'expense' &&
+    !card &&
+    (chosenMethod !== null ||
+      references.accounts.find((account) => account.id === accountId)?.kind !== 'cash' ||
+      activeAccounts.every((account) => account.kind === 'cash'));
+  const paymentMethod = asksMethod ? chosenMethod : null;
   const [error, setError] = useState<string | null>(null);
   // Transfer errors from the backend, shown next to the field they belong to.
   const [fieldError, setFieldError] = useState<{
@@ -1517,6 +1536,7 @@ function ManualEventDialog({
       description,
       note,
       sharedPart,
+      paymentMethod: chosenMethod,
     } satisfies ExpenseDraft);
   }, [
     isEditing,
@@ -1530,6 +1550,7 @@ function ManualEventDialog({
     description,
     note,
     sharedPart,
+    chosenMethod,
   ]);
 
   const categoryType = isIncome ? 'income' : 'expense';
@@ -1664,6 +1685,7 @@ function ManualEventDialog({
       occurred_on: occurredOn,
       description: finalDescription,
       note: note.trim() || null,
+      ...(!isIncome && { payment_method: paymentMethod }),
       ...(shared && { shared }),
     };
     setSubmitting(true);
@@ -1686,6 +1708,7 @@ function ManualEventDialog({
           occurred_on: payload.occurred_on,
           description: payload.description,
           note: payload.note,
+          ...(!isIncome && { payment_method: paymentMethod }),
         };
         await onSave(update, event.id);
       } else {
@@ -1794,6 +1817,24 @@ function ManualEventDialog({
             onChange={payWith}
           />
         </PillField>
+
+        {asksMethod && (
+          <PillField legend="¿Con débito o crédito? (opcional)">
+            <ChoicePills
+              options={PAYMENT_METHODS}
+              value={paymentMethod ?? 'none'}
+              disabled={submitting}
+              onChange={(value) => setPaymentMethod(value === 'none' ? null : value)}
+            />
+            {paymentMethod === 'credit' && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                {cards.length > 0 && 'Si la tarjeta ya está arriba, elígela ahí. '}
+                Lo descontamos ahora de esta cuenta. Cuando pagues la tarjeta, no lo anotes de
+                nuevo. Para ver cuotas y vencimientos, agrega la tarjeta en Cuentas y tarjetas.
+              </p>
+            )}
+          </PillField>
+        )}
 
         {isTransfer ? (
           <PillField legend="¿A qué cuenta llega?">
@@ -2405,7 +2446,8 @@ function instrumentLabel(event: FinancialEvent, references: References): string 
         `Préstamo #${posting.loan_id}`,
     ),
   ];
-  return [...new Set(labels)].join(', ') || 'Sin cuenta';
+  const method = PAYMENT_METHODS.find((item) => item.value === event.payment_method);
+  return ([...new Set(labels)].join(', ') || 'Sin cuenta') + (method ? ` · ${method.label}` : '');
 }
 
 function cardBookLabel(bookId: number, references: References): string {
