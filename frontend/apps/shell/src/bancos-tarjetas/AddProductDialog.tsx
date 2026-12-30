@@ -369,7 +369,7 @@ export function AddProductDialog({
   const { title, description } = STEP_COPY[step];
   return (
     <DialogShell
-      key={step}
+      key={step === 'card' ? 'account' : step}
       title={title}
       description={description}
       onClose={() => onClose(changed.current)}
