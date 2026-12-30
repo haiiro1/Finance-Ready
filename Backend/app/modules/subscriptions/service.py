@@ -11,7 +11,11 @@ from app.modules.cards.models import FinancialCard
 from app.modules.settings.audit import add_financial_audit_event
 from app.modules.settings.models import FinancialPreferences
 from app.modules.subscriptions import schedule
-from app.modules.subscriptions.models import FinancialSubscription, SubscriptionRenewal
+from app.modules.subscriptions.models import (
+    FinancialSubscription,
+    SubscriptionRenewal,
+    SubscriptionShare,
+)
 from app.modules.subscriptions.schemas import (
     RenewalActionResponse,
     RenewalListResponse,
@@ -30,6 +34,7 @@ from app.modules.transactions.ledger import (
     IdempotencyConflictError,
     InvalidEventValueError,
     _add_manual_postings,
+    _shared_loan,
     active_account,
     active_category,
     audit_event,
@@ -441,6 +446,23 @@ def _event_expense(session: Session, event: FinancialEvent) -> tuple[Decimal, st
     return sum((amount for amount, _ in rows), Decimal("0")), rows[0][1]
 
 
+def _reject_double_share(
+    session: Session, item: FinancialSubscription, event: FinancialEvent
+) -> None:
+    """A charge is owed either through the split or as a debt of the expense, never both."""
+    loan = _shared_loan(session, event)
+    if loan is None or loan.status == "cancelled":
+        return
+    if session.exec(
+        select(SubscriptionShare.id).where(SubscriptionShare.subscription_id == item.id)
+    ).first():
+        raise SubscriptionStateError(
+            "event_already_shared",
+            "Someone already owes a part of this expense as a debt",
+            "event_id",
+        )
+
+
 def _renewal_response(
     renewal: SubscriptionRenewal, session: Session, currency: str
 ) -> RenewalResponse:
@@ -599,6 +621,7 @@ def pay_renewal(
                 event = owned_event(session, user_id, data.event_id)
             except EventNotFoundError:
                 raise _not_found("event_not_found", "event_id") from None
+            _reject_double_share(session, item, event)
             expense = _event_expense(session, event) if event.kind in _LINKABLE_KINDS else None
             if expense is None:
                 raise SubscriptionValueError(

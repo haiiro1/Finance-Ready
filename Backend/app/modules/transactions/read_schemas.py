@@ -62,6 +62,13 @@ class LoanCurrencySummary(SQLModel):
     next_receivable: NextLoanInstallment | None = None
 
 
+class SharedReceivable(SQLModel):
+    """What others still owe for shared subscriptions; loans are counted apart."""
+
+    currency: str
+    amount: str
+
+
 class DashboardResponse(SQLModel):
     generated_at: datetime
     cutoff_on: date
@@ -73,6 +80,7 @@ class DashboardResponse(SQLModel):
     accounts: list[CurrencyPosition] | None = None
     cards: list[CardCurrencyObligation] | None = None
     loans: list[LoanCurrencySummary] | None = None
+    shared: list[SharedReceivable] | None = None
     activity: TransactionSummaryResponse | None = None
     errors: dict[str, str]
     schedule_basis: str = "current_persisted_schedules"

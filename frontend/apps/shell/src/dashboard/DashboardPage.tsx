@@ -177,6 +177,7 @@ function Summary({
   const missing = [
     data.errors.cards ? 'las tarjetas' : null,
     data.errors.loans ? 'las deudas' : null,
+    data.errors.shared ? 'las suscripciones compartidas' : null,
   ].filter((name) => name !== null);
   const debts = debtLine(data);
 

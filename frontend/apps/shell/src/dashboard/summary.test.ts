@@ -121,6 +121,16 @@ test('says what is owed, where and when', () => {
   expect(line([card(), card({ currency: 'USD', obligation: '20.5', next_due_on: null })])).toBe(
     'Debes $ 186.000 en la tarjeta. Vence el 10 de enero. Debes US$ 20,50 en la tarjeta.',
   );
+  expect(
+    plain(
+      debtLine(
+        dashboard({
+          loans: [loan({ receivable_principal: '4400' })],
+          shared: [{ currency: 'CLP', amount: '2200' }],
+        }),
+      ),
+    ),
+  ).toBe('Te deben $ 6.600.');
   expect(line([])).toBe('No tienes deudas anotadas.');
   expect(line([], [loan()])).toBe('');
 });

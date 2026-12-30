@@ -12,6 +12,7 @@ from app.modules.banks.models import FinancialAccount
 from app.modules.cards.models import CardBillingCycle, CardCurrencyBook, FinancialCard
 from app.modules.loans.models import LoanInstallment, LoanObligation
 from app.modules.settings.models import FinancialPreferences
+from app.modules.subscriptions.sharing import pending_by_currency
 from app.modules.transactions import ledger
 from app.modules.transactions.models import AccountPosting, CardPosting, FinancialEvent, LoanPosting
 from app.modules.transactions.read_schemas import (
@@ -22,6 +23,7 @@ from app.modules.transactions.read_schemas import (
     DashboardResponse,
     LoanCurrencySummary,
     NextLoanInstallment,
+    SharedReceivable,
 )
 
 logger = logging.getLogger(__name__)
@@ -407,6 +409,14 @@ def _loan_totals(session: Session, user_id: int, cutoff: date) -> list[LoanCurre
     return [groups[currency] for currency in sorted(groups)]
 
 
+def _shared_totals(session: Session, user_id: int) -> list[SharedReceivable]:
+    owed = pending_by_currency(session, user_id)
+    return [
+        SharedReceivable(currency=currency, amount=_amount(owed[currency]))
+        for currency in sorted(owed)
+    ]
+
+
 def read_snapshot(session: Session, build):
     """Run `build(preferences, generated_at)` inside one read-only snapshot.
 
@@ -466,6 +476,7 @@ def dashboard(session: Session, user_id: int) -> DashboardResponse:
                 ("accounts", lambda: _account_totals(session, user_id, cutoff)),
                 ("cards", lambda: _card_totals(session, user_id, cutoff)),
                 ("loans", lambda: _loan_totals(session, user_id, cutoff)),
+                ("shared", lambda: _shared_totals(session, user_id)),
                 ("activity", lambda: ledger.transaction_summary(session, user_id, start, cutoff)),
             ),
             "dashboard",

@@ -1592,10 +1592,13 @@ function PayRenewalDialog({
               </option>
               {candidates?.items.map((item) => {
                 const expense = expenseOf(item);
+                // Its part is already owed in Deudas; the split would count it again.
+                const alreadyShared = Boolean(rule?.shares.length) && item.loan_postings.length > 0;
                 return (
-                  <option key={item.id} value={item.id}>
+                  <option key={item.id} value={item.id} disabled={alreadyShared}>
                     {formatDate(item.occurred_on)}, {item.description}
                     {expense ? `, ${formatMoney(expense.amount, expense.currency)}` : ''}
+                    {alreadyShared ? ' (ya te deben una parte)' : ''}
                   </option>
                 );
               })}
@@ -1612,7 +1615,7 @@ function PayRenewalDialog({
         {owed && (
           <FormSection
             title="Lo que te deberán"
-            note={'Aparecerá en "Te deben" hasta que registres que te pagaron.'}
+            note="Aparecerá en Deudas hasta que registres que te pagaron."
           >
             <ul className="flex flex-col gap-2">
               {owed.map((row, index) => (

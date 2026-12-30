@@ -453,6 +453,20 @@ def list_responsibilities(
     return ResponsibilityListResponse(items=items)
 
 
+def pending_by_currency(session: Session, user_id: int) -> dict[str, Decimal]:
+    """What every participant still owes the user, added up per currency."""
+    owed: dict[str, Decimal] = {}
+    for row in list_responsibilities(
+        session,
+        user_id,
+        status=ResponsibilityStatus.pending,
+        participant_id=None,
+        subscription_id=None,
+    ).items:
+        owed[row.currency] = owed.get(row.currency, ZERO) + row.pending_amount
+    return owed
+
+
 def _one(session: Session, user_id: int, responsibility_id: int) -> ResponsibilityResponse:
     rows = session.exec(
         _responsibility_query(user_id).where(SubscriptionResponsibility.id == responsibility_id)
@@ -649,15 +663,7 @@ def summary(session: Session, user_id: int) -> SubscriptionSummaryResponse:
         bucket["approx"] = (
             bucket["approx"] or item.frequency != "monthly" or item.interval_count > 1
         )
-    owed: dict[str, Decimal] = {}
-    for row in list_responsibilities(
-        session,
-        user_id,
-        status=ResponsibilityStatus.pending,
-        participant_id=None,
-        subscription_id=None,
-    ).items:
-        owed[row.currency] = owed.get(row.currency, Decimal(0)) + row.pending_amount
+    owed = pending_by_currency(session, user_id)
 
     def money(value: Decimal, currency: str) -> Decimal:
         unit = Decimal("1") if currency == "CLP" else Decimal("0.01")

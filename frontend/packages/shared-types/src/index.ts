@@ -665,8 +665,10 @@ export type FinancialDashboard = {
         next_receivable: DashboardNextInstallment | null;
       }[]
     | null;
+  /** Pending parts of shared subscriptions. Optional: the web can be deployed before the API. */
+  shared?: { currency: CurrencyCode; amount: string }[] | null;
   activity: FinancialTransactionSummary | null;
-  errors: Partial<Record<'accounts' | 'cards' | 'loans' | 'activity', string>>;
+  errors: Partial<Record<'accounts' | 'cards' | 'loans' | 'shared' | 'activity', string>>;
   schedule_basis: string;
 };
 

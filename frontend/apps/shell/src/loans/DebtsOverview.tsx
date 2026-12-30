@@ -2,13 +2,14 @@ import type {
   FinancialCounterparty,
   FinancialInstitution,
   LoanObligation,
+  SubscriptionResponsibility,
 } from '@finance-ready/shared-types';
 import { formatShortDate, isPositiveAmount, subtractAmounts } from '../cards/cardReadings';
 import { BUTTON_ROW, BUTTON_TEXT } from '../shell/classes';
 import { ItemRow, ProgressBar, RowList, SectionCard } from '../shell/SectionCard';
 import { formatMoney } from '../transactions/money';
 import type { CardDebt } from './cardDebts';
-import { installmentLine, moneyTotal, type Money } from './debtSummary';
+import { installmentLine, moneyTotal, monthName, personKey, type Money } from './debtSummary';
 
 type Names = {
   institutionById: Map<number, FinancialInstitution>;
@@ -27,6 +28,10 @@ type RowData = {
   progress?: { line: string; paid: number; total: number };
   action: { label: string; onClick: () => void };
   onOpen?: () => void;
+  /** Who owes it, and how the row reads under their name when they owe several things. */
+  person?: { name: string; title: string; detail: string };
+  /** Drafts and undelivered loans are listed but add nothing to the totals. */
+  counts: boolean;
 };
 
 /** Active debts and drafts, soonest to pay first; the ones without a date go last. */
@@ -34,10 +39,14 @@ export function DebtsOverview({
   loans,
   cards,
   cardsError,
+  shared,
+  sharedError,
   today,
   institutionById,
   counterpartyById,
   onRetryCards,
+  onRetryShared,
+  onReimburse,
   onOpen,
   onPay,
   onContinueDraft,
@@ -46,8 +55,13 @@ export function DebtsOverview({
   loans: LoanObligation[];
   cards: CardDebt[] | null;
   cardsError: string | null;
+  /** Pending parts of shared subscriptions, one per person and charge; null while loading. */
+  shared: SubscriptionResponsibility[] | null;
+  sharedError: string | null;
   today: string;
   onRetryCards: () => void;
+  onRetryShared: () => void;
+  onReimburse: (item: SubscriptionResponsibility) => void;
   onOpen: (loan: LoanObligation) => void;
   onPay: (loan: LoanObligation) => void;
   onContinueDraft: (loan: LoanObligation) => void;
@@ -71,10 +85,13 @@ export function DebtsOverview({
     const late = loan.is_overdue && dueOn !== null;
     const about = borrowed ? party : party ? loan.name : null;
     const status = late ? `venció el ${formatShortDate(dueOn)}` : when;
+    const sentence = status.charAt(0).toUpperCase() + status.slice(1);
     return {
       key: `loan-${loan.id}`,
       title: borrowed ? loan.name : (party ?? loan.name),
-      detail: about ? `${about}, ${status}` : status.charAt(0).toUpperCase() + status.slice(1),
+      detail: about ? `${about}, ${status}` : sentence,
+      person: borrowed || !party ? undefined : { name: party, title: loan.name, detail: sentence },
+      counts: !draft && !undelivered,
       late,
       dueOn,
       money: {
@@ -112,10 +129,31 @@ export function DebtsOverview({
       key: `card-${key}`,
       title: card.alias,
       detail: bank ? `${bank}, ${when}` : when.charAt(0).toUpperCase() + when.slice(1),
+      counts: true,
       late,
       dueOn: debt.dueOn,
       money: { amount: debt.obligation, currency: book.currency },
       action: { label: 'Pagar', onClick: () => onPayCard(debt) },
+    };
+  };
+  const sharedRow = (item: SubscriptionResponsibility): RowData => {
+    const sameYear = item.due_on.slice(0, 4) === today.slice(0, 4);
+    const day = `${formatShortDate(item.due_on)}${sameYear ? '' : ` de ${item.due_on.slice(0, 4)}`}`;
+    return {
+      key: `shared-${item.id}`,
+      title: item.participant_alias,
+      detail: `${item.subscription_name}, cobro del ${day}`,
+      person: {
+        name: item.participant_alias,
+        title: `${item.subscription_name}, ${monthName(item.due_on, today)}`,
+        detail: `Cobro del ${day}`,
+      },
+      counts: true,
+      late: false,
+      dueOn: item.due_on,
+      money: { amount: item.pending_amount, currency: item.currency },
+      whole: isPositiveAmount(item.reimbursed_amount) ? item.amount : undefined,
+      action: { label: 'Ya me pagó', onClick: () => onReimburse(item) },
     };
   };
   const active = (direction: LoanObligation['direction']) =>
@@ -132,7 +170,7 @@ export function DebtsOverview({
     ].sort((left, right) => (left.dueOn ?? '9999').localeCompare(right.dueOn ?? '9999'));
 
   const owedRows = rows('borrowed', (cards ?? []).map(cardRow));
-  const lentRows = rows('lent', []);
+  const lentRows = rows('lent', (shared ?? []).map(sharedRow));
 
   return (
     <>
@@ -159,9 +197,24 @@ export function DebtsOverview({
       </SectionCard>
       <SectionCard
         title="Lo que te deben"
-        value={moneyTotal(active('lent').map(loanMoney)) || undefined}
+        value={
+          moneyTotal([...active('lent').map(loanMoney), ...(shared ?? []).map(sharedMoney)]) ||
+          undefined
+        }
       >
-        <DebtRows rows={lentRows} empty="Nadie te debe por ahora." />
+        {sharedError ? (
+          <p role="alert" className="border-t py-3">
+            No pudimos cargar tus suscripciones compartidas, así que no están en este total.{' '}
+            <button type="button" onClick={onRetryShared} className={BUTTON_TEXT}>
+              Reintentar
+            </button>
+          </p>
+        ) : shared ? null : (
+          <p role="status" className="border-t py-4 text-muted-foreground">
+            Cargando tus suscripciones compartidas…
+          </p>
+        )}
+        <DebtRows rows={lentRows} empty={shared ? 'Nadie te debe por ahora.' : null} />
       </SectionCard>
     </>
   );
@@ -178,6 +231,10 @@ const loanMoney = (loan: LoanObligation): Money => ({
   amount: loan.outstanding_principal,
   currency: loan.currency,
 });
+const sharedMoney = (item: SubscriptionResponsibility): Money => ({
+  amount: item.pending_amount,
+  currency: item.currency,
+});
 const cardMoney = (debt: CardDebt): Money => ({
   amount: debt.obligation,
   currency: debt.option.book.currency,
@@ -187,65 +244,97 @@ function DebtRows({ rows, empty }: { rows: RowData[]; empty: string | null }) {
   if (rows.length === 0) {
     return empty && <p className="border-t py-5 text-muted-foreground">{empty}</p>;
   }
+  // Rows arrive soonest first, so each person takes the place of their soonest debt.
+  const people = new Map<string, RowData[]>();
+  for (const row of rows) {
+    const key = row.person ? `person-${personKey(row.person.name)}` : row.key;
+    people.set(key, [...(people.get(key) ?? []), row]);
+  }
   return (
     <RowList>
-      {rows.map(({ key, title, detail, late, money, whole, progress, action, onOpen }) => (
-        <ItemRow
-          key={key}
-          title={
-            onOpen ? (
-              <button
-                type="button"
-                onClick={onOpen}
-                className="rounded-sm text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {title}
-              </button>
-            ) : (
-              title
-            )
-          }
-          detail={
-            late ? (
-              <span className="font-semibold text-rose-700 dark:text-rose-300">{detail}</span>
-            ) : (
-              detail
-            )
-          }
-          amount={
-            whole ? (
-              <span className="block text-right">
-                {formatMoney(money.amount, money.currency)}
-                <span className="block text-sm font-normal text-muted-foreground">
-                  de {formatMoney(whole, money.currency)}
-                </span>
-              </span>
-            ) : (
-              formatMoney(money.amount, money.currency)
-            )
-          }
-          action={
-            <button
-              type="button"
-              onClick={action.onClick}
-              aria-label={`${action.label}: ${title}`}
-              className={`${BUTTON_ROW} sm:w-36`}
-            >
-              {action.label}
-            </button>
-          }
-        >
-          {progress && (
-            <>
-              <ProgressBar percent={(progress.paid / progress.total) * 100} label={progress.line} />
-              <p aria-hidden="true" className="mt-2 text-sm text-muted-foreground sm:text-[15px]">
-                {progress.line}
+      {[...people].map(([key, items]) =>
+        items.length === 1 ? (
+          <DebtRow key={key} row={items[0]} />
+        ) : (
+          <li key={key} className="py-3.5 sm:py-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h3 className="min-w-0 font-semibold wrap-anywhere sm:text-[17px]">
+                {items[0].person!.name}
+              </h3>
+              <p className="whitespace-nowrap font-semibold tabular-nums sm:text-lg">
+                {moneyTotal(items.filter((item) => item.counts).map((item) => item.money))}
               </p>
-            </>
-          )}
-        </ItemRow>
-      ))}
+            </div>
+            <ul className="mt-2 divide-y border-l-2 pl-4 sm:pl-5">
+              {items.map((row) => (
+                <DebtRow key={row.key} row={row} grouped />
+              ))}
+            </ul>
+          </li>
+        ),
+      )}
     </RowList>
+  );
+}
+
+function DebtRow({ row, grouped = false }: { row: RowData; grouped?: boolean }) {
+  const { late, money, whole, progress, action, onOpen, person } = row;
+  const { title, detail } = grouped && person ? person : row;
+  const name = grouped && person ? `${person.name}, ${title}` : title;
+  return (
+    <ItemRow
+      title={
+        onOpen ? (
+          <button
+            type="button"
+            onClick={onOpen}
+            className="rounded-sm text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {title}
+          </button>
+        ) : (
+          title
+        )
+      }
+      detail={
+        late ? (
+          <span className="font-semibold text-rose-700 dark:text-rose-300">{detail}</span>
+        ) : (
+          detail
+        )
+      }
+      amount={
+        whole ? (
+          <span className="block text-right">
+            {formatMoney(money.amount, money.currency)}
+            <span className="block text-sm font-normal text-muted-foreground">
+              de {formatMoney(whole, money.currency)}
+            </span>
+          </span>
+        ) : (
+          formatMoney(money.amount, money.currency)
+        )
+      }
+      action={
+        <button
+          type="button"
+          onClick={action.onClick}
+          aria-label={`${action.label}: ${name}`}
+          className={`${BUTTON_ROW} sm:w-36`}
+        >
+          {action.label}
+        </button>
+      }
+    >
+      {progress && (
+        <>
+          <ProgressBar percent={(progress.paid / progress.total) * 100} label={progress.line} />
+          <p aria-hidden="true" className="mt-2 text-sm text-muted-foreground sm:text-[15px]">
+            {progress.line}
+          </p>
+        </>
+      )}
+    </ItemRow>
   );
 }
 
