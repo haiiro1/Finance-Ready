@@ -1396,8 +1396,6 @@ const ENTRIES: { value: NewEntry; label: string }[] = [
   { value: 'transfer', label: 'Entre mis cuentas' },
 ];
 
-const VISIBLE_CATEGORIES = 7;
-
 /** The credit cards an expense can be paid with, one option per currency. */
 function creditOptions(references: References): CreditBookOption[] {
   return references.cards
@@ -1485,7 +1483,6 @@ function ManualEventDialog({
   const [chosenCategoryId, setCategoryId] = useState(
     event?.result_postings[0]?.category_id ?? draft?.categoryId ?? 0,
   );
-  const [allCategories, setAllCategories] = useState(false);
   const accountCurrency = (id: number): CurrencyCode =>
     references.accounts.find((account) => account.id === id)?.currency ?? 'CLP';
   const currency = card?.book.currency ?? accountCurrency(accountId);
@@ -1545,10 +1542,6 @@ function ManualEventDialog({
     categories.find((item) => item.is_protected) ??
     categories[0];
   const categoryId = category?.id ?? 0;
-  const shownCategories =
-    allCategories || categories.length <= VISIBLE_CATEGORIES + 1
-      ? categories
-      : categories.filter((item, index) => index < VISIBLE_CATEGORIES || item.id === categoryId);
   const targetAccounts = activeAccounts.filter(
     (account) => account.id !== accountId && account.currency === currency,
   );
@@ -1826,29 +1819,22 @@ function ManualEventDialog({
         ) : (
           <PillField legend={isIncome ? '¿De dónde vino?' : '¿En qué?'}>
             <ChoicePills
-              options={[
-                ...shownCategories.map((item) => ({ value: String(item.id), label: item.name })),
-                ...(allCategories ? [] : [{ value: 'more', label: 'Otra' }]),
-              ]}
+              options={categories.map((item) => ({ value: String(item.id), label: item.name }))}
               value={String(categoryId)}
               disabled={submitting}
-              onChange={(value) =>
-                value === 'more' ? setAllCategories(true) : setCategoryId(Number(value))
-              }
+              onChange={(value) => setCategoryId(Number(value))}
             />
-            {allCategories && (
-              <div className="mt-3 flex flex-col">
-                <NewCategoryInline
-                  token={token}
-                  type={categoryType}
-                  disabled={submitting}
-                  onCreated={(created) => {
-                    onCategoryCreated(created);
-                    setCategoryId(created.id);
-                  }}
-                />
-              </div>
-            )}
+            <div className="mt-3 flex flex-col">
+              <NewCategoryInline
+                token={token}
+                type={categoryType}
+                disabled={submitting}
+                onCreated={(created) => {
+                  onCategoryCreated(created);
+                  setCategoryId(created.id);
+                }}
+              />
+            </div>
           </PillField>
         )}
 

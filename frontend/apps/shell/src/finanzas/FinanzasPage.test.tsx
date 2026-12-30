@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
-import type { FinancialEvent } from '@finance-ready/shared-types';
+import type { FinancialCategory, FinancialEvent } from '@finance-ready/shared-types';
 import { button, change, click, flush, render } from '../test/dom';
 import {
   createManualFinancialEvent,
   getFinancialSummary,
   listFinancialEvents,
 } from '../transactions/transactionsApi';
+import { listAllCategories } from '../transactions/categoriesApi';
 import { FinanzasPage } from './FinanzasPage';
 
 const auth = vi.hoisted(() => ({
@@ -148,4 +149,22 @@ test('an expense only needs its amount, and closing keeps what was typed', async
   document.body.innerHTML = '';
   container = await open('/finanzas?registrar=gasto');
   expect(amount().value).toBe('');
+});
+
+test('every category is on screen, so a new one is never hidden', async () => {
+  const names = Array.from({ length: 12 }, (_, index) => `Gasto ${index + 1}`);
+  vi.mocked(listAllCategories).mockResolvedValueOnce(
+    names.map(
+      (name, index) =>
+        ({
+          id: index + 1,
+          name,
+          type: 'expense',
+          is_protected: false,
+          deleted_at: null,
+        }) as FinancialCategory,
+    ),
+  );
+  const container = await open('/finanzas?registrar=gasto');
+  for (const name of names) expect(button(container, name)).toBeTruthy();
 });
