@@ -5,7 +5,6 @@ import type {
   FinancialAccount,
   FinancialAccountKind,
   FinancialCard,
-  FinancialCardType,
   FinancialInstitution,
 } from '@finance-ready/shared-types';
 import {
@@ -56,13 +55,7 @@ const ACCOUNT_TYPES: { value: AccountType; label: string; kind: FinancialAccount
   { value: 'vista', label: 'CuentaRUT o vista', kind: 'checking' },
   { value: 'corriente', label: 'Corriente', kind: 'checking' },
   { value: 'ahorro', label: 'Ahorro', kind: 'savings' },
-  { value: 'billetera', label: 'Billetera digital', kind: 'digital_wallet' },
-];
-
-const CARD_TYPES: { value: FinancialCardType; label: string; name: string }[] = [
-  { value: 'credit', label: 'Crédito', name: 'Tarjeta de crédito' },
-  { value: 'debit', label: 'Débito', name: 'Tarjeta de débito' },
-  { value: 'prepaid', label: 'Prepago', name: 'Tarjeta de prepago' },
+  { value: 'billetera', label: 'Billetera o prepago', kind: 'digital_wallet' },
 ];
 
 const NETWORKS = ['Visa', 'Mastercard', 'American Express'];
@@ -80,7 +73,7 @@ const STEP_COPY: Record<AddStep, { title: string; description: string }> = {
   },
   account: { title: 'Tu cuenta', description: 'Elige tu banco y dinos cuánto tiene hoy.' },
   card: {
-    title: 'Tu tarjeta',
+    title: 'Tu tarjeta de crédito',
     description: 'No pedimos el número completo ni el código de atrás.',
   },
   cash: { title: 'Tu efectivo', description: 'La plata que tienes en la billetera o en la casa.' },
@@ -136,7 +129,6 @@ export function AddProductDialog({
   const [bankKey, setBankKey] = useState(initialInstitutionId ? `id:${initialInstitutionId}` : '');
   const [otherBank, setOtherBank] = useState('');
   const [accountType, setAccountType] = useState<AccountType>('vista');
-  const [cardType, setCardType] = useState<FinancialCardType>('credit');
   const [currency, setCurrency] = useState<CurrencyCode>('CLP');
   const [amount, setAmount] = useState('');
   const [openingOn, setOpeningOn] = useState(localToday);
@@ -146,7 +138,6 @@ export function AddProductDialog({
   const [billedSaved, setBilledSaved] = useState(false);
   const [closingDay, setClosingDay] = useState('');
   const [dueDay, setDueDay] = useState('');
-  const [linkedAccountId, setLinkedAccountId] = useState('');
   const [network, setNetwork] = useState('');
   const [lastFour, setLastFour] = useState('');
   const [customName, setCustomName] = useState('');
@@ -182,26 +173,11 @@ export function AddProductDialog({
       ? (activeInstitutions.find((item) => `id:${item.id}` === bankKey) ?? null)
       : findInstitution(activeInstitutions, bankName)
     : null;
-  const debitAccounts = existingBank
-    ? accounts.filter(
-        (item) =>
-          item.archived_at === null &&
-          item.institution_id === existingBank.id &&
-          (item.kind === 'checking' || item.kind === 'savings'),
-      )
-    : [];
-  const debitAccountId =
-    debitAccounts.length === 1 ? String(debitAccounts[0].id) : linkedAccountId || '';
-  const needsAccountFirst =
-    step === 'card' && cardType === 'debit' && bankName !== '' && debitAccounts.length === 0;
-
   const fillsCash = step === 'cash' && emptyCashAccount?.currency === currency;
   const suggestedName =
     step === 'card'
       ? freeName(
-          network && cardType !== 'prepaid'
-            ? `${network} de ${cardType === 'credit' ? 'crédito' : 'débito'}`
-            : CARD_TYPES.find((item) => item.value === cardType)!.name,
+          network ? `${network} de crédito` : 'Tarjeta de crédito',
           bankName,
           cards.map((item) => item.alias),
         )
@@ -270,8 +246,6 @@ export function AddProductDialog({
       return openingOn ? null : 'Elige la fecha de ese monto.';
     }
     if (lastFour && lastFour.length !== 4) return 'Escribe los cuatro últimos números, o ninguno.';
-    if (cardType === 'debit' && !debitAccountId) return 'Elige la cuenta de donde saca la plata.';
-    if (cardType !== 'credit') return null;
     if (!limit.trim()) return 'Escribe cuánto cupo tiene.';
     const limitError = canonicalMoney(limit, currency).error;
     if (limitError) return limitError;
@@ -318,9 +292,9 @@ export function AddProductDialog({
       const institutionId = await resolveInstitution();
       const created = await createCard(token, {
         institution_id: institutionId,
-        linked_account_id: cardType === 'debit' ? Number(debitAccountId) : null,
+        linked_account_id: null,
         alias: customName.trim() || suggestedName,
-        type: cardType,
+        type: 'credit',
         network: network || null,
         last_four: lastFour || null,
         expiration_month: null,
@@ -328,41 +302,38 @@ export function AddProductDialog({
       });
       card = { id: created.id, institutionId };
       changed.current = true;
-      if (cardType !== 'debit') setSavedCard(card);
+      setSavedCard(card);
     }
-    if (cardType !== 'debit') {
-      const credit = cardType === 'credit';
-      let bookId = savedBookId;
-      if (bookId === null) {
-        const book = await createCurrencyBook(token, card.id, {
-          currency,
-          credit_limit: credit ? canonicalMoney(limit, currency).value! : null,
-          closing_day: credit ? Number(closingDay) : null,
-          due_day: credit ? Number(dueDay) : null,
-        });
-        bookId = book.id;
-        setSavedBookId(bookId);
-      }
-      const owed = credit ? canonicalMoney(debt, currency).value : null;
-      const billed = (owed && canonicalMoney(billedDebt, currency).value) || '0';
-      if (isPositiveAmount(billed) && !billedSaved) {
-        const statement = unpaidStatement(await listAllBillingCycles(token, card.id, bookId));
-        await createCardOpeningDebt(token, card.id, {
-          card_currency_book_id: bookId,
-          ...(statement && { billing_cycle_id: statement.id }),
-          amount: billed,
-          idempotency_key: billedKey.current,
-        });
-        setBilledSaved(true);
-      }
-      const rest = subtractAmounts(owed ?? '0', billed);
-      if (isPositiveAmount(rest)) {
-        await createCardOpeningDebt(token, card.id, {
-          card_currency_book_id: bookId,
-          amount: rest,
-          idempotency_key: debtKey.current,
-        });
-      }
+    let bookId = savedBookId;
+    if (bookId === null) {
+      const book = await createCurrencyBook(token, card.id, {
+        currency,
+        credit_limit: canonicalMoney(limit, currency).value!,
+        closing_day: Number(closingDay),
+        due_day: Number(dueDay),
+      });
+      bookId = book.id;
+      setSavedBookId(bookId);
+    }
+    const owed = canonicalMoney(debt, currency).value;
+    const billed = (owed && canonicalMoney(billedDebt, currency).value) || '0';
+    if (isPositiveAmount(billed) && !billedSaved) {
+      const statement = unpaidStatement(await listAllBillingCycles(token, card.id, bookId));
+      await createCardOpeningDebt(token, card.id, {
+        card_currency_book_id: bookId,
+        ...(statement && { billing_cycle_id: statement.id }),
+        amount: billed,
+        idempotency_key: billedKey.current,
+      });
+      setBilledSaved(true);
+    }
+    const rest = subtractAmounts(owed ?? '0', billed);
+    if (isPositiveAmount(rest)) {
+      await createCardOpeningDebt(token, card.id, {
+        card_currency_book_id: bookId,
+        amount: rest,
+        idempotency_key: debtKey.current,
+      });
     }
     return { kind: 'card', institutionId: card.institutionId };
   }
@@ -467,17 +438,6 @@ export function AddProductDialog({
             </Group>
           )}
 
-          {step === 'card' && (
-            <Group label="¿De qué tipo es?">
-              <ChoicePills
-                options={CARD_TYPES}
-                value={cardType}
-                disabled={locked}
-                onChange={(value) => edit(() => setCardType(value))}
-              />
-            </Group>
-          )}
-
           {step !== 'card' && (
             <FormField
               label={step === 'cash' ? '¿Cuánto tienes hoy?' : '¿Cuánto tiene hoy?'}
@@ -499,7 +459,7 @@ export function AddProductDialog({
             </FormField>
           )}
 
-          {step === 'card' && cardType === 'credit' && (
+          {step === 'card' && (
             <>
               <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:gap-x-4">
                 <FormField label="¿Cuánto cupo tiene?" htmlFor="add-limit">
@@ -593,144 +553,107 @@ export function AddProductDialog({
             </>
           )}
 
-          {step === 'card' && cardType === 'debit' && debitAccounts.length > 1 && (
-            <FormField label="¿De qué cuenta saca la plata?" htmlFor="add-linked-account">
-              <select
-                id="add-linked-account"
-                value={linkedAccountId}
-                disabled={submitting}
-                onChange={(event) => edit(() => setLinkedAccountId(event.target.value))}
-                className={INPUT}
-              >
-                <option value="">Elige una cuenta</option>
-                {debitAccounts.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-          )}
-          {step === 'card' && cardType === 'debit' && debitAccounts.length === 1 && (
-            <p className="text-muted-foreground">Saca la plata de {debitAccounts[0].name}.</p>
-          )}
-          {needsAccountFirst ? (
-            <div className="flex flex-col items-start gap-3 rounded-xl bg-muted/60 p-4">
-              <p>
-                La tarjeta de débito usa la plata de una cuenta, y todavía no tienes una de{' '}
-                {bankName}. Agrega primero la cuenta y después la tarjeta.
-              </p>
-              <button type="button" onClick={() => goTo('account')} className={BUTTON_PRIMARY}>
-                Agregar la cuenta
-              </button>
-            </div>
-          ) : (
-            <>
-              <details className="group rounded-xl border">
-                <summary className="flex h-12 cursor-pointer items-center px-4 font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300">
-                  Más opciones
-                  <DisclosureIcon />
-                </summary>
-                <div className="grid gap-4 border-t p-4 sm:grid-cols-2">
-                  <FormField label="Nombre" htmlFor="add-name">
-                    <input
-                      id="add-name"
-                      maxLength={120}
-                      value={customName}
+          <details className="group rounded-xl border">
+            <summary className="flex h-12 cursor-pointer items-center px-4 font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-300">
+              Más opciones
+              <DisclosureIcon />
+            </summary>
+            <div className="grid gap-4 border-t p-4 sm:grid-cols-2">
+              <FormField label="Nombre" htmlFor="add-name">
+                <input
+                  id="add-name"
+                  maxLength={120}
+                  value={customName}
+                  disabled={locked}
+                  onChange={(event) => edit(() => setCustomName(event.target.value))}
+                  className={INPUT}
+                  placeholder={suggestedName}
+                />
+              </FormField>
+              <FormField label="Moneda" htmlFor="add-currency">
+                <select
+                  id="add-currency"
+                  value={currency}
+                  disabled={termsLocked}
+                  onChange={(event) => changeCurrency(event.target.value as CurrencyCode)}
+                  className={INPUT}
+                >
+                  {CURRENCIES.map((code) => (
+                    <option key={code} value={code}>
+                      {CURRENCY_LABELS[code]}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+              {step === 'card' ? (
+                <>
+                  <FormField label="Marca" htmlFor="add-network">
+                    <select
+                      id="add-network"
+                      value={network}
                       disabled={locked}
-                      onChange={(event) => edit(() => setCustomName(event.target.value))}
+                      onChange={(event) => edit(() => setNetwork(event.target.value))}
                       className={INPUT}
-                      placeholder={suggestedName}
+                    >
+                      <option value="">Sin indicar</option>
+                      {NETWORKS.map((name) => (
+                        <option key={name}>{name}</option>
+                      ))}
+                    </select>
+                  </FormField>
+                  <FormField label="Últimos cuatro números" htmlFor="add-last-four">
+                    <input
+                      id="add-last-four"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={4}
+                      value={lastFour}
+                      disabled={locked}
+                      onChange={(event) =>
+                        edit(() => setLastFour(event.target.value.replace(/\D/g, '')))
+                      }
+                      className={INPUT}
+                      placeholder="4242"
                     />
                   </FormField>
-                  {!(step === 'card' && cardType === 'debit') && (
-                    <FormField label="Moneda" htmlFor="add-currency">
-                      <select
-                        id="add-currency"
-                        value={currency}
-                        disabled={termsLocked}
-                        onChange={(event) => changeCurrency(event.target.value as CurrencyCode)}
-                        className={INPUT}
-                      >
-                        {CURRENCIES.map((code) => (
-                          <option key={code} value={code}>
-                            {CURRENCY_LABELS[code]}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                  )}
-                  {step === 'card' ? (
-                    <>
-                      <FormField label="Marca" htmlFor="add-network">
-                        <select
-                          id="add-network"
-                          value={network}
-                          disabled={locked}
-                          onChange={(event) => edit(() => setNetwork(event.target.value))}
-                          className={INPUT}
-                        >
-                          <option value="">Sin indicar</option>
-                          {NETWORKS.map((name) => (
-                            <option key={name}>{name}</option>
-                          ))}
-                        </select>
-                      </FormField>
-                      <FormField label="Últimos cuatro números" htmlFor="add-last-four">
-                        <input
-                          id="add-last-four"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          maxLength={4}
-                          value={lastFour}
-                          disabled={locked}
-                          onChange={(event) =>
-                            edit(() => setLastFour(event.target.value.replace(/\D/g, '')))
-                          }
-                          className={INPUT}
-                          placeholder="4242"
-                        />
-                      </FormField>
-                    </>
-                  ) : (
-                    <FormField
-                      label="Fecha de ese monto"
-                      htmlFor="add-opening-on"
-                      hint="Los movimientos se suman desde ese día."
-                    >
-                      <input
-                        id="add-opening-on"
-                        type="date"
-                        value={openingOn}
-                        disabled={submitting}
-                        onChange={(event) => edit(() => setOpeningOn(event.target.value))}
-                        className={INPUT}
-                      />
-                    </FormField>
-                  )}
-                </div>
-              </details>
-
-              {error && (
-                <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
-                  {savedCard
-                    ? `La tarjeta quedó guardada, pero falta ${savedBookId !== null ? 'anotar lo que debes' : cardType === 'credit' ? 'su cupo' : 'su moneda'}. ${error}`
-                    : error}
-                </p>
+                </>
+              ) : (
+                <FormField
+                  label="Fecha de ese monto"
+                  htmlFor="add-opening-on"
+                  hint="Los movimientos se suman desde ese día."
+                >
+                  <input
+                    id="add-opening-on"
+                    type="date"
+                    value={openingOn}
+                    disabled={submitting}
+                    onChange={(event) => edit(() => setOpeningOn(event.target.value))}
+                    className={INPUT}
+                  />
+                </FormField>
               )}
-              <DialogActions>
-                <button type="submit" disabled={submitting} className={BUTTON_PRIMARY}>
-                  {submitting
-                    ? 'Guardando…'
-                    : step === 'account'
-                      ? 'Guardar cuenta'
-                      : step === 'card'
-                        ? 'Guardar tarjeta'
-                        : 'Guardar efectivo'}
-                </button>
-              </DialogActions>
-            </>
+            </div>
+          </details>
+
+          {error && (
+            <p role="alert" className="font-medium text-rose-700 dark:text-rose-300">
+              {savedCard
+                ? `La tarjeta quedó guardada, pero falta ${savedBookId !== null ? 'anotar lo que debes' : 'su cupo'}. ${error}`
+                : error}
+            </p>
           )}
+          <DialogActions>
+            <button type="submit" disabled={submitting} className={BUTTON_PRIMARY}>
+              {submitting
+                ? 'Guardando…'
+                : step === 'account'
+                  ? 'Guardar cuenta'
+                  : step === 'card'
+                    ? 'Guardar tarjeta'
+                    : 'Guardar efectivo'}
+            </button>
+          </DialogActions>
         </form>
       )}
     </DialogShell>

@@ -12,8 +12,8 @@ export const SETUP_STEPS: { value: SetupStep; title: string; hint: string }[] = 
   },
   {
     value: 'tarjeta',
-    title: 'Agrega una tarjeta',
-    hint: 'De crédito o débito. Con las de crédito sabrás cuánto debes y cuándo pagar.',
+    title: 'Agrega una tarjeta de crédito',
+    hint: 'Sabrás cuánto debes y cuándo pagar. La de débito ya va incluida en tu cuenta.',
   },
   {
     value: 'movimiento',

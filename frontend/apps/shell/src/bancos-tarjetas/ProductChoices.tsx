@@ -7,9 +7,13 @@ const CHOICES: { product: Product; title: string; detail: string }[] = [
   {
     product: 'account',
     title: 'Una cuenta del banco',
-    detail: 'Corriente, vista, CuentaRUT o ahorro',
+    detail: 'Corriente, vista, CuentaRUT, ahorro o prepago',
   },
-  { product: 'card', title: 'Una tarjeta', detail: 'De crédito, débito o prepago' },
+  {
+    product: 'card',
+    title: 'Una tarjeta de crédito',
+    detail: 'La de débito no hace falta: usa tu cuenta',
+  },
   { product: 'cash', title: 'Plata en efectivo', detail: 'Lo que tienes en la billetera' },
 ];
 
