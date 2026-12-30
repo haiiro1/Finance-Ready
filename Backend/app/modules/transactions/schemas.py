@@ -162,6 +162,11 @@ class SharedPart(SQLModel):
         return parse_money(value, "amount")
 
 
+class CardSharedPart(SharedPart):
+    # Installments that person already paid back before the purchase was recorded here.
+    paid_installments: int = 0
+
+
 class ManualEventCreate(SQLModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -426,6 +431,8 @@ class CardPurchaseCreate(SQLModel):
     interest_amount: Decimal | None = None
     fee_amount: Decimal | None = None
     installments: int = 1
+    # Paid before the purchase was recorded here: they are expense, but no longer debt.
+    paid_installments: int = 0
     occurred_on: date
     posted_on: date | None = None
     description: str
@@ -436,7 +443,7 @@ class CardPurchaseCreate(SQLModel):
     rate_source: str | None = None
     rate_observed_at: datetime | None = None
     converted_at: datetime | None = None
-    shared: SharedPart | None = None
+    shared: CardSharedPart | None = None
 
     @field_validator(
         "billed_amount", "interest_amount", "fee_amount", "original_amount", mode="before"
@@ -477,6 +484,10 @@ class CardPurchaseCreate(SQLModel):
     def validate_purchase(self) -> "CardPurchaseCreate":
         if not 1 <= self.installments <= 60:
             raise ValueError("installments must be between 1 and 60")
+        if not 0 <= self.paid_installments < self.installments:
+            raise ValueError("paid_installments must leave at least one installment to pay")
+        if self.shared is not None and not 0 <= self.shared.paid_installments < self.installments:
+            raise ValueError("shared paid_installments must leave at least one to pay back")
         has_cost = self.interest_amount is not None or self.fee_amount is not None
         if has_cost and self.financial_cost_category_id is None:
             raise ValueError("financial costs require financial_cost_category_id")

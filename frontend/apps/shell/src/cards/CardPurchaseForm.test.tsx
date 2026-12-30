@@ -196,3 +196,69 @@ test('a purchase dated in a closed statement still to be paid goes there, unless
   await flush();
   expect(vi.mocked(createCardPurchase).mock.lastCall![2].billing_cycle_id).toBe(11);
 });
+
+test('an old purchase works out the installments already paid, and they can be corrected', async () => {
+  const statement = {
+    ...cycle,
+    id: 10,
+    status: 'closed',
+    period_start: '2099-11-20',
+    closing_on: '2099-12-19',
+    due_on: '2100-01-05',
+  } as CardBillingCycle;
+  const current = { ...cycle, closing_on: '2100-01-19', due_on: '2100-02-05' } as CardBillingCycle;
+  vi.mocked(listAllBillingCycles).mockResolvedValue([current, statement]);
+  vi.mocked(createCardPurchase).mockResolvedValue({ id: 1 } as FinancialEvent);
+  const { container } = await render(
+    <CardPurchaseForm
+      books={[{ ...books[0], book: { ...book, closing_day: 19 } }]}
+      selectedKey="3:7"
+      categories={[category]}
+      onSaved={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  await flush();
+  await change(byLabel(container, 'Monto'), '60');
+  await change(byLabel(container, 'Descripción'), 'Zapatillas');
+  expect(container.textContent).not.toContain('¿Cuántas ya pagaste?');
+  await change(byLabel(container, 'Número de cuotas'), '6');
+  const paid = () => byLabel(container, '¿Cuántas ya pagaste?') as HTMLInputElement;
+
+  // Bought on the closing day: billed in September. A day later it is billed in October.
+  await change(byLabel(container, 'Fecha de compra'), '2099-09-19');
+  expect(paid().value).toBe('3');
+  expect(container.textContent).toContain('Empezaste a pagarla el 5 oct 2099. Quedan 3 cuotas');
+  await change(byLabel(container, 'Fecha de compra'), '2099-09-20');
+  expect(paid().value).toBe('2');
+  await click(button(container, 'El 5 de febrero'));
+  expect(paid().value).toBe('3');
+  await change(byLabel(container, 'Fecha de compra'), '2099-01-10');
+  await click(button(container, 'Registrar compra'));
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('entre 0 y 5');
+
+  await change(paid(), '4');
+  await click(button(container, 'Registrar compra'));
+  await flush();
+  expect(createCardPurchase).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(createCardPurchase).mock.lastCall![2]).toMatchObject({
+    billing_cycle_id: 11,
+    installments: 6,
+    paid_installments: 4,
+  });
+
+  // Someone else's part: what they already paid back is asked, never assumed.
+  await click(container.querySelector('input[type=checkbox]')!);
+  await change(byLabel(container, '¿De quién?'), 'Cami');
+  await change(byLabel(container, '¿Cuánto te debe?'), '60');
+  await click(button(container, 'Registrar compra'));
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('ya te pagó Cami');
+  await change(byLabel(container, '¿Cuántas ya te pagó Cami?'), '1');
+  await click(button(container, 'Registrar compra'));
+  await flush();
+  expect(vi.mocked(createCardPurchase).mock.lastCall![2].shared).toEqual({
+    person: 'Cami',
+    amount: '60',
+    paid_installments: 1,
+  });
+});

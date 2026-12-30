@@ -3,7 +3,7 @@ import type {
   FinancialInstitution,
   LoanObligation,
 } from '@finance-ready/shared-types';
-import { formatShortDate, isPositiveAmount } from '../cards/cardReadings';
+import { formatShortDate, isPositiveAmount, subtractAmounts } from '../cards/cardReadings';
 import { BUTTON_ROW, BUTTON_TEXT } from '../shell/classes';
 import { ItemRow, ProgressBar, RowList, SectionCard } from '../shell/SectionCard';
 import { formatMoney } from '../transactions/money';
@@ -22,6 +22,8 @@ type RowData = {
   late: boolean;
   dueOn: string | null;
   money: Money;
+  /** The whole debt, when part of it is already paid. */
+  whole?: string;
   progress?: { line: string; paid: number; total: number };
   action: { label: string; onClick: () => void };
   onOpen?: () => void;
@@ -79,6 +81,12 @@ export function DebtsOverview({
         amount: draft || undelivered ? loan.principal : loan.outstanding_principal,
         currency: loan.currency,
       },
+      whole:
+        !draft &&
+        !undelivered &&
+        isPositiveAmount(subtractAmounts(loan.principal, loan.outstanding_principal))
+          ? loan.principal
+          : undefined,
       progress: line
         ? { line, paid: loan.paid_installment_count, total: loan.installment_count }
         : undefined,
@@ -181,7 +189,7 @@ function DebtRows({ rows, empty }: { rows: RowData[]; empty: string | null }) {
   }
   return (
     <RowList>
-      {rows.map(({ key, title, detail, late, money, progress, action, onOpen }) => (
+      {rows.map(({ key, title, detail, late, money, whole, progress, action, onOpen }) => (
         <ItemRow
           key={key}
           title={
@@ -204,7 +212,18 @@ function DebtRows({ rows, empty }: { rows: RowData[]; empty: string | null }) {
               detail
             )
           }
-          amount={formatMoney(money.amount, money.currency)}
+          amount={
+            whole ? (
+              <span className="block text-right">
+                {formatMoney(money.amount, money.currency)}
+                <span className="block text-sm font-normal text-muted-foreground">
+                  de {formatMoney(whole, money.currency)}
+                </span>
+              </span>
+            ) : (
+              formatMoney(money.amount, money.currency)
+            )
+          }
           action={
             <button
               type="button"

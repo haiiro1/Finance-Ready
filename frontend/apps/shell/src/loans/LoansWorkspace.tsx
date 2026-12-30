@@ -1626,6 +1626,7 @@ function LoanForm({
   const [cardDraft, setCardDraft] = useState<CardPurchaseDraft>({
     amount: null,
     installments: 1,
+    paidInstallments: 0,
     dueOn: null,
   });
   const canUseCard =
@@ -2723,7 +2724,7 @@ function CardPurchaseSummary({
     limit && snapshot && draft.amount
       ? amountUnits(limit, currency) -
         amountUnits(snapshot.obligation, currency) -
-        amountUnits(draft.amount, currency)
+        pendingUnits(amountUnits(draft.amount, currency), draft)
       : null;
   return (
     <div className="flex flex-col gap-3.5">
@@ -2740,7 +2741,7 @@ function CardPurchaseSummary({
         <dt className="text-muted-foreground">Cuotas</dt>
         <dd className="text-right font-semibold text-foreground">
           {draft.installments >= 1
-            ? `${draft.installments} ${draft.installments === 1 ? 'ciclo' : 'ciclos'}`
+            ? `${draft.installments} ${draft.installments === 1 ? 'ciclo' : 'ciclos'}${draft.paidInstallments > 0 ? `, ${draft.paidInstallments} ya ${draft.paidInstallments === 1 ? 'pagada' : 'pagadas'}` : ''}`
             : '—'}
         </dd>
         <dt className="text-muted-foreground">Primera cuota</dt>
@@ -2774,6 +2775,16 @@ function unitsToAmount(units: bigint, currency: CurrencyCode): string {
   const negative = units < 0n;
   const absolute = negative ? -units : units;
   return `${negative ? '-' : ''}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
+}
+
+/** What the purchase still owes, rounding each installment half up like the API does. */
+function pendingUnits(
+  total: bigint,
+  { installments, paidInstallments }: CardPurchaseDraft,
+): bigint {
+  if (installments < 1 || paidInstallments < 1 || paidInstallments >= installments) return total;
+  const count = BigInt(installments);
+  return total - ((total * 2n + count) / (count * 2n)) * BigInt(paidInstallments);
 }
 
 function amountUnits(value: string, currency: CurrencyCode): bigint {

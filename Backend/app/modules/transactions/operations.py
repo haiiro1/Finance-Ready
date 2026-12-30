@@ -313,7 +313,7 @@ def create_card_purchase(
         except ValueError as exc:
             raise InvalidEventValueError("invalid_currency_scale", str(exc), "shared") from None
 
-    def add_principal(event: FinancialEvent) -> None:
+    def add_principal(event: FinancialEvent, due_dates: list[date]) -> None:
         own_amount = data.billed_amount - (data.shared.amount if data.shared else Decimal("0"))
         if own_amount > 0:
             session.add(
@@ -329,7 +329,15 @@ def create_card_purchase(
                 )
             )
         if data.shared:
-            add_shared_debt(session, event, book.currency, data.shared)
+            amounts = _split(data.shared.amount, data.installments, book.currency)
+            add_shared_debt(
+                session,
+                event,
+                book.currency,
+                data.shared,
+                list(zip(due_dates, amounts, strict=True)) if data.installments > 1 else None,
+                data.shared.paid_installments,
+            )
 
     return _create_card_charge(
         session,
@@ -364,7 +372,7 @@ def create_card_cash_advance(
             "account_id",
         )
 
-    def add_principal(event: FinancialEvent) -> None:
+    def add_principal(event: FinancialEvent, due_dates: list[date]) -> None:
         session.add(
             AccountPosting(
                 user_id=user_id,
@@ -399,10 +407,12 @@ def _create_card_charge(
     kind: str,
     principal: Decimal,
     principal_field: str,
-    add_principal: Callable[[FinancialEvent], None],
+    add_principal: Callable[[FinancialEvent, list[date]], None],
 ) -> EventResponse:
     original_amount = getattr(data, "original_amount", None)
     original_currency = getattr(data, "original_currency", None)
+    paid = getattr(data, "paid_installments", 0)
+    pending = data.installments - paid
     if book.book_type != "credit":
         raise EventStateError(
             "credit_book_required", "Purchases in installments require a credit book"
@@ -442,9 +452,9 @@ def _create_card_charge(
     )
     if not cycles or cycles[0].id != cycle.id:
         raise EventStateError("billing_cycle_locked", "First billing cycle must be current")
-    for used_cycle in cycles[: data.installments]:
+    for used_cycle in cycles[:pending]:
         _reject_paid_cycle(session, user_id, used_cycle)
-    while len(cycles) < data.installments:
+    while len(cycles) < pending:
         next_cycle = cards_service._next_cycle(book, cycles[-1])
         session.add(next_cycle)
         session.flush()
@@ -468,9 +478,10 @@ def _create_card_charge(
         )
         cycles.append(next_cycle)
     total = principal + (data.interest_amount or Decimal("0")) + (data.fee_amount or Decimal("0"))
+    pending_amounts = _split(total, data.installments, book.currency)[paid:]
     if (
         book.credit_limit is not None
-        and _card_outstanding(session, user_id, book.id) + total > book.credit_limit
+        and _card_outstanding(session, user_id, book.id) + sum(pending_amounts) > book.credit_limit
     ):
         raise EventStateError("credit_limit_exceeded", "Purchase exceeds the credit limit")
     event = FinancialEvent(
@@ -491,7 +502,8 @@ def _create_card_charge(
     session.add(event)
     try:
         session.flush()
-        add_principal(event)
+        past = [due_date(cycles[0].due_on, offset) for offset in range(-paid, 0)]
+        add_principal(event, past + [item.due_on for item in cycles[:pending]])
         for component, amount in (
             ("interest", data.interest_amount),
             ("fee", data.fee_amount),
@@ -509,11 +521,7 @@ def _create_card_charge(
                         currency=book.currency,
                     )
                 )
-        for target_cycle, amount in zip(
-            cycles[: data.installments],
-            _split(total, data.installments, book.currency),
-            strict=True,
-        ):
+        for target_cycle, amount in zip(cycles[:pending], pending_amounts, strict=True):
             session.add(
                 CardPosting(
                     user_id=user_id,

@@ -555,6 +555,9 @@ export type AccountPosition = {
 /** The part of an expense that someone else will pay back. */
 export type SharedPart = { person: string; amount: string };
 
+/** `paid_installments`: how many that person already paid back before recording the purchase. */
+export type CardSharedPart = SharedPart & { paid_installments?: number };
+
 export type CardOpeningDebtRequest = {
   card_currency_book_id: number;
   /** The statement that bills it; without one, the current period. */
@@ -573,6 +576,7 @@ export type CardPurchaseRequest = {
   interest_amount?: string | null;
   fee_amount?: string | null;
   installments: number;
+  paid_installments?: number;
   occurred_on: string;
   description: string;
   idempotency_key: string;
@@ -582,7 +586,7 @@ export type CardPurchaseRequest = {
   rate_source?: string | null;
   rate_observed_at?: string | null;
   converted_at?: string | null;
-  shared?: SharedPart;
+  shared?: CardSharedPart;
 };
 
 export type CardCashAdvanceRequest = {

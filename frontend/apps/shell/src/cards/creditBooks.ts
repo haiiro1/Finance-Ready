@@ -92,6 +92,20 @@ export function currentOpenCycle(cycles: CardBillingCycle[]): CardBillingCycle |
   );
 }
 
+/** Installments billed before `cycle` for a purchase: one per closing since the purchase date. */
+export function installmentsBefore(
+  cycle: CardBillingCycle,
+  occurredOn: string,
+  closingDay: number | null,
+): number {
+  if (!occurredOn) return 0;
+  const [year, month, day] = occurredOn.split('-').map(Number);
+  const [closingYear, closingMonth, cycleDay] = cycle.closing_on.split('-').map(Number);
+  // A purchase after the closing day is billed the next month.
+  const firstClosing = year * 12 + month + (day > (closingDay ?? cycleDay) ? 1 : 0);
+  return Math.max(0, closingYear * 12 + closingMonth - firstClosing);
+}
+
 /** The last statement the bank closed, unless it is already paid. */
 export function unpaidStatement(cycles: CardBillingCycle[]): CardBillingCycle | null {
   const last = cycles
