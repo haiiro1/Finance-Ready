@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from app.modules.subscriptions import schedule
 from app.modules.subscriptions.schedule import first_on_or_after, next_after, occurrence, upcoming
 
 
@@ -46,3 +47,21 @@ def test_first_on_or_after_and_next_after():
     assert first_on_or_after(anchor, "monthly", 1, date(2026, 3, 1)) == date(2026, 3, 31)
     assert next_after(anchor, "monthly", 1, date(2026, 2, 28)) == date(2026, 3, 31)
     assert next_after(anchor, "yearly", 1, anchor) == date(2027, 1, 31)
+
+
+def test_before_goes_back_past_the_anchor_and_clamps_short_months():
+    before = schedule.before
+    assert before(date(2027, 1, 28), "monthly", 1, date(2027, 1, 28), 3) == [
+        date(2026, 12, 28),
+        date(2026, 11, 28),
+        date(2026, 10, 28),
+    ]
+    assert before(date(2027, 1, 31), "monthly", 1, date(2027, 3, 31), 2) == [
+        date(2027, 2, 28),
+        date(2027, 1, 31),
+    ]
+    assert before(date(2027, 1, 4), "weekly", 2, date(2027, 1, 18), 2) == [
+        date(2027, 1, 4),
+        date(2026, 12, 21),
+    ]
+    assert before(date(2024, 2, 29), "yearly", 1, date(2024, 2, 29), 1) == [date(2023, 2, 28)]

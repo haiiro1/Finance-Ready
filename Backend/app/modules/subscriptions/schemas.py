@@ -156,10 +156,12 @@ class RenewalResponse(SQLModel):
 class RenewalListResponse(SQLModel):
     recorded: list[RenewalResponse]
     upcoming: list[RenewalResponse]
+    # Charges before the next one that were never recorded, latest first.
+    past_due_on: list[date] = []
 
 
 class RenewalPayRequest(SQLModel):
-    """Record the provider charge for `due_on` (the subscription's next renewal).
+    """Record the provider charge for `due_on`: the next renewal or an earlier unrecorded one.
 
     Either create the expense in an account (`account_id`, defaults to the subscription's) or
     link an existing expense already registered (`event_id`, e.g. a card purchase).

@@ -319,3 +319,29 @@ test('"Sin categoría" is offered once when the category is optional', async () 
   const select = byLabel(container, 'Categoría (opcional)') as unknown as HTMLSelectElement;
   expect([...select.options].map((option) => option.text)).toEqual(['Sin categoría', 'Servicios']);
 });
+
+test('an earlier charge is recorded with its own date', async () => {
+  vi.mocked(listRenewals).mockResolvedValue({
+    recorded: [],
+    upcoming: [],
+    past_due_on: ['2026-11-20', '2026-10-20'],
+  });
+  vi.mocked(payRenewal).mockResolvedValueOnce({ subscription } as RenewalActionResponse);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
+  await flush();
+  await click(button(container, /Streaming/));
+  await flush();
+  await change(byLabel(container, '¿Falta un cobro anterior?'), '2026-11-20');
+  expect(container.textContent).toContain('Cobro del 20 nov 2026');
+  await click(button(container, 'Registrar pago'));
+  await flush();
+  expect(vi.mocked(payRenewal).mock.calls[0][2]).toMatchObject({
+    due_on: '2026-11-20',
+    occurred_on: '2026-11-20',
+  });
+  expect(container.textContent).toContain('Registraste el cobro del 20 nov 2026 de Streaming.');
+});

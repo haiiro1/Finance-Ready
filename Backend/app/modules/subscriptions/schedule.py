@@ -48,6 +48,16 @@ def next_after(anchor: date, frequency: str, interval: int, current: date) -> da
     return first_on_or_after(anchor, frequency, interval, current + timedelta(days=1))
 
 
+def before(anchor: date, frequency: str, interval: int, current: date, count: int) -> list[date]:
+    """The `count` renewals before `current`, latest first, even if older than the anchor."""
+    index = 0
+    while occurrence(anchor, frequency, interval, index) < current:
+        index += 1
+    while occurrence(anchor, frequency, interval, index) >= current:
+        index -= 1
+    return [occurrence(anchor, frequency, interval, index - step) for step in range(count)]
+
+
 def upcoming(anchor: date, frequency: str, interval: int, start: date, count: int) -> list[date]:
     dates: list[date] = []
     current = first_on_or_after(anchor, frequency, interval, start)

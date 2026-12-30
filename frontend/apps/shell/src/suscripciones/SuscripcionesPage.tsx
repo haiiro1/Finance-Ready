@@ -644,6 +644,8 @@ function SubscriptionDialog({
   const [busy, setBusy] = useState<SubscriptionAction | 'skip' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const skipKey = useIdempotencyKey();
+  // Set while recording a charge from before the next one.
+  const [pastDueOn, setPastDueOn] = useState<string | null>(null);
   const [rule, setRule] = useState<SubscriptionShareRule | null>(null);
   // Reload renewals whenever the subscription changes (pay, skip, edit, resume).
   const renewalsKey = subscription.updated_at;
@@ -709,12 +711,21 @@ function SubscriptionDialog({
       <PayRenewalDialog
         token={token}
         subscription={subscription}
-        dueOn={subscription.next_renewal_on}
+        dueOn={pastDueOn ?? subscription.next_renewal_on}
         references={references}
         onReferencesChange={onReferencesChange}
-        onClose={() => setView('detail')}
+        onClose={() => {
+          setPastDueOn(null);
+          setView('detail');
+        }}
         onPaid={(updated) => {
-          onChanged(updated, `Registraste el pago de ${updated.name}.`);
+          onChanged(
+            updated,
+            pastDueOn
+              ? `Registraste el cobro del ${formatDate(pastDueOn, true)} de ${updated.name}.`
+              : `Registraste el pago de ${updated.name}.`,
+          );
+          setPastDueOn(null);
           setView('detail');
         }}
         rule={rule}
@@ -724,6 +735,7 @@ function SubscriptionDialog({
   }
 
   const active = subscription.status === 'active' && !subscription.archived_at;
+  const pastDates = renewals?.data?.past_due_on ?? [];
   const paused = subscription.status === 'paused' && !subscription.archived_at;
   const cancelled = subscription.status === 'cancelled';
   const category = references?.categories.find((item) => item.id === subscription.category_id);
@@ -869,6 +881,30 @@ function SubscriptionDialog({
             </p>
           ) : (
             <RenewalLists data={renewals?.data ?? null} currency={subscription.currency} />
+          )}
+          {active && !renewalsLoading && pastDates.length > 0 && (
+            <div className="mt-3 flex flex-col gap-1.5">
+              <label htmlFor="past-charge" className="text-sm text-foreground">
+                ¿Falta un cobro anterior?
+              </label>
+              <select
+                id="past-charge"
+                value=""
+                disabled={busy !== null || !references}
+                onChange={(event) => {
+                  setPastDueOn(event.target.value);
+                  setView('pay');
+                }}
+                className={INPUT_CLASS}
+              >
+                <option value="">Elige la fecha del cobro</option>
+                {pastDates.map((date) => (
+                  <option key={date} value={date}>
+                    {formatDate(date, true)}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </section>
 

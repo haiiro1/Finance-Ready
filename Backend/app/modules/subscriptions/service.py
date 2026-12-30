@@ -46,6 +46,7 @@ from app.modules.transactions.schemas import EventKind, ManualEventCreate, valid
 
 _MAX_LIMIT = 100
 _UPCOMING_COUNT = 6
+_PAST_COUNT = 12
 _LINKABLE_KINDS = {"manual_expense", "card_purchase"}
 
 
@@ -482,6 +483,24 @@ def _renewal_response(
     )
 
 
+def _past_due_dates(session: Session, item: FinancialSubscription) -> list[date]:
+    """Charges from before the subscription was followed here that can still be recorded."""
+    if item.status != "active" or item.archived_at is not None or item.next_renewal_on is None:
+        return []
+    dates = schedule.before(
+        item.anchor_on, item.frequency, item.interval_count, item.next_renewal_on, _PAST_COUNT
+    )
+    recorded = set(
+        session.exec(
+            select(SubscriptionRenewal.due_on).where(
+                SubscriptionRenewal.subscription_id == item.id,
+                SubscriptionRenewal.due_on >= dates[-1],
+            )
+        ).all()
+    )
+    return [due_on for due_on in dates if due_on not in recorded]
+
+
 def list_renewals(
     session: Session, user_id: int, subscription_id: int, limit: int
 ) -> RenewalListResponse:
@@ -520,6 +539,7 @@ def list_renewals(
     return RenewalListResponse(
         recorded=[_renewal_response(renewal, session, item.currency) for renewal in recorded],
         upcoming=upcoming,
+        past_due_on=_past_due_dates(session, item),
     )
 
 
@@ -565,7 +585,8 @@ def _record_renewal(
     _editable(item)
     if item.status != "active":
         raise SubscriptionStateError("subscription_paused", "Resume the subscription first")
-    if due_on != item.next_renewal_on:
+    is_next = due_on == item.next_renewal_on
+    if not is_next and (status != "paid" or due_on not in _past_due_dates(session, item)):
         raise SubscriptionValueError(
             "renewal_not_due", "Record the subscription's next renewal first", "due_on"
         )
@@ -582,9 +603,10 @@ def _record_renewal(
             payload_hash=fingerprint,
         )
         session.add(renewal)
-        item.next_renewal_on = schedule.next_after(
-            item.anchor_on, item.frequency, item.interval_count, due_on
-        )
+        if is_next:
+            item.next_renewal_on = schedule.next_after(
+                item.anchor_on, item.frequency, item.interval_count, due_on
+            )
         item.updated_at = datetime.now(timezone.utc)
         session.add(item)
         session.flush()
