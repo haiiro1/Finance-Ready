@@ -408,6 +408,7 @@ def test_account_mutations_are_audited_with_decimal_strings(client, session):
         "currency",
         "opening_amount",
         "opening_on",
+        "overdraft_limit",
         "archived_at",
     }
     assert all(

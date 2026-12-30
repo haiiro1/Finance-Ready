@@ -71,6 +71,7 @@ type AccountFormState = {
   institutionId: string;
   openingAmount: string;
   openingOn: string;
+  overdraftLimit: string;
   submitting: boolean;
   fieldError: string | null;
 };
@@ -113,6 +114,7 @@ const EMPTY_ACCOUNT_FORM: AccountFormState = {
   institutionId: '',
   openingAmount: '0',
   openingOn: '',
+  overdraftLimit: '',
   submitting: false,
   fieldError: null,
 };
@@ -402,6 +404,10 @@ export function BancosTarjetasPage() {
       institutionId: account.institution_id === null ? '' : String(account.institution_id),
       openingAmount: formatCanonicalMoneyInput(account.opening_amount, account.currency),
       openingOn: account.opening_on,
+      overdraftLimit:
+        Number(account.overdraft_limit) > 0
+          ? formatCanonicalMoneyInput(account.overdraft_limit, account.currency)
+          : '',
       submitting: false,
       fieldError: null,
     });
@@ -448,6 +454,11 @@ export function BancosTarjetasPage() {
     if (!fieldError && requiresInstitution && !accountForm.institutionId) {
       fieldError = 'Elige el banco de esta cuenta.';
     }
+    const hasOverdraft =
+      accountForm.kind === 'checking' && accountForm.overdraftLimit.trim() !== '';
+    if (!fieldError && hasOverdraft) {
+      fieldError = validateAmount(accountForm.overdraftLimit, accountForm.currency);
+    }
     if (!fieldError && !accountForm.openingOn) fieldError = 'Elige la fecha de ese monto.';
     if (fieldError) {
       setAccountForm((current) => ({ ...current, fieldError }));
@@ -470,6 +481,9 @@ export function BancosTarjetasPage() {
       institution_id: institutionId,
       opening_amount: openingAmount,
       opening_on: accountForm.openingOn,
+      overdraft_limit: hasOverdraft
+        ? canonicalMoney(accountForm.overdraftLimit, accountForm.currency, true).value!
+        : '0',
     };
     setAccountForm((current) => ({ ...current, submitting: true, fieldError: null }));
     setMutationError(null);
@@ -1250,6 +1264,12 @@ function AccountForm({
                     event.target.value as CurrencyCode,
                     true,
                   ),
+                  overdraftLimit: reformatMoneyInput(
+                    current.overdraftLimit,
+                    current.currency,
+                    event.target.value as CurrencyCode,
+                    true,
+                  ),
                   fieldError: null,
                 }))
               }
@@ -1308,6 +1328,40 @@ function AccountForm({
               className={INPUT}
             />
           </FormField>
+          {form.kind === 'checking' && (
+            <FormField
+              label="Línea de crédito (opcional)"
+              htmlFor="account-overdraft-limit"
+              hint="Lo que el banco te presta cuando la cuenta se queda sin plata. Con ella puedes pagar deudas aunque el saldo no alcance."
+            >
+              <input
+                id="account-overdraft-limit"
+                type="text"
+                inputMode="decimal"
+                value={form.overdraftLimit}
+                disabled={form.submitting}
+                onChange={(event) =>
+                  onChange((current) => ({
+                    ...current,
+                    overdraftLimit: formatMoneyInput(event.target.value, current.currency),
+                    fieldError: null,
+                  }))
+                }
+                onBlur={() =>
+                  onChange((current) => ({
+                    ...current,
+                    overdraftLimit: normalizeMoneyInput(
+                      current.overdraftLimit,
+                      current.currency,
+                      true,
+                    ),
+                  }))
+                }
+                className={INPUT}
+                placeholder={form.currency === 'CLP' ? '100.000' : '100,00'}
+              />
+            </FormField>
+          )}
           {form.fieldError && (
             <p role="alert" className="font-medium text-rose-700 md:col-span-2 dark:text-rose-300">
               {form.fieldError}

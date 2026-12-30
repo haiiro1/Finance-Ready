@@ -38,6 +38,7 @@ from app.modules.transactions.models import (
     LoanPosting,
     ResultPosting,
 )
+from app.modules.transactions.operational import account_position, resolve_cutoff
 from app.modules.transactions.schemas import (
     CardCashAdvanceCreate,
     CardOpeningDebtCreate,
@@ -249,6 +250,28 @@ def _installment_paid_components(
                 sign = Decimal("1") if item.direction == "increase" else Decimal("-1")
                 result_totals[item.component] += sign * item.amount
     return {"principal": principal, **result_totals}
+
+
+def _require_funds(
+    session: Session,
+    user_id: int,
+    account: FinancialAccount,
+    amount: Decimal,
+    occurred_on: date,
+) -> None:
+    """A debt can only be paid with the account balance plus its line of credit."""
+    if occurred_on < account.opening_on:
+        return  # The opening balance already includes it.
+    # The lock keeps two simultaneous payments from spending the same money.
+    session.refresh(account, with_for_update=True)
+    cutoff = max(occurred_on, resolve_cutoff(session, user_id, None))
+    balance = Decimal(account_position(session, user_id, account.id, cutoff).position)
+    if amount > balance + account.overdraft_limit:
+        raise InvalidEventValueError(
+            "insufficient_funds",
+            "The account does not have enough money for this payment",
+            "account_id",
+        )
 
 
 def _finish_idempotent(
@@ -630,6 +653,7 @@ def pay_card_cycle(
             "Payment cannot exceed the billing cycle outstanding amount",
             "amount",
         )
+    _require_funds(session, user_id, account, data.amount, data.occurred_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="card_payment",
@@ -823,6 +847,8 @@ def _apply_loan_payment(
     total = principal + sum(
         (amount or Decimal("0") for amount in components.values()), Decimal("0")
     )
+    if loan.direction == "borrowed":
+        _require_funds(session, user_id, account, total, occurred_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="loan_payment",
@@ -1067,6 +1093,8 @@ def prepay_loan(
     accrued = data.accrued_interest_amount or Decimal("0")
     fee = data.prepayment_fee_amount or Decimal("0")
     total = data.prepayment_amount + accrued + fee
+    if loan.direction == "borrowed":
+        _require_funds(session, user_id, account, total, data.effective_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="loan_payment",

@@ -109,6 +109,8 @@ export type FinancialAccount = {
   currency: CurrencyCode;
   opening_amount: string;
   opening_on: string;
+  /** Bank line of credit: how far below zero the account may go. */
+  overdraft_limit: string;
   created_at: string;
   updated_at: string;
   archived_at: string | null;
@@ -121,6 +123,7 @@ export type FinancialAccountCreateRequest = {
   currency: CurrencyCode;
   opening_amount: string;
   opening_on: string;
+  overdraft_limit?: string;
 };
 
 export type FinancialAccountUpdateRequest = Partial<FinancialAccountCreateRequest>;

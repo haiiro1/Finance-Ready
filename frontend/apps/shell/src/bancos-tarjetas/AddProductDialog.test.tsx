@@ -59,6 +59,7 @@ const account = (
   kind: institutionId === null ? 'cash' : 'checking',
   currency: 'CLP',
   opening_amount: '0',
+  overdraft_limit: '0',
   opening_on: '2026-01-01',
   archived_at: null,
   ...more,

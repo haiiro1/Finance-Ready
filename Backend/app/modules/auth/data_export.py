@@ -75,6 +75,7 @@ _DOMAIN_COLLECTIONS: dict[
                 "currency",
                 "opening_amount",
                 "opening_on",
+                "overdraft_limit",
                 "created_at",
                 "updated_at",
                 "archived_at",

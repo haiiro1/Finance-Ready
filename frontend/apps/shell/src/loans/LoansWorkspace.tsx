@@ -358,6 +358,8 @@ function errorMessage(error: LoansApiError): string {
     prepayment_schedule_has_later_payments:
       'Primero revierte los pagos posteriores a este prepago.',
     currency_mismatch: 'La cuenta debe usar la misma moneda que la obligación.',
+    insufficient_funds:
+      'La cuenta no tiene plata suficiente. Paga menos, usa otra cuenta o, si tiene línea de crédito, anótala en Cuentas y tarjetas.',
     idempotency_conflict: 'La operación ya fue enviada con datos diferentes.',
     loan_has_payments: 'Esta deuda ya tiene pagos. Anúlalos en Movimientos antes de cancelarla.',
     shared_debt_from_purchase:

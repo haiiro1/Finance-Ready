@@ -23,6 +23,8 @@ type Option = { cycle: CardBillingCycle; pending: string };
 const PAYMENT_ERRORS: Record<string, string> = {
   payment_exceeds_outstanding: 'El monto supera lo pendiente de este período.',
   currency_mismatch: 'La cuenta debe estar en la misma moneda que la tarjeta.',
+  insufficient_funds:
+    'La cuenta no tiene plata suficiente. Paga menos, usa otra cuenta o, si tiene línea de crédito, anótala en Cuentas y tarjetas.',
   invalid_currency_scale: 'Revisa los decimales del monto para esta moneda.',
   billing_cycle_not_found: 'Este período ya no está disponible. Cierra y vuelve a intentarlo.',
   idempotency_conflict: 'Este pago ya se estaba procesando. Revisa la deuda antes de reintentar.',

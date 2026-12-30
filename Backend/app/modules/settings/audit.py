@@ -18,6 +18,7 @@ _AUDITABLE_FIELDS = {
         "currency",
         "opening_amount",
         "opening_on",
+        "overdraft_limit",
         "archived_at",
     },
     "financial_card": {
