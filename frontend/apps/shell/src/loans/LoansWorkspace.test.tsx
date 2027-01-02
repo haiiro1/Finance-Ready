@@ -83,6 +83,8 @@ const loan = {
   status: 'active',
   outstanding_principal: '600000',
   is_overdue: false,
+  due_this_month: '0',
+  overdue_amount: '0',
   paid_installment_count: 0,
   next_installment: {
     id: 31,
@@ -116,6 +118,7 @@ beforeEach(() => {
   vi.mocked(listAllInstallments).mockResolvedValue([installment(31, 1), installment(32, 2)]);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
   document.body.innerHTML = '';
 });
@@ -217,7 +220,8 @@ const charge = (id: number, person: string, dueOn: string): SubscriptionResponsi
 });
 
 test('shared subscriptions are owed by person and month next to their other debts', async () => {
-  const year = new Date().getFullYear();
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-02-10T15:00:00Z') });
+  const year = 2027;
   vi.mocked(listAllLoans).mockResolvedValue([
     {
       ...loan,
@@ -252,10 +256,12 @@ test('shared subscriptions are owed by person and month next to their other debt
   const text = () => container.textContent!.replace(/\s/g, ' ');
   expect(text()).toContain('te deben $ 16.600.');
   expect(text()).toContain(
-    'Sandra$ 14.400YouTube, eneroCobro del 28 de enero$ 2.200Ya me pagóYouTube, febrero',
+    'SandraDebe $ 2.200 atrasados desde el 31 de eneroA pagar este mes$ 4.400Deuda total$ 14.400YouTube, eneroCobro del 28 de enero, atrasado$ 2.200Ya me pagóYouTube, febrero',
   );
   expect(text()).toContain('Entradas');
-  expect(text()).toContain('SebaYouTube, cobro del 28 de enero$ 2.200');
+  expect(text()).toContain(
+    'SebaDebe $ 2.200 atrasados desde el 31 de eneroA pagar este mes$ 2.200Deuda total$ 2.200YouTube, enero',
+  );
   expect(text()).not.toContain('cuota');
 
   vi.mocked(reimburse).mockResolvedValueOnce({} as never);

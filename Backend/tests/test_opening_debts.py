@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from app.modules.loans import service as loan_service
 from tests.test_financial_ledger import (  # noqa: F401
     _CARDS,
     _LOANS,
@@ -359,3 +360,20 @@ def test_shared_cash_expense_delete_and_restore(client, session):
     assert (loan["status"], loan["archived_at"]) == ("active", None)
     assert loan["outstanding_principal"] == "12000"
     assert loan["next_installment"]["remaining_amount"] == "12000"
+
+
+def test_loan_says_what_is_due_this_month_and_what_is_overdue(client, session, monkeypatch):
+    _, token = _user(session, "due-month@example.com")
+    _account(client, token, "Cuenta", opening="100000")
+    loan = _loan(client, token, direction="lent", count=3, first_due_on="2026-10-31")
+
+    def due(today: date) -> list[tuple[str, str]]:
+        monkeypatch.setattr(loan_service, "_today", lambda _session, _user_id: today)
+        listed = client.get(_LOANS, headers=_auth(token)).json()["items"][0]
+        detail = client.get(f"{_LOANS}/{loan}", headers=_auth(token)).json()
+        return [(item["due_this_month"], item["overdue_amount"]) for item in (listed, detail)]
+
+    assert due(date(2026, 9, 30)) == [("0", "0")] * 2
+    assert due(date(2026, 10, 1)) == [("41600", "0")] * 2
+    assert due(date(2026, 11, 1)) == [("83200", "41600")] * 2
+    assert due(date(2027, 2, 1)) == [("124800", "124800")] * 2

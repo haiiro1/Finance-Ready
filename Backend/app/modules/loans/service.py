@@ -1,8 +1,9 @@
+from calendar import monthrange
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, or_, select
 
@@ -144,6 +145,30 @@ def _loan_outstanding_principal(session: Session, user_id: int, loan_id: int) ->
     )
 
 
+def _due_amounts(
+    session: Session, user_id: int, loan_ids: list[int], today: date
+) -> dict[int, tuple[Decimal, Decimal]]:
+    """Per loan: unpaid amount due by the end of this month, and the overdue part of it."""
+    month_end = today.replace(day=monthrange(today.year, today.month)[1])
+    remaining = LoanInstallment.total_amount - LoanInstallment.paid_amount
+    rows = session.exec(
+        select(
+            LoanInstallment.loan_id,
+            func.sum(remaining),
+            func.sum(case((LoanInstallment.due_on < today, remaining), else_=0)),
+        )
+        .where(
+            LoanInstallment.user_id == user_id,
+            LoanInstallment.loan_id.in_(loan_ids),
+            LoanInstallment.status.notin_({"paid", "cancelled"}),
+            LoanInstallment.paid_amount < LoanInstallment.total_amount,
+            LoanInstallment.due_on <= month_end,
+        )
+        .group_by(LoanInstallment.loan_id)
+    ).all()
+    return {loan_id: (due, Decimal(overdue)) for loan_id, due, overdue in rows}
+
+
 def _loan_response(
     session: Session,
     loan: LoanObligation,
@@ -151,6 +176,7 @@ def _loan_response(
     today: date | None = None,
     installment_summary: tuple[int, LoanInstallment | None] | None = None,
     outstanding_principal: Decimal | None = None,
+    due_amounts: tuple[Decimal, Decimal] | None = None,
 ) -> LoanResponse:
     effective_today = today or _today(session, loan.user_id)
     if installment_summary is None:
@@ -175,6 +201,13 @@ def _loan_response(
     else:
         paid_installment_count, next_item = installment_summary
     next_item = next_item if loan.status == "active" and loan.archived_at is None else None
+    due_this_month = overdue_amount = Decimal("0")
+    if next_item is not None:
+        if due_amounts is None:
+            due_amounts = _due_amounts(session, loan.user_id, [loan.id], effective_today).get(
+                loan.id, (due_this_month, overdue_amount)
+            )
+        due_this_month, overdue_amount = due_amounts
     is_overdue = bool(
         next_item is not None
         and next_item.due_on is not None
@@ -223,6 +256,8 @@ def _loan_response(
             else _loan_outstanding_principal(session, loan.user_id, loan.id)
         ),
         is_overdue=is_overdue,
+        due_this_month=_decimal_string(due_this_month),
+        overdue_amount=_decimal_string(overdue_amount),
         paid_installment_count=paid_installment_count,
         next_installment=next_installment,
         created_at=loan.created_at,
@@ -713,7 +748,9 @@ def list_loans(
     paid_count_by_loan = {loan_id: 0 for loan_id in loan_ids}
     next_installment_by_loan: dict[int, LoanInstallment] = {}
     outstanding_by_loan = {loan_id: Decimal("0") for loan_id in loan_ids}
+    due_by_loan: dict[int, tuple[Decimal, Decimal]] = {}
     if loan_ids:
+        due_by_loan = _due_amounts(session, user_id, loan_ids, today)
         paid_count_rows = session.exec(
             select(LoanInstallment.loan_id, func.count(LoanInstallment.id))
             .where(
@@ -770,6 +807,7 @@ def list_loans(
                     next_installment_by_loan.get(item.id),
                 ),
                 outstanding_principal=outstanding_by_loan[item.id],
+                due_amounts=due_by_loan.get(item.id, (Decimal("0"), Decimal("0"))),
             )
             for item in items
             if item.id is not None

@@ -282,6 +282,9 @@ export type LoanObligation = {
   status: LoanStatus;
   outstanding_principal: string;
   is_overdue: boolean;
+  /** Unpaid installments due by the end of this month, overdue ones included. */
+  due_this_month: string;
+  overdue_amount: string;
   paid_installment_count: number;
   next_installment: {
     id: number;
