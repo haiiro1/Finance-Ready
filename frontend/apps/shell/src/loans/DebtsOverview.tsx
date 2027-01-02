@@ -147,6 +147,12 @@ export function DebtsOverview({
       title: card.alias,
       detail: bank ? `${bank}, ${when}` : when.charAt(0).toUpperCase() + when.slice(1),
       counts: true,
+      due: {
+        currency: book.currency,
+        thisMonth: debt.thisMonth,
+        overdue: late ? debt.thisMonth : '0',
+        payBy: debt.dueOn,
+      },
       late,
       dueOn: debt.dueOn,
       money: { amount: debt.obligation, currency: book.currency },
@@ -193,16 +199,27 @@ export function DebtsOverview({
 
   const owedRows = rows('borrowed', (cards ?? []).map(cardRow));
   const lentRows = rows('lent', (shared ?? []).map(sharedRow));
+  const owedTotal = moneyTotal([
+    ...active('borrowed').map(loanMoney),
+    ...(cards ?? []).map(cardMoney),
+  ]);
 
   return (
     <>
-      <SectionCard
-        title="Lo que debes"
-        value={
-          moneyTotal([...active('borrowed').map(loanMoney), ...(cards ?? []).map(cardMoney)]) ||
-          undefined
-        }
-      >
+      <SectionCard title="Lo que debes">
+        {owedTotal && (
+          <Figures
+            thisMonth={moneyTotal(
+              owedRows.flatMap((row) =>
+                row.counts && row.due
+                  ? [{ amount: row.due.thisMonth, currency: row.due.currency }]
+                  : [],
+              ),
+            )}
+            total={owedTotal}
+            className="border-t py-3"
+          />
+        )}
         {cardsError ? (
           <p role="alert" className="border-t py-3">
             No pudimos cargar tus tarjetas, así que no están en este total.{' '}
@@ -313,13 +330,6 @@ function PersonSummary({ name, items, today }: { name: string; items: RowData[];
   const counted = items.filter((item) => item.counts);
   const dues = counted.flatMap((item) => (item.due ? [item.due] : []));
   const status = personStatus(dues, today);
-  const figures = [
-    {
-      label: 'A pagar este mes',
-      value: moneyTotal(dues.map((due) => ({ amount: due.thisMonth, currency: due.currency }))),
-    },
-    { label: 'Deuda total', value: moneyTotal(counted.map((item) => item.money)) },
-  ];
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="min-w-0">
@@ -337,21 +347,46 @@ function PersonSummary({ name, items, today }: { name: string; items: RowData[];
         )}
       </div>
       {counted.length > 0 && (
-        <dl className="grid basis-full grid-cols-2 gap-x-6 sm:basis-auto sm:text-right">
-          {figures.map(({ label, value }) => (
-            <div key={label}>
-              <dt className="text-sm text-muted-foreground">{label}</dt>
-              <dd className="font-semibold tabular-nums sm:text-lg">{value || 'Nada'}</dd>
-            </div>
-          ))}
-        </dl>
+        <Figures
+          thisMonth={moneyTotal(
+            dues.map((due) => ({ amount: due.thisMonth, currency: due.currency })),
+          )}
+          total={moneyTotal(counted.map((item) => item.money))}
+          className="basis-full sm:basis-auto sm:text-right"
+        />
       )}
     </div>
   );
 }
 
+function Figures({
+  thisMonth,
+  total,
+  className,
+}: {
+  thisMonth: string;
+  total: string;
+  className: string;
+}) {
+  return (
+    <dl className={`grid grid-cols-2 gap-x-6 ${className}`}>
+      {[
+        { label: 'A pagar este mes', value: thisMonth },
+        { label: 'Deuda total', value: total },
+      ].map(({ label, value }) => (
+        <div key={label}>
+          <dt className="text-sm text-muted-foreground">{label}</dt>
+          <dd className="font-semibold tabular-nums sm:text-lg">{value || 'Nada'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function DebtRow({ row }: { row: RowData }) {
-  const { title, detail, late, money, whole, progress, action, onOpen, person } = row;
+  const { title, detail, late, money, whole, progress, action, onOpen, person, due } = row;
+  // What you owe with a date shows this month apart from the total; people's rows sum it above.
+  const split = !person && row.counts && due?.payBy ? due : null;
   const name = person ? `${person}, ${title}` : title;
   return (
     <ItemRow
@@ -376,7 +411,17 @@ function DebtRow({ row }: { row: RowData }) {
         )
       }
       amount={
-        whole ? (
+        split ? (
+          <span className="block text-right">
+            <span className="text-sm font-normal text-muted-foreground">Este mes </span>
+            {isPositiveAmount(split.thisMonth)
+              ? formatMoney(split.thisMonth, split.currency)
+              : 'nada'}
+            <span className="block text-sm font-normal text-muted-foreground">
+              Total {formatMoney(money.amount, money.currency)}
+            </span>
+          </span>
+        ) : whole ? (
           <span className="block text-right">
             {formatMoney(money.amount, money.currency)}
             <span className="block text-sm font-normal text-muted-foreground">
