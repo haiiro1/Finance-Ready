@@ -2,13 +2,23 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type {
+  CardBillingCycle,
+  CardCurrencyBook,
   FinancialAccount,
+  FinancialCard,
   FinancialCategory,
+  FinancialEvent,
   RenewalActionResponse,
   Subscription,
   SubscriptionParticipant,
 } from '@finance-ready/shared-types';
 import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
+import {
+  createCardPurchase,
+  listAllBillingCycles,
+  listAllCards,
+  listCurrencyBooks,
+} from '../cards/cardsApi';
 import { listAllCategories } from '../transactions/categoriesApi';
 import { SuscripcionesPage } from './SuscripcionesPage';
 import {
@@ -24,7 +34,12 @@ import {
 const auth = vi.hoisted(() => ({ token: 'token', logout: () => undefined }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }));
 vi.mock('../banks/banksApi', () => ({ listAllAccounts: vi.fn(async () => [account]) }));
-vi.mock('../cards/cardsApi', () => ({ listAllCards: vi.fn(async () => []) }));
+vi.mock('../cards/cardsApi', () => ({
+  listAllCards: vi.fn(async () => []),
+  listCurrencyBooks: vi.fn(),
+  listAllBillingCycles: vi.fn(),
+  createCardPurchase: vi.fn(),
+}));
 vi.mock('../transactions/categoriesApi', () => ({
   listAllCategories: vi.fn(async () => [category]),
   createFinancialCategory: vi.fn(),
@@ -344,4 +359,69 @@ test('an earlier charge is recorded with its own date', async () => {
     occurred_on: '2026-11-20',
   });
   expect(container.textContent).toContain('Registraste el cobro del 20 nov 2026 de Streaming.');
+});
+
+test('a subscription in dollars can be paid with a dollar credit card', async () => {
+  vi.mocked(listSubscriptions).mockResolvedValue({
+    items: [
+      {
+        ...subscription,
+        name: 'Claude',
+        amount: '20',
+        currency: 'USD',
+        account_id: null,
+        card_id: 7,
+      },
+    ],
+    next_cursor: null,
+    has_more: false,
+  });
+  const card = { id: 7, alias: 'Visa', type: 'credit', last_four: '1234', archived_at: null };
+  vi.mocked(listAllCards).mockResolvedValue([card as FinancialCard]);
+  vi.mocked(listCurrencyBooks).mockResolvedValue({
+    items: [
+      {
+        id: 3,
+        card_id: 7,
+        currency: 'USD',
+        book_type: 'credit',
+        credit_limit: '1000',
+        closing_day: 25,
+        due_day: 10,
+        archived_at: null,
+      } as CardCurrencyBook,
+    ],
+  });
+  vi.mocked(listAllBillingCycles).mockResolvedValue([
+    {
+      id: 11,
+      status: 'open',
+      period_start: '2026-12-26',
+      closing_on: '2099-01-25',
+      due_on: '2099-02-10',
+    } as CardBillingCycle,
+  ]);
+  vi.mocked(createCardPurchase).mockResolvedValue({ id: 55 } as FinancialEvent);
+  vi.mocked(payRenewal).mockResolvedValueOnce({ subscription } as RenewalActionResponse);
+  const { container } = await render(
+    <MemoryRouter>
+      <SuscripcionesPage />
+    </MemoryRouter>,
+  );
+  await flush();
+  await click(button(container, /Claude/));
+  await flush();
+  await click(button(container, 'Registrar pago'));
+  await flush();
+  expect((byLabel(container, 'Pagado con') as unknown as HTMLSelectElement).value).toBe('card:7:3');
+  await click(button(container, 'Registrar pago'));
+  await flush();
+  expect(vi.mocked(createCardPurchase).mock.calls[0][2]).toMatchObject({
+    card_currency_book_id: 3,
+    billing_cycle_id: 11,
+    billed_amount: '20',
+    category_id: 9,
+    description: 'Claude',
+  });
+  expect(vi.mocked(payRenewal).mock.calls[0][2]).toMatchObject({ event_id: 55 });
 });

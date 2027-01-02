@@ -18,6 +18,8 @@ import type {
 import { useAuth } from '../auth/useAuth';
 import { listAllAccounts } from '../banks/banksApi';
 import { listAllCards } from '../cards/cardsApi';
+import { CardPurchaseForm } from '../cards/CardPurchaseForm';
+import { useCreditBooks } from '../cards/creditBooks';
 import {
   formatShortDate,
   isPositiveAmount,
@@ -52,6 +54,7 @@ import {
   formatMoneyInput,
 } from '../transactions/money';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
+import { EMPTY_SHARED_PART } from '../transactions/sharedPart';
 import { listFinancialEvents } from '../transactions/transactionsApi';
 import { errorMessage, frequencyLabel } from '../subscriptions/subscriptionText';
 import {
@@ -1405,10 +1408,26 @@ function PayRenewalDialog({
   const formId = useId();
   const today = localToday();
   const accounts = references.accounts.filter((item) => item.currency === subscription.currency);
-  const [mode, setMode] = useState<'create' | 'link'>(subscription.card_id ? 'link' : 'create');
-  const [accountId, setAccountId] = useState(
-    String(subscription.account_id ?? (accounts.length === 1 ? accounts[0].id : '')),
-  );
+  const { books, loading: booksLoading, error: booksError } = useCreditBooks(token);
+  const cardBooks = books.filter((item) => item.book.currency === subscription.currency);
+  const [mode, setMode] = useState<'create' | 'link'>('create');
+  // Null until the person picks: the card books arrive after the dialog opens.
+  const [chosenPayer, setPayer] = useState<string | null>(null);
+  const payerOptions = [
+    ...accounts.map((item) => ({ value: `account:${item.id}`, label: item.name })),
+    ...cardBooks.map((item) => ({ value: `card:${item.key}`, label: item.label })),
+  ];
+  const ownBook = cardBooks.find((item) => item.card.id === subscription.card_id);
+  const defaultPayer = subscription.account_id
+    ? `account:${subscription.account_id}`
+    : ownBook
+      ? `card:${ownBook.key}`
+      : !booksLoading && !subscription.card_id && payerOptions.length === 1
+        ? payerOptions[0].value
+        : '';
+  const payer = chosenPayer ?? defaultPayer;
+  const accountId = payer.startsWith('account:') ? payer.slice('account:'.length) : '';
+  const card = cardBooks.find((item) => `card:${item.key}` === payer) ?? null;
   const [categoryId, setCategoryId] = useState(String(subscription.category_id ?? ''));
   const [amount, setAmount] = useState(
     formatCanonicalMoneyInput(subscription.amount, subscription.currency),
@@ -1455,15 +1474,46 @@ function PayRenewalDialog({
     };
   }, [wantsCandidates, token, dueOn, subscription.currency, onUnauthorized]);
 
+  const pay = async (payload: Omit<RenewalPayRequest, 'idempotency_key'>) => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const result = await payRenewal(token, subscription.id, {
+        ...payload,
+        idempotency_key: keyFor({ id: subscription.id, ...payload }),
+      });
+      onPaid(result.subscription);
+      return true;
+    } catch (caught) {
+      const apiError = asApiError(caught);
+      if (apiError.status === 401) onUnauthorized();
+      else setError(errorMessage(apiError));
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // The purchase is saved first; if linking it fails, retrying must not buy it twice.
+  const linkPurchase = async (purchase: FinancialEvent) => {
+    if (await pay({ due_on: dueOn, event_id: purchase.id })) return;
+    setCandidates({ items: [purchase], error: null });
+    setEventId(String(purchase.id));
+    setMode('link');
+    setError('La compra quedó en la tarjeta, pero falta marcar el cobro. Pulsa Registrar pago.');
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
     let payload: Omit<RenewalPayRequest, 'idempotency_key'>;
+    // With a card, the card purchase form saves.
+    if (mode === 'create' && card) return;
     if (mode === 'link') {
       if (!eventId) return setError('Elige el gasto que corresponde a este cobro.');
       payload = { due_on: dueOn, event_id: Number(eventId) };
     } else {
-      if (!accountId) return setError('Elige la cuenta desde la que salió el pago.');
+      if (!accountId) return setError('Elige la cuenta o tarjeta con la que pagaste.');
       if (!categoryId) return setError('Elige una categoría de gasto.');
       const parsed = canonicalMoney(amount, subscription.currency);
       if (!parsed.value) return setError(parsed.error);
@@ -1475,20 +1525,7 @@ function PayRenewalDialog({
         occurred_on: occurredOn,
       };
     }
-    setSubmitting(true);
-    try {
-      const result = await payRenewal(token, subscription.id, {
-        ...payload,
-        idempotency_key: keyFor({ id: subscription.id, ...payload }),
-      });
-      onPaid(result.subscription);
-    } catch (caught) {
-      const apiError = asApiError(caught);
-      if (apiError.status === 401) return onUnauthorized();
-      setError(errorMessage(apiError));
-    } finally {
-      setSubmitting(false);
-    }
+    await pay(payload);
   };
 
   const paidAmount =
@@ -1559,24 +1596,25 @@ function PayRenewalDialog({
 
         {mode === 'create' ? (
           <>
-            <FormField label="Cuenta" htmlFor={`${formId}-account`}>
+            <FormField label="Pagado con" htmlFor={`${formId}-payer`}>
               <select
-                id={`${formId}-account`}
-                value={accountId}
-                onChange={(event) => setAccountId(event.target.value)}
+                id={`${formId}-payer`}
+                value={payer}
+                onChange={(event) => setPayer(event.target.value)}
                 className={INPUT_CLASS}
                 disabled={submitting}
               >
-                <option value="">Elige una cuenta en {subscription.currency}</option>
-                {accounts.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
+                <option value="">Elige una cuenta o tarjeta en {subscription.currency}</option>
+                {payerOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
                   </option>
                 ))}
               </select>
-              {accounts.length === 0 && (
+              {(booksError || (!booksLoading && payerOptions.length === 0)) && (
                 <span className="text-xs text-muted-foreground">
-                  No tienes cuentas activas en {subscription.currency}.
+                  {booksError ??
+                    `No tienes cuentas ni tarjetas de crédito en ${subscription.currency}.`}
                 </span>
               )}
             </FormField>
@@ -1670,19 +1708,48 @@ function PayRenewalDialog({
             {error}
           </p>
         )}
-        <DialogActions>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className={SECONDARY_BUTTON}
-          >
-            Cancelar
-          </button>
-          <button type="submit" disabled={submitting} className={PRIMARY_BUTTON}>
-            {submitting ? 'Registrando…' : 'Registrar pago'}
-          </button>
-        </DialogActions>
+        {mode === 'create' && card && !categoryId && (
+          <p className="text-sm text-muted-foreground">Elige una categoría para continuar.</p>
+        )}
+        {mode === 'create' && card && categoryId ? (
+          <CardPurchaseForm
+            key={card.key}
+            embedded
+            hideBookSelect
+            books={cardBooks}
+            selectedKey={card.key}
+            categories={references.categories}
+            submitLabel="Registrar pago"
+            fields={{
+              amount,
+              categoryId: Number(categoryId),
+              occurredOn,
+              description: subscription.name,
+              // The subscription has its own split.
+              sharedPart: EMPTY_SHARED_PART,
+            }}
+            onSaved={(purchase) => void linkPurchase(purchase)}
+            onCancel={onClose}
+          />
+        ) : (
+          <DialogActions>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className={SECONDARY_BUTTON}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || (mode === 'create' && Boolean(card))}
+              className={PRIMARY_BUTTON}
+            >
+              {submitting ? 'Registrando…' : 'Registrar pago'}
+            </button>
+          </DialogActions>
+        )}
       </form>
     </DialogShell>
   );
