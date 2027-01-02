@@ -439,7 +439,7 @@ export function LoansWorkspace() {
   const creditBooks = useCreditBooks(token, booksAttempt);
   const [oldDebtOpen, setOldDebtOpen] = useState(false);
   const [cardReloadKey, setCardReloadKey] = useState(0);
-  const cardDebts = useCardDebts(token, creditBooks.books, cardReloadKey);
+  const cardDebts = useCardDebts(token, creditBooks.books, cardReloadKey, localToday());
   const [payingCard, setPayingCard] = useState<CardDebt | null>(null);
   const [sharedReloadKey, setSharedReloadKey] = useState(0);
   const sharedDebts = useSharedDebts(token, sharedReloadKey, logout);

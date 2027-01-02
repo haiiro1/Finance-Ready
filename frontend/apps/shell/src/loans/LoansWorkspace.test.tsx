@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type {
+  CardBillingCycle,
+  CardCurrencyBookListResponse,
+  CardObligation,
   FinancialAccount,
+  FinancialCard,
   FinancialCategory,
   FinancialCounterparty,
   LoanInstallment,
@@ -11,6 +15,12 @@ import type {
 } from '@finance-ready/shared-types';
 import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
 import { LoansWorkspace } from './LoansWorkspace';
+import {
+  getCardObligation,
+  listAllBillingCycles,
+  listAllCards,
+  listCurrencyBooks,
+} from '../cards/cardsApi';
 import { listAllCounterparties, listAllInstallments, listAllLoans, payLoan } from './loansApi';
 import { listResponsibilities, reimburse } from '../subscriptions/subscriptionsApi';
 
@@ -326,4 +336,33 @@ test('debts still show when shared subscriptions fail to load', async () => {
   await click(button(container, 'Reintentar'));
   await flush();
   expect(container.textContent).toContain('Nadie te debe por ahora.');
+});
+
+test('what you owe: this month of a card is apart from its total debt', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T12:00:00') });
+  vi.mocked(listAllLoans).mockResolvedValue([]);
+  vi.mocked(listAllCards).mockResolvedValue([
+    { id: 7, alias: 'Visa', type: 'credit', institution_id: 1, archived_at: null },
+  ] as FinancialCard[]);
+  vi.mocked(listCurrencyBooks).mockResolvedValue({
+    items: [{ id: 70, currency: 'CLP', book_type: 'credit', archived_at: null }],
+  } as CardCurrencyBookListResponse);
+  vi.mocked(listAllBillingCycles).mockResolvedValue([
+    { id: 1, status: 'open', closing_on: '2026-12-22', due_on: '2027-01-07' },
+    { id: 2, status: 'open', closing_on: '2027-01-22', due_on: '2027-02-07' },
+  ] as CardBillingCycle[]);
+  vi.mocked(getCardObligation).mockImplementation(
+    async (_token, _card, _book, cycleId) =>
+      ({ obligation: cycleId === 1 ? '180000' : '500000' }) as CardObligation,
+  );
+  const { container } = await render(
+    <MemoryRouter>
+      <LoansWorkspace />
+    </MemoryRouter>,
+  );
+  await flush();
+  await flush();
+  const text = container.textContent?.replace(/\s/g, ' ');
+  expect(text).toContain('A pagar este mes$ 180.000Deuda total$ 500.000');
+  expect(text).toContain('Este mes $ 180.000Total $ 500.000');
 });
