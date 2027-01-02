@@ -46,6 +46,7 @@ from app.modules.transactions.schemas import (
     SharedPart,
     SummaryGroup,
     TransactionSummaryResponse,
+    validate_scale,
 )
 
 _MAX_LIMIT = 100
@@ -528,6 +529,25 @@ def _audit_loan(
     )
 
 
+def account_side_amount(
+    account: FinancialAccount, currency: str, amount: Decimal, account_amount: Decimal | None
+) -> Decimal:
+    """What moves in the account when a debt in `currency` is paid: `amount`, or the amount the
+    bank actually moved (`account_amount`) when the account uses another currency."""
+    if (account.currency != currency) != (account_amount is not None):
+        raise InvalidEventValueError(
+            "currency_mismatch",
+            "account_amount is required only when the account uses another currency",
+            "account_amount",
+        )
+    moved = amount if account_amount is None else account_amount
+    try:
+        validate_scale(account.currency, moved, "account_amount")
+    except ValueError as exc:
+        raise InvalidEventValueError("invalid_currency_scale", str(exc), "account_amount") from None
+    return moved
+
+
 def _shared_loan(session: Session, event: FinancialEvent) -> LoanObligation | None:
     if event.kind not in _SHAREABLE_KINDS:
         return None
@@ -975,7 +995,10 @@ def _inverse_event(
                     cycle.updated_at = datetime.now(timezone.utc)
                     session.add(cycle)
         if original.kind == "loan_payment":
-            cash_total = sum((item.amount for item in accounts), Decimal("0"))
+            # In the obligation's currency; the account may have moved another one.
+            paid_total = sum((item.principal_amount for item in loans), Decimal("0")) + sum(
+                (item.amount for item in results), Decimal("0")
+            )
             touched_loans: set[int] = set()
             for item in loans:
                 touched_loans.add(item.loan_id)
@@ -983,7 +1006,7 @@ def _inverse_event(
                     installment = session.get(LoanInstallment, item.installment_id)
                     if installment is not None:
                         installment.paid_amount = max(
-                            Decimal("0"), installment.paid_amount - cash_total
+                            Decimal("0"), installment.paid_amount - paid_total
                         )
                         installment.status = (
                             "scheduled" if installment.paid_amount == 0 else "partially_paid"

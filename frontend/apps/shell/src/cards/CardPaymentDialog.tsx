@@ -3,18 +3,19 @@ import type { FormEvent } from 'react';
 import type {
   CardBillingCycle,
   CardCurrencyBook,
-  CurrencyCode,
   FinancialAccount,
   FinancialCard,
 } from '@finance-ready/shared-types';
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, INPUT } from '../shell/classes';
 import { DialogActions, DialogShell } from '../shell/DialogShell';
 import {
+  accountsFor,
   canonicalMoney,
   formatCanonicalMoneyInput,
   formatMoney,
   formatMoneyInput,
   normalizeMoneyInput,
+  rateLabel,
 } from '../transactions/money';
 import { getCardObligation, payBillingCycle, type CardsApiError } from './cardsApi';
 import { formatShortDate, isPositiveAmount, payableCycles } from './cardReadings';
@@ -31,19 +32,6 @@ const PAYMENT_ERRORS: Record<string, string> = {
   idempotency_conflict: 'Este pago ya se estaba procesando. Revisa la deuda antes de reintentar.',
 };
 const AMOUNT_ERRORS = new Set(['payment_exceeds_outstanding', 'invalid_currency_scale']);
-
-/** "$ 1.043,49 por USD": the rate behind both amounts, to compare with the bank receipt. */
-function rateLabel(
-  paid: string,
-  currency: CurrencyCode,
-  charged: string,
-  chargedCurrency: CurrencyCode,
-): string {
-  const rate = Number(charged) / Number(paid);
-  return rate >= 1
-    ? `${formatMoney(rate.toFixed(2), chargedCurrency)} por ${currency}`
-    : `${formatMoney((1 / rate).toFixed(2), currency)} por ${chargedCurrency}`;
-}
 
 export function CardPaymentDialog({
   token,
@@ -68,12 +56,7 @@ export function CardPaymentDialog({
   onUnauthorized: () => void;
 }) {
   const currency = book.currency;
-  // Accounts in the card's currency first; the others pay with a currency exchange.
-  const active = accounts.filter((item) => item.archived_at === null);
-  const payAccounts = [
-    ...active.filter((item) => item.currency === currency),
-    ...active.filter((item) => item.currency !== currency),
-  ];
+  const payAccounts = accountsFor(accounts, currency);
   const [options, setOptions] = useState<Option[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cycleId, setCycleId] = useState<number | null>(null);

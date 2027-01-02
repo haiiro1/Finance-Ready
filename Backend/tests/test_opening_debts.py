@@ -1,6 +1,7 @@
 """Debts that existed before the app, and expenses partly owed by someone else."""
 
 from datetime import date
+from decimal import Decimal
 
 from app.modules.loans import service as loan_service
 from tests.test_financial_ledger import (  # noqa: F401
@@ -377,3 +378,74 @@ def test_loan_says_what_is_due_this_month_and_what_is_overdue(client, session, m
     assert due(date(2026, 10, 1)) == [("41600", "0")] * 2
     assert due(date(2026, 11, 1)) == [("83200", "41600")] * 2
     assert due(date(2027, 2, 1)) == [("124800", "124800")] * 2
+
+
+def test_usd_debt_is_received_in_a_clp_account_and_undone(client, session):
+    _, token = _user(session, "usd-debt-into-clp@example.com")
+    dollars = _account(client, token, "Dólares", currency="USD")
+    pesos = _account(client, token, "Pesos")
+    category = _category(client, token, "Salidas extra", "expense")
+    spent = client.post(
+        _TRANSACTIONS,
+        json={
+            **_manual_payload(
+                "manual_expense",
+                "50",
+                account_id=dollars,
+                category_id=category,
+                currency="USD",
+                occurred_on="2026-06-10",
+            ),
+            "shared": {"person": "Cami", "amount": "20.50"},
+        },
+        headers=_auth(token),
+    )
+    assert spent.status_code == 201, spent.text
+    loan = _lent(client, token)[0]["id"]
+
+    def installment():
+        rows = client.get(f"{_LOANS}/{loan}/installments", headers=_auth(token)).json()["items"]
+        return rows[0]
+
+    def receive(key, **extra):
+        return client.post(
+            f"{_LOANS}/{loan}/payments",
+            json={
+                "account_id": pesos,
+                "installment_id": installment()["id"],
+                "principal_amount": "20.50",
+                "occurred_on": "2026-06-15",
+                "description": "Me pagó",
+                "idempotency_key": key,
+                **extra,
+            },
+            headers=_auth(token),
+        )
+
+    missing = receive("none")
+    assert missing.status_code == 422
+    assert missing.json()["detail"]["code"] == "currency_mismatch"
+
+    paid = receive("half", principal_amount="10", account_amount="9500")
+    assert paid.status_code == 201, paid.text
+    rest = receive("rest", principal_amount="10.50", account_amount="9975")
+    assert rest.status_code == 201, rest.text
+    event = rest.json()
+    assert [(i["amount"], i["currency"]) for i in event["account_postings"]] == [("9975", "CLP")]
+    assert [(i["principal_amount"], i["currency"]) for i in event["loan_postings"]] == [
+        ("10.5", "USD")
+    ]
+    assert installment()["status"] == "paid"
+
+    undone = client.post(
+        f"{_TRANSACTIONS}/{event['id']}/reverse",
+        json={"occurred_on": "2026-06-15", "description": "Error", "idempotency_key": "undo"},
+        headers=_auth(token),
+    )
+    assert undone.status_code == 200, undone.text
+    # Only the undone payment goes back: the first one still counts.
+    assert Decimal(installment()["paid_amount"]) == 10
+    assert Decimal(_lent(client, token)[0]["outstanding_principal"]) == Decimal("10.5")
+    groups = client.get(f"{_TRANSACTIONS}/summary", headers=_auth(token)).json()["groups"]
+    clp = next(item for item in groups if item["currency"] == "CLP")
+    assert clp["cash_variation"] == "9500"

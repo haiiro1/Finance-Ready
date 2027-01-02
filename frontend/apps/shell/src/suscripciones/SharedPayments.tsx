@@ -23,10 +23,12 @@ import {
 } from '../subscriptions/subscriptionsApi';
 import { errorMessage } from '../subscriptions/subscriptionText';
 import {
+  accountsFor,
   canonicalMoney,
   formatCanonicalMoneyInput,
   formatMoney,
   formatMoneyInput,
+  rateLabel,
 } from '../transactions/money';
 import {
   INPUT_CLASS,
@@ -271,7 +273,7 @@ export function SharedPaymentsPanel({
         <ReimbursementDialog
           token={token}
           item={reimbursing}
-          accounts={(accounts ?? []).filter((account) => account.currency === reimbursing.currency)}
+          accounts={accountsFor(accounts ?? [], reimbursing.currency)}
           onClose={() => setReimbursing(null)}
           onDone={(message) => {
             setReimbursing(null);
@@ -492,10 +494,16 @@ export function ReimbursementDialog({
   const [amount, setAmount] = useState(
     formatCanonicalMoneyInput(item.pending_amount, item.currency),
   );
+  const [received, setReceived] = useState('');
   const [occurredOn, setOccurredOn] = useState(localToday);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keyFor = useIdempotencyKey();
+  const account = accounts.find((option) => String(option.id) === accountId);
+  // Set only when the money reached an account in another currency.
+  const receivedCurrency = account && account.currency !== item.currency ? account.currency : null;
+  const paidValue = canonicalMoney(amount, item.currency).value;
+  const receivedValue = receivedCurrency ? canonicalMoney(received, receivedCurrency).value : null;
   // Half rounded down to the currency unit, like the backend split.
   const half = splitPreview(item.pending_amount, item.currency, 1, [1]).parts[0];
 
@@ -505,7 +513,17 @@ export function ReimbursementDialog({
     const parsed = canonicalMoney(amount, item.currency);
     if (!parsed.value) return setError(parsed.error ?? 'Escribe un monto válido.');
     const canonical = parsed.value;
-    const payload = { account_id: Number(accountId), amount: canonical, occurred_on: occurredOn };
+    if (receivedCurrency && !receivedValue)
+      return setError(
+        (received.trim() && canonicalMoney(received, receivedCurrency).error) ||
+          'Escribe cuánto llegó a tu cuenta.',
+      );
+    const payload = {
+      account_id: Number(accountId),
+      amount: canonical,
+      ...(receivedValue && { account_amount: receivedValue }),
+      occurred_on: occurredOn,
+    };
     setBusy(true);
     setError(null);
     try {
@@ -514,7 +532,11 @@ export function ReimbursementDialog({
         idempotency_key: keyFor({ id: item.id, ...payload }),
       });
       onDone(
-        `Registraste que ${item.participant_alias} te pagó ${formatMoney(canonical, item.currency)}.`,
+        `Registraste que ${item.participant_alias} te pagó ${formatMoney(canonical, item.currency)}${
+          receivedValue && receivedCurrency
+            ? ` y recibiste ${formatMoney(receivedValue, receivedCurrency)}`
+            : ''
+        }.`,
       );
     } catch (caught) {
       const apiError = asApiError(caught);
@@ -556,7 +578,9 @@ export function ReimbursementDialog({
         >
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${ids}-amount`} className="text-xs font-bold text-popover-foreground">
-              Monto ({item.currency as CurrencyCode})
+              {receivedCurrency
+                ? `Cuánto de la deuda te pagó (${item.currency})`
+                : `Monto (${item.currency as CurrencyCode})`}
             </label>
             <input
               id={`${ids}-amount`}
@@ -584,7 +608,7 @@ export function ReimbursementDialog({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {accounts.length === 0 ? (
               <p role="alert" className="text-sm text-foreground">
-                Necesitas una cuenta activa en {item.currency} para registrarlo.
+                Necesitas una cuenta activa para registrarlo.
               </p>
             ) : (
               <div className="flex flex-col gap-1.5">
@@ -597,12 +621,18 @@ export function ReimbursementDialog({
                 <select
                   id={`${ids}-account`}
                   value={accountId}
-                  onChange={(event) => setAccountId(event.target.value)}
+                  onChange={(event) => {
+                    setAccountId(event.target.value);
+                    setReceived('');
+                    setError(null);
+                  }}
                   className={INPUT_CLASS}
                 >
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
+                  {accounts.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.currency === item.currency
+                        ? option.name
+                        : `${option.name} (${option.currency})`}
                     </option>
                   ))}
                 </select>
@@ -621,6 +651,32 @@ export function ReimbursementDialog({
               />
             </div>
           </div>
+          {receivedCurrency && (
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor={`${ids}-received`}
+                className="text-xs font-bold text-popover-foreground"
+              >
+                Cuánto llegó a tu cuenta ({receivedCurrency})
+              </label>
+              <input
+                id={`${ids}-received`}
+                inputMode="decimal"
+                autoComplete="off"
+                value={received}
+                aria-describedby={`${ids}-received-hint`}
+                onChange={(event) =>
+                  setReceived(formatMoneyInput(event.target.value, receivedCurrency))
+                }
+                className={`${INPUT_CLASS} text-base font-semibold tabular-nums`}
+              />
+              <p id={`${ids}-received-hint`} className="text-xs text-muted-foreground">
+                {paidValue && receivedValue
+                  ? `Tipo de cambio: ${rateLabel(paidValue, item.currency, receivedValue, receivedCurrency)}.`
+                  : `La deuda está en ${item.currency} y tu cuenta en ${receivedCurrency}: anota lo que recibiste de verdad.`}
+              </p>
+            </div>
+          )}
         </FormSection>
         {error && (
           <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">

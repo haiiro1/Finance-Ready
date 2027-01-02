@@ -54,10 +54,12 @@ import { ItemRow, ProgressBar, RowList, SectionCard } from '../shell/SectionCard
 import { listFinancialCategories } from '../transactions/categoriesApi';
 import { NewCategoryInline } from '../transactions/NewCategoryInline';
 import {
+  accountsFor,
   canonicalMoney,
   formatCanonicalMoneyInput,
   formatMoneyInput,
   normalizeMoneyInput,
+  rateLabel,
   reformatMoneyInput,
 } from '../transactions/money';
 import {
@@ -133,6 +135,8 @@ type PaymentFormState = {
   insurance: string;
   fee: string;
   other: string;
+  /** What moved in the account, when it uses another currency. */
+  accountAmount: string;
   categoryId: string;
   occurredOn: string;
   description: string;
@@ -239,6 +243,7 @@ const EMPTY_PAYMENT: PaymentFormState = {
   insurance: '',
   fee: '',
   other: '',
+  accountAmount: '',
   categoryId: '',
   occurredOn: localToday(),
   description: '',
@@ -370,7 +375,7 @@ function errorMessage(error: LoansApiError): string {
     prepayment_boundary_locked: 'Elige un punto posterior a las cuotas que ya tienen pagos.',
     prepayment_schedule_has_later_payments:
       'Primero revierte los pagos posteriores a este prepago.',
-    currency_mismatch: 'La cuenta debe usar la misma moneda que la obligación.',
+    currency_mismatch: 'Revisa la moneda de la cuenta y el monto que se movió en ella.',
     insufficient_funds:
       'La cuenta no tiene plata suficiente. Paga menos, usa otra cuenta o, si tiene línea de crédito, anótala en Cuentas y tarjetas.',
     idempotency_conflict: 'La operación ya fue enviada con datos diferentes.',
@@ -1076,7 +1081,7 @@ export function LoansWorkspace() {
   }
 
   function openPayment(loan: LoanObligation, installment?: LoanInstallment) {
-    const availableAccounts = eligibleAccounts(loan);
+    const availableAccounts = accountsFor(accounts, loan.currency);
     const target = installment ?? nextToPay(installments);
     setPrepaymentForm(EMPTY_PREPAYMENT);
     setPrepaymentResult(null);
@@ -1125,6 +1130,18 @@ export function LoansWorkspace() {
       }));
       return;
     }
+    const account = accounts.find((item) => String(item.id) === paymentForm.accountId);
+    const accountAmount =
+      account && account.currency !== selectedLoan.currency
+        ? canonicalMoney(paymentForm.accountAmount, account.currency).value
+        : undefined;
+    if (accountAmount === null) {
+      setPaymentForm((current) => ({
+        ...current,
+        error: `Escribe cuánto ${selectedLoan.direction === 'borrowed' ? 'se descontó de' : 'llegó a'} tu cuenta.`,
+      }));
+      return;
+    }
     if (hasCosts && !paymentForm.categoryId) {
       setPaymentForm((current) => ({
         ...current,
@@ -1142,6 +1159,7 @@ export function LoansWorkspace() {
         insurance_amount: optionalMoney(paymentForm.insurance, selectedLoan.currency),
         fee_amount: optionalMoney(paymentForm.fee, selectedLoan.currency),
         other_cost_amount: optionalMoney(paymentForm.other, selectedLoan.currency),
+        account_amount: accountAmount,
         result_category_id: hasCosts ? Number.parseInt(paymentForm.categoryId, 10) : null,
         occurred_on: paymentForm.occurredOn,
         description: paymentForm.description.trim() || `Pago · ${selectedLoan.name}`,
@@ -1488,10 +1506,7 @@ export function LoansWorkspace() {
           <ReimbursementDialog
             token={token}
             item={reimbursing}
-            accounts={accounts.filter(
-              (account) =>
-                account.archived_at === null && account.currency === reimbursing.currency,
-            )}
+            accounts={accountsFor(accounts, reimbursing.currency)}
             onClose={() => setReimbursing(null)}
             onDone={(message) => {
               setReimbursing(null);
@@ -1553,6 +1568,7 @@ export function LoansWorkspace() {
             installments={installments}
             loading={detailLoading}
             accounts={eligibleAccounts(selectedLoan)}
+            paymentAccounts={accountsFor(accounts, selectedLoan.currency)}
             categories={categoriesFor(selectedLoan)}
             disbursementForm={disbursementForm}
             paymentForm={paymentForm}
@@ -2865,6 +2881,7 @@ function LoanDetail({
   installments,
   loading,
   accounts,
+  paymentAccounts,
   categories,
   disbursementForm,
   paymentForm,
@@ -2893,6 +2910,8 @@ function LoanDetail({
   installments: LoanInstallment[];
   loading: boolean;
   accounts: FinancialAccount[];
+  /** Regular payments can also use an account in another currency. */
+  paymentAccounts: FinancialAccount[];
   categories: FinancialCategory[];
   disbursementForm: DisbursementFormState;
   paymentForm: PaymentFormState;
@@ -2993,11 +3012,13 @@ function LoanDetail({
             pagos.
           </p>
         )}
-        {accounts.length === 0 && loan.status === 'active' && (
-          <p className="rounded-[10px] border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-            Necesitas una cuenta activa en {loan.currency} para registrar movimientos.
-          </p>
-        )}
+        {loan.status === 'active' &&
+          (needsDisbursement ? accounts : paymentAccounts).length === 0 && (
+            <p className="rounded-[10px] border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              Necesitas una cuenta activa{needsDisbursement ? ` en ${loan.currency}` : ''} para
+              registrar movimientos.
+            </p>
+          )}
         {loan.status === 'active' && idle && (
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             {needsDisbursement ? (
@@ -3059,7 +3080,7 @@ function LoanDetail({
           loan={loan}
           form={paymentForm}
           installments={installments}
-          accounts={accounts}
+          accounts={paymentAccounts}
           categories={categories}
           onChange={onPaymentChange}
           onInstallmentChange={onInstallmentChange}
@@ -3395,6 +3416,20 @@ function PaymentForm({
   const hasCosts = [form.interest, form.insurance, form.fee, form.other].some((value) =>
     isPositive(value, loan.currency),
   );
+  const borrowed = loan.direction === 'borrowed';
+  const account = accounts.find((item) => String(item.id) === form.accountId);
+  const accountCurrency = account && account.currency !== loan.currency ? account.currency : null;
+  const accountValue = accountCurrency
+    ? canonicalMoney(form.accountAmount, accountCurrency).value
+    : null;
+  // Cents add up as units, so the rate uses exactly what the debt goes down by.
+  const paidValue = unitsToAmount(
+    [form.principal, form.interest, form.insurance, form.fee, form.other].reduce(
+      (sum, value) => sum + amountUnits(optionalMoney(value, loan.currency) ?? '0', loan.currency),
+      0n,
+    ),
+    loan.currency,
+  );
   return (
     <form
       onSubmit={onSubmit}
@@ -3419,14 +3454,14 @@ function PaymentForm({
         label={loan.direction === 'borrowed' ? 'Cuenta desde donde pagas' : 'Cuenta donde recibes'}
         help={
           loan.direction === 'borrowed'
-            ? 'Cuenta bancaria o efectivo desde donde saldrá el pago. Debe usar la misma moneda del crédito.'
-            : 'Cuenta bancaria o efectivo donde recibirás el abono. Debe usar la misma moneda del préstamo.'
+            ? 'Cuenta bancaria o efectivo desde donde saldrá el pago. Si usa otra moneda, anotas los dos montos.'
+            : 'Cuenta bancaria o efectivo donde recibirás el abono. Si usa otra moneda, anotas los dos montos.'
         }
         required
       >
         <select
           value={form.accountId}
-          onChange={(e) => onChange({ accountId: e.target.value })}
+          onChange={(e) => onChange({ accountId: e.target.value, accountAmount: '' })}
           className={inputClass}
         >
           <option value="">Selecciona una cuenta</option>
@@ -3438,13 +3473,36 @@ function PaymentForm({
         </select>
       </Field>
       <MoneyField
-        label={hasCosts ? 'Abono al capital' : 'Monto'}
+        label={
+          hasCosts
+            ? 'Abono al capital'
+            : accountCurrency
+              ? `Monto de la deuda (${loan.currency})`
+              : 'Monto'
+        }
         help="Parte del pago que reduce directamente el saldo de la deuda. No se considera gasto ni ingreso."
         currency={loan.currency}
         value={form.principal}
         onChange={(value) => onChange({ principal: value })}
         required
       />
+      {accountCurrency && (
+        <div>
+          <MoneyField
+            label={`${borrowed ? 'Se descontó' : 'Llegó'} en ${accountCurrency}`}
+            help="Lo que se movió de verdad en tu cuenta, según el comprobante."
+            currency={accountCurrency}
+            value={form.accountAmount}
+            onChange={(value) => onChange({ accountAmount: value })}
+            required
+          />
+          {accountValue && isPositive(paidValue, loan.currency) && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Tipo de cambio: {rateLabel(paidValue, loan.currency, accountValue, accountCurrency)}.
+            </p>
+          )}
+        </div>
+      )}
       <Field
         label="Fecha del pago"
         help="Día en que el dinero salió de tu cuenta o en que recibiste el abono."

@@ -388,6 +388,8 @@ export type LoanPaymentRequest = {
   insurance_amount?: string;
   fee_amount?: string;
   other_cost_amount?: string;
+  /** What moved in the account, in its own currency; only when it differs from the loan's. */
+  account_amount?: string;
   result_category_id: number | null;
   occurred_on: string;
   description: string;
@@ -1082,6 +1084,8 @@ export type SubscriptionResponsibility = {
 export type SubscriptionReimbursementRequest = {
   account_id: number;
   amount: string;
+  /** What reached the account, in its own currency; only when it differs from the debt's. */
+  account_amount?: string;
   occurred_on: string;
   idempotency_key: string;
   description?: string | null;
