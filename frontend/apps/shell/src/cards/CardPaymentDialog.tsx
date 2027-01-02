@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type {
   CardBillingCycle,
   CardCurrencyBook,
+  CurrencyCode,
   FinancialAccount,
   FinancialCard,
 } from '@finance-ready/shared-types';
@@ -22,7 +23,7 @@ type Option = { cycle: CardBillingCycle; pending: string };
 
 const PAYMENT_ERRORS: Record<string, string> = {
   payment_exceeds_outstanding: 'El monto supera lo pendiente de este período.',
-  currency_mismatch: 'La cuenta debe estar en la misma moneda que la tarjeta.',
+  currency_mismatch: 'Anota cuánto se descontó de la cuenta, en la moneda de la cuenta.',
   insufficient_funds:
     'La cuenta no tiene plata suficiente. Paga menos, usa otra cuenta o, si tiene línea de crédito, anótala en Cuentas y tarjetas.',
   invalid_currency_scale: 'Revisa los decimales del monto para esta moneda.',
@@ -30,6 +31,19 @@ const PAYMENT_ERRORS: Record<string, string> = {
   idempotency_conflict: 'Este pago ya se estaba procesando. Revisa la deuda antes de reintentar.',
 };
 const AMOUNT_ERRORS = new Set(['payment_exceeds_outstanding', 'invalid_currency_scale']);
+
+/** "$ 1.043,49 por USD": the rate behind both amounts, to compare with the bank receipt. */
+function rateLabel(
+  paid: string,
+  currency: CurrencyCode,
+  charged: string,
+  chargedCurrency: CurrencyCode,
+): string {
+  const rate = Number(charged) / Number(paid);
+  return rate >= 1
+    ? `${formatMoney(rate.toFixed(2), chargedCurrency)} por ${currency}`
+    : `${formatMoney((1 / rate).toFixed(2), currency)} por ${chargedCurrency}`;
+}
 
 export function CardPaymentDialog({
   token,
@@ -54,14 +68,19 @@ export function CardPaymentDialog({
   onUnauthorized: () => void;
 }) {
   const currency = book.currency;
-  const payAccounts = accounts.filter(
-    (item) => item.archived_at === null && item.currency === currency,
-  );
+  // Accounts in the card's currency first; the others pay with a currency exchange.
+  const active = accounts.filter((item) => item.archived_at === null);
+  const payAccounts = [
+    ...active.filter((item) => item.currency === currency),
+    ...active.filter((item) => item.currency !== currency),
+  ];
   const [options, setOptions] = useState<Option[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cycleId, setCycleId] = useState<number | null>(null);
   const [accountId, setAccountId] = useState(payAccounts[0]?.id ?? 0);
   const [amount, setAmount] = useState('');
+  const [charged, setCharged] = useState('');
+  const [chargedError, setChargedError] = useState<string | null>(null);
   const [occurredOn, setOccurredOn] = useState(today);
   const [description, setDescription] = useState(`Pago ${card.alias}`);
   const [error, setError] = useState<string | null>(null);
@@ -101,25 +120,47 @@ export function CardPaymentDialog({
     };
   }, [token, card.id, book.id, cycles, currency, onUnauthorized]);
 
+  const account = payAccounts.find((item) => item.id === accountId);
+  // Set only when the account uses another currency than the card.
+  const chargedCurrency = account && account.currency !== currency ? account.currency : null;
+  const paidValue = canonicalMoney(amount, currency).value;
+  const chargedValue = chargedCurrency ? canonicalMoney(charged, chargedCurrency).value : null;
+
   const selected = options?.find((item) => item.cycle.id === cycleId) ?? null;
 
   const chooseCycle = (option: Option) => {
     setCycleId(option.cycle.id);
     setAmount(formatCanonicalMoneyInput(option.pending, currency));
+    setCharged('');
     setError(null);
     setAmountError(null);
+    setChargedError(null);
+  };
+
+  const chooseAccount = (id: number) => {
+    setAccountId(id);
+    setCharged('');
+    setChargedError(null);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selected) return;
     if (!accountId) {
-      setError(`Necesitas una cuenta activa en ${currency} para pagar.`);
+      setError('Necesitas una cuenta activa para pagar.');
       return;
     }
     const parsed = canonicalMoney(amount, currency);
     if (!parsed.value) {
       setAmountError(parsed.error);
+      return;
+    }
+    if (chargedCurrency && !chargedValue) {
+      setChargedError(
+        charged.trim()
+          ? canonicalMoney(charged, chargedCurrency).error
+          : 'Escribe cuánto se descontó de tu cuenta.',
+      );
       return;
     }
     if (!occurredOn || !description.trim()) {
@@ -129,6 +170,7 @@ export function CardPaymentDialog({
     const body = {
       account_id: accountId,
       amount: parsed.value,
+      ...(chargedValue && { account_amount: chargedValue }),
       occurred_on: occurredOn,
       description: description.trim(),
     };
@@ -139,6 +181,7 @@ export function CardPaymentDialog({
     setSubmitting(true);
     setError(null);
     setAmountError(null);
+    setChargedError(null);
     try {
       await payBillingCycle(token, card.id, selected.cycle.id, {
         ...body,
@@ -149,7 +192,8 @@ export function CardPaymentDialog({
       const apiError = caught as CardsApiError;
       if (apiError.status === 401) return onUnauthorized();
       const message = PAYMENT_ERRORS[apiError.code] ?? apiError.message;
-      if (AMOUNT_ERRORS.has(apiError.code)) setAmountError(message);
+      if (apiError.field === 'account_amount') setChargedError(message);
+      else if (AMOUNT_ERRORS.has(apiError.code)) setAmountError(message);
       else setError(message);
     } finally {
       setSubmitting(false);
@@ -226,26 +270,28 @@ export function CardPaymentDialog({
               id="pay-account"
               value={accountId}
               disabled={submitting || payAccounts.length === 0}
-              onChange={(event) => setAccountId(Number(event.target.value))}
+              onChange={(event) => chooseAccount(Number(event.target.value))}
               className={INPUT}
             >
-              {payAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
+              {payAccounts.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.currency === currency ? item.name : `${item.name} (${item.currency})`}
                 </option>
               ))}
             </select>
             <p className="text-sm text-muted-foreground">
               {payAccounts.length === 0
-                ? `No tienes cuentas activas en ${currency}. Agrega una para pagar esta tarjeta.`
-                : `Solo cuentas en ${currency}, la moneda de esta tarjeta.`}
+                ? 'No tienes cuentas activas. Agrega una para pagar esta tarjeta.'
+                : chargedCurrency
+                  ? `Esta cuenta está en ${chargedCurrency} y la deuda en ${currency}: anota los dos montos del comprobante.`
+                  : 'Puedes usar una cuenta en otra moneda.'}
             </p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-2">
               <label htmlFor="pay-amount" className="font-semibold text-foreground">
-                Monto
+                {chargedCurrency ? `Monto pagado en ${currency}` : 'Monto'}
               </label>
               <input
                 id="pay-amount"
@@ -279,6 +325,44 @@ export function CardPaymentDialog({
                   : ''}
               </p>
             </div>
+            {chargedCurrency && (
+              <div className="flex min-w-0 flex-col gap-2">
+                <label htmlFor="pay-charged" className="font-semibold text-foreground">
+                  Se descontó en {chargedCurrency}
+                </label>
+                <input
+                  id="pay-charged"
+                  value={charged}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  disabled={submitting}
+                  aria-invalid={chargedError !== null}
+                  aria-describedby={
+                    chargedError ? 'pay-charged-error pay-charged-hint' : 'pay-charged-hint'
+                  }
+                  onChange={(event) => {
+                    setCharged(formatMoneyInput(event.target.value, chargedCurrency));
+                    setChargedError(null);
+                  }}
+                  onBlur={() => setCharged(normalizeMoneyInput(charged, chargedCurrency))}
+                  className={INPUT}
+                />
+                {chargedError && (
+                  <p
+                    id="pay-charged-error"
+                    role="alert"
+                    className="text-sm font-medium text-rose-700 dark:text-rose-300"
+                  >
+                    {chargedError}
+                  </p>
+                )}
+                <p id="pay-charged-hint" className="text-sm text-muted-foreground">
+                  {paidValue && chargedValue
+                    ? `Tipo de cambio: ${rateLabel(paidValue, currency, chargedValue, chargedCurrency)}.`
+                    : 'Lo que el banco cobró de verdad en tu cuenta.'}
+                </p>
+              </div>
+            )}
             <div className="flex min-w-0 flex-col gap-2">
               <label htmlFor="pay-date" className="font-semibold text-foreground">
                 Fecha del pago

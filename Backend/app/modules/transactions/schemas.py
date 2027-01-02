@@ -544,6 +544,8 @@ class CardPaymentCreate(SQLModel):
     model_config = ConfigDict(extra="forbid")
     account_id: int
     amount: Decimal
+    # What left the account, in its own currency, when it differs from the card's.
+    account_amount: Decimal | None = None
     occurred_on: date
     description: str
     idempotency_key: str
@@ -552,6 +554,11 @@ class CardPaymentCreate(SQLModel):
     @classmethod
     def validate_amount(cls, value: object) -> Decimal:
         return parse_money(value, "amount")
+
+    @field_validator("account_amount", mode="before")
+    @classmethod
+    def validate_account_amount(cls, value: object) -> Decimal | None:
+        return parse_money(value, "account_amount") if value is not None else None
 
     @field_validator("description", "idempotency_key")
     @classmethod
