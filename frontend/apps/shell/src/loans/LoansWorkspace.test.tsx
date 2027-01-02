@@ -9,7 +9,7 @@ import type {
   LoanObligation,
   SubscriptionResponsibility,
 } from '@finance-ready/shared-types';
-import { button, change, click, deferred, flush, render } from '../test/dom';
+import { button, byLabel, change, click, deferred, flush, render } from '../test/dom';
 import { LoansWorkspace } from './LoansWorkspace';
 import { listAllCounterparties, listAllInstallments, listAllLoans, payLoan } from './loansApi';
 import { listResponsibilities, reimburse } from '../subscriptions/subscriptionsApi';
@@ -200,6 +200,38 @@ test('the oldest pending installment is recommended, paying another one ahead is
   expect(vi.mocked(payLoan).mock.calls[0][2]).toMatchObject({
     installment_id: 32,
     principal_amount: '200000',
+  });
+});
+
+test('a debt in USD is paid back into a CLP account with both amounts', async () => {
+  vi.mocked(listAllLoans).mockResolvedValue([
+    { ...loan, direction: 'lent', counterparty_id: 3, institution_id: null, currency: 'USD' },
+  ]);
+  vi.mocked(listAllInstallments).mockResolvedValue([
+    { ...installment(31, 1), principal_amount: '20.50', total_amount: '20.50' },
+  ]);
+  vi.mocked(payLoan).mockResolvedValue({} as never);
+  const { container } = await render(
+    <MemoryRouter>
+      <LoansWorkspace />
+    </MemoryRouter>,
+  );
+  await flush();
+  await click(button(container, 'Ya me pagó'));
+  await flush();
+  await flush();
+  await click(button(container, 'Confirmar pago'));
+  expect(byLabel(container, 'Llegó en CLP').validity.valueMissing).toBe(true);
+  expect(payLoan).not.toHaveBeenCalled();
+
+  await change(byLabel(container, 'Llegó en CLP'), '20500');
+  expect(container.textContent).toMatch(/Tipo de cambio: \$\s1\.000 por USD/);
+  await click(button(container, 'Confirmar pago'));
+  await flush();
+  expect(vi.mocked(payLoan).mock.calls[0][2]).toMatchObject({
+    account_id: 4,
+    principal_amount: '20.5',
+    account_amount: '20500',
   });
 });
 

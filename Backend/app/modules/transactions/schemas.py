@@ -616,6 +616,8 @@ class LoanPaymentCreate(SQLModel):
     insurance_amount: Decimal | None = None
     fee_amount: Decimal | None = None
     other_cost_amount: Decimal | None = None
+    # What moved in the account, in its own currency, when it differs from the obligation's.
+    account_amount: Decimal | None = None
     result_category_id: int | None = None
     occurred_on: date
     description: str
@@ -627,6 +629,7 @@ class LoanPaymentCreate(SQLModel):
         "insurance_amount",
         "fee_amount",
         "other_cost_amount",
+        "account_amount",
         mode="before",
     )
     @classmethod

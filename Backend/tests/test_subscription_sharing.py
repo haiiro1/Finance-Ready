@@ -467,3 +467,83 @@ def test_an_earlier_charge_can_be_recorded_without_moving_the_next_one(client, s
         assert rejected.json()["detail"]["code"] == "renewal_not_due"
     assert past[1] not in client.get(path, headers=auth).json()["past_due_on"]
     assert _pay(client, auth, sub["id"], "next")["renewal"]["due_on"] == sub["next_renewal_on"]
+
+
+def test_usd_share_is_received_in_a_clp_account(client, session):
+    auth = _user(session, "usd-into-clp@example.com")
+    dollars = _account(client, auth, "USD")
+    pesos = _account(client, auth, "CLP")
+    sub = _create(
+        client,
+        auth,
+        amount="20",
+        currency="USD",
+        account_id=dollars,
+        category_id=_category(client, auth),
+    ).json()
+    friend = _participant(client, auth, "Carla")
+    client.put(
+        f"{_SUBS}/{sub['id']}/shares",
+        json={"owner_weight": 1, "shares": [{"participant_id": friend}]},
+        headers=auth,
+    )
+    due_on = _pay(client, auth, sub["id"], "pay")["renewal"]["due_on"]
+
+    def debt():
+        return client.get(f"{_SUBS}/responsibilities", headers=auth).json()["items"][0]
+
+    def totals(currency):
+        groups = client.get(f"{_TRANSACTIONS}/summary", headers=auth).json()["groups"]
+        group = next(item for item in groups if item["currency"] == currency)
+        return group["expense"], group["income"], group["cash_variation"]
+
+    def receive(key, amount="10", **extra):
+        return client.post(
+            f"{_SUBS}/responsibilities/{debt()['id']}/reimbursements",
+            json={
+                "account_id": pesos,
+                "amount": amount,
+                "occurred_on": due_on,
+                "idempotency_key": key,
+                **extra,
+            },
+            headers=auth,
+        )
+
+    def code(response):
+        return response.status_code, response.json()["detail"]["code"]
+
+    assert code(receive("none")) == (422, "currency_mismatch")
+    assert code(receive("cents", account_amount="9500.5")) == (422, "invalid_currency_scale")
+    assert code(receive("same", account_id=dollars, account_amount="10")) == (
+        422,
+        "currency_mismatch",
+    )
+    assert code(receive("over", amount="10.01", account_amount="9500")) == (
+        422,
+        "reimbursement_exceeds_pending",
+    )
+    assert totals("USD") == ("20", "0", "-20")
+
+    part = receive("part", amount="4", account_amount="3800")
+    assert part.status_code == 201, part.text
+    assert part.json()["responsibility"]["pending_amount"] == "6"
+    done = receive("ok", amount="6", account_amount="5700")
+    assert done.json()["responsibility"]["status"] == "settled"
+    assert receive("ok", amount="6", account_amount="5700").json()["id"] == done.json()["id"]
+    event = client.get(f"{_TRANSACTIONS}/{done.json()['event_id']}", headers=auth).json()
+    assert [(i["amount"], i["currency"]) for i in event["account_postings"]] == [("5700", "CLP")]
+    assert [(i["amount"], i["currency"]) for i in event["result_postings"]] == [("6", "USD")]
+    # The expense goes down in dollars; the pesos are cash, not income.
+    assert totals("USD") == ("10", "0", "-20")
+    assert totals("CLP") == ("0", "0", "9500")
+
+    undone = client.post(
+        f"{_TRANSACTIONS}/{event['id']}/reverse",
+        json={"occurred_on": due_on, "description": "Error", "idempotency_key": "undo"},
+        headers=auth,
+    )
+    assert undone.status_code == 200, undone.text
+    assert debt()["pending_amount"] == "6"
+    assert totals("USD") == ("16", "0", "-20")
+    assert totals("CLP") == ("0", "0", "3800")

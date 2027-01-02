@@ -7,7 +7,7 @@ import type {
   SubscriptionResponsibility,
   SubscriptionShareRule,
 } from '@finance-ready/shared-types';
-import { button, change, click, flush, render } from '../test/dom';
+import { button, byLabel, change, click, flush, render } from '../test/dom';
 import { SharedPaymentsPanel, ShareRuleSection } from './SharedPayments';
 import {
   createParticipant,
@@ -86,7 +86,7 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   await click(button(container, 'Registrar pago'));
   const dialog = document.querySelector('[role="dialog"]')!;
   const options = [...dialog.querySelectorAll('option')].map((option) => option.textContent);
-  expect(options).toEqual(['Cuenta CLP']);
+  expect(options).toEqual(['Cuenta CLP', 'Cuenta USD (USD)']);
   expect(dialog.textContent?.replace(/\s/g, '')).toContain('Falta$1.333');
   const submit = [...dialog.querySelectorAll('button')].find(
     (item) => item.textContent === 'Registrar pago',
@@ -101,6 +101,39 @@ test('pending shares show what is owed and a retried reimbursement keeps its key
   expect(second[2].idempotency_key).toBe(first[2].idempotency_key);
   expect(container.textContent).toContain('Registraste que Ana te pagó');
   expect(listResponsibilities).toHaveBeenCalledTimes(2);
+});
+
+test('a share owed in USD is received in a CLP account with both amounts', async () => {
+  const usd = { ...owed, amount: '9.76', reimbursed_amount: '0', pending_amount: '9.76' };
+  vi.mocked(listParticipants).mockResolvedValue({ items: [ana] });
+  vi.mocked(listResponsibilities).mockResolvedValue({ items: [{ ...usd, currency: 'USD' }] });
+  vi.mocked(reimburse).mockResolvedValue({} as never);
+  const { container } = await render(
+    <SharedPaymentsPanel
+      token="t"
+      accounts={[accounts[0]]}
+      version="v"
+      upcoming={[]}
+      onUnauthorized={unauthorized}
+    />,
+  );
+  await flush();
+  await click(button(container, 'Registrar pago'));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await click(button(dialog, 'Registrar pago'));
+  expect(dialog.textContent).toContain('Escribe cuánto llegó a tu cuenta.');
+  expect(reimburse).not.toHaveBeenCalled();
+
+  await change(byLabel(dialog, 'Cuánto llegó a tu cuenta (CLP)'), '9760');
+  expect(plain(dialog.textContent)).toContain('Tipodecambio:$1.000porUSD');
+  await click(button(dialog, 'Registrar pago'));
+  await flush();
+  expect(vi.mocked(reimburse).mock.calls[0][2]).toMatchObject({
+    account_id: 1,
+    amount: '9.76',
+    account_amount: '9760',
+  });
+  expect(plain(container.textContent)).toContain('tepagóUS$9,76yrecibiste$9.760.');
 });
 
 test('when nobody owes anything, it shows what the next shared charges will leave', async () => {

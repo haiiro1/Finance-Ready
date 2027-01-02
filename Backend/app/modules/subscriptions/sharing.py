@@ -51,6 +51,7 @@ from app.modules.subscriptions.service import (
 from app.modules.transactions.ledger import (
     IdempotencyConflictError,
     InvalidEventValueError,
+    account_side_amount,
     active_account,
     audit_event,
     payload_hash,
@@ -505,7 +506,7 @@ def reimburse(
     session: Session, user_id: int, responsibility_id: int, data: ReimbursementCreate
 ) -> ReimbursementResponse:
     fingerprint = payload_hash(
-        {"responsibility_id": responsibility_id, **data.model_dump(mode="json")}
+        {"responsibility_id": responsibility_id, **data.model_dump(mode="json", exclude_none=True)}
     )
     existing = _existing(session, user_id, data.idempotency_key, fingerprint)
     if existing is not None:
@@ -541,12 +542,11 @@ def reimburse(
     ).first()
     try:
         account = active_account(session, user_id, data.account_id)
+        received = account_side_amount(
+            account, responsibility.currency, amount, data.account_amount
+        )
     except InvalidEventValueError as exc:
         raise SubscriptionValueError(exc.code, exc.message, exc.field) from None
-    if account.currency != responsibility.currency:
-        raise SubscriptionValueError(
-            "currency_mismatch", "Account currency does not match", "account_id"
-        )
     try:
         event = FinancialEvent(
             user_id=user_id,
@@ -565,7 +565,7 @@ def reimburse(
                 event_id=event.id,
                 account_id=account.id,
                 direction="inflow",
-                amount=amount,
+                amount=received,
                 currency=account.currency,
             )
         )
@@ -579,7 +579,7 @@ def reimburse(
                     direction="decrease",
                     component="refund",
                     amount=amount,
-                    currency=account.currency,
+                    currency=responsibility.currency,
                 )
             )
         reimbursement = SubscriptionReimbursement(

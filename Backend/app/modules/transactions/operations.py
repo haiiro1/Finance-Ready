@@ -21,6 +21,7 @@ from app.modules.settings.audit import add_financial_audit_event
 from app.modules.transactions.ledger import (
     EventStateError,
     InvalidEventValueError,
+    account_side_amount,
     active_account,
     active_category,
     add_shared_debt,
@@ -654,18 +655,7 @@ def pay_card_cycle(
         validate_scale(book.currency, data.amount, "amount")
     except ValueError as exc:
         raise InvalidEventValueError("invalid_currency_scale", str(exc), "amount") from None
-    # Without the amount charged by the bank, both sides must use the same currency.
-    if (account.currency != book.currency) != (data.account_amount is not None):
-        raise InvalidEventValueError(
-            "currency_mismatch",
-            "account_amount is required only when the account uses another currency",
-            "account_amount",
-        )
-    account_amount = data.amount if data.account_amount is None else data.account_amount
-    try:
-        validate_scale(account.currency, account_amount, "account_amount")
-    except ValueError as exc:
-        raise InvalidEventValueError("invalid_currency_scale", str(exc), "account_amount") from None
+    account_amount = account_side_amount(account, book.currency, data.amount, data.account_amount)
     outstanding = _card_outstanding(session, user_id, book.id, cycle.id)
     if data.amount > outstanding or outstanding <= 0:
         raise InvalidEventValueError(
@@ -850,6 +840,7 @@ def _apply_loan_payment(
     insurance: Decimal | None,
     fee: Decimal | None,
     other: Decimal | None,
+    account_amount: Decimal | None,
     category_id: int | None,
     installment: LoanInstallment | None,
     occurred_on,
@@ -867,8 +858,9 @@ def _apply_loan_payment(
     total = principal + sum(
         (amount or Decimal("0") for amount in components.values()), Decimal("0")
     )
+    moved = account_side_amount(account, loan.currency, total, account_amount)
     if loan.direction == "borrowed":
-        _require_funds(session, user_id, account, total, occurred_on)
+        _require_funds(session, user_id, account, moved, occurred_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="loan_payment",
@@ -886,8 +878,8 @@ def _apply_loan_payment(
                 event_id=event.id,
                 account_id=account.id,
                 direction="outflow" if loan.direction == "borrowed" else "inflow",
-                amount=total,
-                currency=loan.currency,
+                amount=moved,
+                currency=account.currency,
             )
         )
         session.add(
@@ -951,16 +943,14 @@ def pay_loan(
     loan_id: int,
     data: LoanPaymentCreate,
 ) -> EventResponse:
-    fingerprint = payload_hash({"loan_id": loan_id, **data.model_dump(mode="json")})
+    fingerprint = payload_hash(
+        {"loan_id": loan_id, **data.model_dump(mode="json", exclude_none=True)}
+    )
     existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
     if existing is not None:
         return event_response(session, existing)
     loan = _active_loan(session, user_id, loan_id)
     account = active_account(session, user_id, data.account_id)
-    if account.currency != loan.currency:
-        raise InvalidEventValueError(
-            "currency_mismatch", "Account and obligation must use the same currency", "account_id"
-        )
     values = {
         "principal_amount": data.principal_amount,
         "interest_amount": data.interest_amount,
@@ -1047,6 +1037,7 @@ def pay_loan(
         insurance=data.insurance_amount,
         fee=data.fee_amount,
         other=data.other_cost_amount,
+        account_amount=data.account_amount,
         category_id=data.result_category_id,
         installment=installment,
         occurred_on=data.occurred_on,

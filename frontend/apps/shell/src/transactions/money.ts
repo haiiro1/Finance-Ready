@@ -1,4 +1,4 @@
-import type { CurrencyCode } from '@finance-ready/shared-types';
+import type { CurrencyCode, FinancialAccount } from '@finance-ready/shared-types';
 
 const MAX_INTEGER_DIGITS = 15;
 
@@ -124,4 +124,29 @@ export function formatMoney(amount: string, currency: CurrencyCode, locale = 'es
     new Intl.NumberFormat(locale).formatToParts(1.1).find((part) => part.type === 'decimal')
       ?.value ?? ',';
   return `${negative ? '− ' : ''}${symbol}\u00a0${grouped}${fraction ? `${decimal}${fraction}` : ''}`;
+}
+
+/** Active accounts to settle a debt: those in its currency first, then the ones that exchange. */
+export function accountsFor(
+  accounts: FinancialAccount[],
+  currency: CurrencyCode,
+): FinancialAccount[] {
+  const active = accounts.filter((item) => item.archived_at === null);
+  return [
+    ...active.filter((item) => item.currency === currency),
+    ...active.filter((item) => item.currency !== currency),
+  ];
+}
+
+/** "$ 1.043,49 por USD": the rate behind both amounts, to compare with the bank receipt. */
+export function rateLabel(
+  paid: string,
+  currency: CurrencyCode,
+  charged: string,
+  chargedCurrency: CurrencyCode,
+): string {
+  const rate = Number(charged) / Number(paid);
+  return rate >= 1
+    ? `${formatMoney(rate.toFixed(2), chargedCurrency)} por ${currency}`
+    : `${formatMoney((1 / rate).toFixed(2), currency)} por ${chargedCurrency}`;
 }
