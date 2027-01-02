@@ -624,7 +624,11 @@ def pay_card_cycle(
     data: CardPaymentCreate,
 ) -> EventResponse:
     fingerprint = payload_hash(
-        {"card_id": card_id, "cycle_id": cycle_id, **data.model_dump(mode="json")}
+        {
+            "card_id": card_id,
+            "cycle_id": cycle_id,
+            **data.model_dump(mode="json", exclude_none=True),
+        }
     )
     existing = idempotent_event(session, user_id, data.idempotency_key, fingerprint)
     if existing is not None:
@@ -650,10 +654,18 @@ def pay_card_cycle(
         validate_scale(book.currency, data.amount, "amount")
     except ValueError as exc:
         raise InvalidEventValueError("invalid_currency_scale", str(exc), "amount") from None
-    if account.currency != book.currency:
+    # Without the amount charged by the bank, both sides must use the same currency.
+    if (account.currency != book.currency) != (data.account_amount is not None):
         raise InvalidEventValueError(
-            "currency_mismatch", "Account and card book must use the same currency", "account_id"
+            "currency_mismatch",
+            "account_amount is required only when the account uses another currency",
+            "account_amount",
         )
+    account_amount = data.amount if data.account_amount is None else data.account_amount
+    try:
+        validate_scale(account.currency, account_amount, "account_amount")
+    except ValueError as exc:
+        raise InvalidEventValueError("invalid_currency_scale", str(exc), "account_amount") from None
     outstanding = _card_outstanding(session, user_id, book.id, cycle.id)
     if data.amount > outstanding or outstanding <= 0:
         raise InvalidEventValueError(
@@ -661,7 +673,7 @@ def pay_card_cycle(
             "Payment cannot exceed the billing cycle outstanding amount",
             "amount",
         )
-    _require_funds(session, user_id, account, data.amount, data.occurred_on)
+    _require_funds(session, user_id, account, account_amount, data.occurred_on)
     event = FinancialEvent(
         user_id=user_id,
         kind="card_payment",
@@ -679,8 +691,8 @@ def pay_card_cycle(
                 event_id=event.id,
                 account_id=account.id,
                 direction="outflow",
-                amount=data.amount,
-                currency=book.currency,
+                amount=account_amount,
+                currency=account.currency,
             )
         )
         session.add(

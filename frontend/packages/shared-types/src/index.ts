@@ -613,6 +613,8 @@ export type CardCashAdvanceRequest = {
 export type CardPaymentRequest = {
   account_id: number;
   amount: string;
+  /** What left the account, in its own currency; only when it differs from the card's. */
+  account_amount?: string;
   occurred_on: string;
   description: string;
   idempotency_key: string;
