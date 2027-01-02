@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest';
 import type { LoanObligation } from '@finance-ready/shared-types';
-import { debtMascotLine, installmentLine, moneyTotal, totalsLine } from './debtSummary';
+import {
+  debtMascotLine,
+  installmentLine,
+  monthEnd,
+  moneyTotal,
+  personStatus,
+  totalsLine,
+} from './debtSummary';
 
 const plain = (value: string | null) => value?.replace(/\s/g, ' ');
 
@@ -48,4 +55,28 @@ test('the raccoon mentions what is most urgent', () => {
     'Cami todavía te debe $ 90.000.',
   );
   expect(debtMascotLine([], [], '2026-12-28')).toBe('Qué rico no deberle a nadie.');
+});
+
+test('someone is late only for what is past its deadline', () => {
+  const due = (payBy: string | null, overdue = '0') => ({
+    currency: 'CLP' as const,
+    thisMonth: '2200',
+    overdue,
+    payBy,
+  });
+  const say = (...dues: ReturnType<typeof due>[]) => {
+    const { late, text } = personStatus(dues, '2027-01-10');
+    return [late, plain(text)];
+  };
+  expect(say(due('2027-01-31'), due('2026-12-31', '2200'), due('2027-01-05', '1000'))).toEqual([
+    true,
+    'Debe $ 3.200 atrasados desde el 31 de diciembre de 2026',
+  ]);
+  expect(say(due(null), due('2027-01-31'))).toEqual([
+    false,
+    'Al día, tiene plazo hasta el 31 de enero',
+  ]);
+  expect(say(due(null))).toEqual([false, 'Sin fecha de pago']);
+  expect(monthEnd('2028-02-03')).toBe('2028-02-29');
+  expect(monthEnd('2027-12-31')).toBe('2027-12-31');
 });

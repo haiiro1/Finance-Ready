@@ -279,6 +279,8 @@ class LoanResponse(SQLModel):
     status: LoanStatus
     outstanding_principal: str
     is_overdue: bool
+    due_this_month: str
+    overdue_amount: str
     paid_installment_count: int
     next_installment: NextInstallmentResponse | None
     created_at: datetime

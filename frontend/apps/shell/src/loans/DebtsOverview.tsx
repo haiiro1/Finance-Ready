@@ -9,7 +9,16 @@ import { BUTTON_ROW, BUTTON_TEXT } from '../shell/classes';
 import { ItemRow, ProgressBar, RowList, SectionCard } from '../shell/SectionCard';
 import { formatMoney } from '../transactions/money';
 import type { CardDebt } from './cardDebts';
-import { installmentLine, moneyTotal, monthName, personKey, type Money } from './debtSummary';
+import {
+  installmentLine,
+  moneyTotal,
+  monthEnd,
+  monthName,
+  personKey,
+  personStatus,
+  type Money,
+  type PersonDue,
+} from './debtSummary';
 
 type Names = {
   institutionById: Map<number, FinancialInstitution>;
@@ -28,8 +37,10 @@ type RowData = {
   progress?: { line: string; paid: number; total: number };
   action: { label: string; onClick: () => void };
   onOpen?: () => void;
-  /** Who owes it, and how the row reads under their name when they owe several things. */
-  person?: { name: string; title: string; detail: string };
+  /** Who owes it; their rows go together under their name. */
+  person?: string;
+  /** What they have to pay this month, for the summary under their name. */
+  due?: PersonDue;
   /** Drafts and undelivered loans are listed but add nothing to the totals. */
   counts: boolean;
 };
@@ -83,14 +94,20 @@ export function DebtsOverview({
           ? `${line ? 'próxima cuota' : 'se paga'} el ${formatShortDate(dueOn)}`
           : 'sin fecha de pago';
     const late = loan.is_overdue && dueOn !== null;
-    const about = borrowed ? party : party ? loan.name : null;
     const status = late ? `venció el ${formatShortDate(dueOn)}` : when;
     const sentence = status.charAt(0).toUpperCase() + status.slice(1);
     return {
       key: `loan-${loan.id}`,
-      title: borrowed ? loan.name : (party ?? loan.name),
-      detail: about ? `${about}, ${status}` : sentence,
-      person: borrowed || !party ? undefined : { name: party, title: loan.name, detail: sentence },
+      title: loan.name,
+      detail: borrowed && party ? `${party}, ${status}` : sentence,
+      person: borrowed ? undefined : (party ?? undefined),
+      due: {
+        currency: loan.currency,
+        // The web can be published minutes before the API that sends these two.
+        thisMonth: loan.due_this_month ?? '0',
+        overdue: loan.overdue_amount ?? '0',
+        payBy: dueOn,
+      },
       counts: !draft && !undelivered,
       late,
       dueOn,
@@ -138,18 +155,23 @@ export function DebtsOverview({
   };
   const sharedRow = (item: SubscriptionResponsibility): RowData => {
     const sameYear = item.due_on.slice(0, 4) === today.slice(0, 4);
+    // The charge is owed during its month and becomes overdue when the month ends.
+    const payBy = monthEnd(item.due_on);
+    const late = payBy < today;
     const day = `${formatShortDate(item.due_on)}${sameYear ? '' : ` de ${item.due_on.slice(0, 4)}`}`;
     return {
       key: `shared-${item.id}`,
-      title: item.participant_alias,
-      detail: `${item.subscription_name}, cobro del ${day}`,
-      person: {
-        name: item.participant_alias,
-        title: `${item.subscription_name}, ${monthName(item.due_on, today)}`,
-        detail: `Cobro del ${day}`,
+      title: `${item.subscription_name}, ${monthName(item.due_on, today)}`,
+      detail: `Cobro del ${day}${late ? ', atrasado' : ''}`,
+      person: item.participant_alias,
+      due: {
+        currency: item.currency,
+        thisMonth: payBy <= monthEnd(today) ? item.pending_amount : '0',
+        overdue: late ? item.pending_amount : '0',
+        payBy,
       },
       counts: true,
-      late: false,
+      late,
       dueOn: item.due_on,
       money: { amount: item.pending_amount, currency: item.currency },
       whole: isPositiveAmount(item.reimbursed_amount) ? item.amount : undefined,
@@ -193,7 +215,11 @@ export function DebtsOverview({
             Cargando tus tarjetas…
           </p>
         )}
-        <DebtRows rows={owedRows} empty={cards ? 'No tienes deudas anotadas.' : null} />
+        <DebtRows
+          rows={owedRows}
+          today={today}
+          empty={cards ? 'No tienes deudas anotadas.' : null}
+        />
       </SectionCard>
       <SectionCard
         title="Lo que te deben"
@@ -214,7 +240,11 @@ export function DebtsOverview({
             Cargando tus suscripciones compartidas…
           </p>
         )}
-        <DebtRows rows={lentRows} empty={shared ? 'Nadie te debe por ahora.' : null} />
+        <DebtRows
+          rows={lentRows}
+          today={today}
+          empty={shared ? 'Nadie te debe por ahora.' : null}
+        />
       </SectionCard>
     </>
   );
@@ -240,34 +270,35 @@ const cardMoney = (debt: CardDebt): Money => ({
   currency: debt.option.book.currency,
 });
 
-function DebtRows({ rows, empty }: { rows: RowData[]; empty: string | null }) {
+function DebtRows({
+  rows,
+  today,
+  empty,
+}: {
+  rows: RowData[];
+  today: string;
+  empty: string | null;
+}) {
   if (rows.length === 0) {
     return empty && <p className="border-t py-5 text-muted-foreground">{empty}</p>;
   }
   // Rows arrive soonest first, so each person takes the place of their soonest debt.
   const people = new Map<string, RowData[]>();
   for (const row of rows) {
-    const key = row.person ? `person-${personKey(row.person.name)}` : row.key;
+    const key = row.person ? `person-${personKey(row.person)}` : row.key;
     people.set(key, [...(people.get(key) ?? []), row]);
   }
   return (
     <RowList>
       {[...people].map(([key, items]) =>
-        items.length === 1 ? (
+        items[0].person === undefined ? (
           <DebtRow key={key} row={items[0]} />
         ) : (
           <li key={key} className="py-3.5 sm:py-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <h3 className="min-w-0 font-semibold wrap-anywhere sm:text-[17px]">
-                {items[0].person!.name}
-              </h3>
-              <p className="whitespace-nowrap font-semibold tabular-nums sm:text-lg">
-                {moneyTotal(items.filter((item) => item.counts).map((item) => item.money))}
-              </p>
-            </div>
+            <PersonSummary name={items[0].person} items={items} today={today} />
             <ul className="mt-2 divide-y border-l-2 pl-4 sm:pl-5">
               {items.map((row) => (
-                <DebtRow key={row.key} row={row} grouped />
+                <DebtRow key={row.key} row={row} />
               ))}
             </ul>
           </li>
@@ -277,10 +308,51 @@ function DebtRows({ rows, empty }: { rows: RowData[]; empty: string | null }) {
   );
 }
 
-function DebtRow({ row, grouped = false }: { row: RowData; grouped?: boolean }) {
-  const { late, money, whole, progress, action, onOpen, person } = row;
-  const { title, detail } = grouped && person ? person : row;
-  const name = grouped && person ? `${person.name}, ${title}` : title;
+/** What someone has to pay this month, whether they are late, and all they still owe. */
+function PersonSummary({ name, items, today }: { name: string; items: RowData[]; today: string }) {
+  const counted = items.filter((item) => item.counts);
+  const dues = counted.flatMap((item) => (item.due ? [item.due] : []));
+  const status = personStatus(dues, today);
+  const figures = [
+    {
+      label: 'A pagar este mes',
+      value: moneyTotal(dues.map((due) => ({ amount: due.thisMonth, currency: due.currency }))),
+    },
+    { label: 'Deuda total', value: moneyTotal(counted.map((item) => item.money)) },
+  ];
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0">
+        <h3 className="font-semibold wrap-anywhere sm:text-[17px]">{name}</h3>
+        {counted.length > 0 && (
+          <p
+            className={`mt-0.5 text-sm sm:text-[15px] ${
+              status.late
+                ? 'font-semibold text-rose-700 dark:text-rose-300'
+                : 'text-muted-foreground'
+            }`}
+          >
+            {status.text}
+          </p>
+        )}
+      </div>
+      {counted.length > 0 && (
+        <dl className="grid basis-full grid-cols-2 gap-x-6 sm:basis-auto sm:text-right">
+          {figures.map(({ label, value }) => (
+            <div key={label}>
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className="font-semibold tabular-nums sm:text-lg">{value || 'Nada'}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function DebtRow({ row }: { row: RowData }) {
+  const { title, detail, late, money, whole, progress, action, onOpen, person } = row;
+  const name = person ? `${person}, ${title}` : title;
   return (
     <ItemRow
       title={

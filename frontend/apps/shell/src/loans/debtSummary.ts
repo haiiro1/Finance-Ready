@@ -29,6 +29,34 @@ export function monthName(value: string, today: string): string {
   }).format(new Date(`${value}T12:00:00`));
 }
 
+export type PersonDue = {
+  currency: CurrencyCode;
+  /** To pay by the end of this month, the overdue part included. */
+  thisMonth: string;
+  overdue: string;
+  payBy: string | null;
+};
+
+/** Last day of the month of an ISO date. */
+export function monthEnd(value: string): string {
+  const [year, month] = value.split('-').map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+/** "Debe $ 2.200 atrasados desde el 31 de enero", or until when they can pay. */
+export function personStatus(dues: PersonDue[], today: string): { late: boolean; text: string } {
+  const payBy = dues
+    .flatMap((due) => due.payBy ?? [])
+    .sort((left, right) => left.localeCompare(right))[0];
+  if (!payBy) return { late: false, text: 'Sin fecha de pago' };
+  const year = payBy.slice(0, 4);
+  const day = `${formatShortDate(payBy)}${year === today.slice(0, 4) ? '' : ` de ${year}`}`;
+  const overdue = moneyTotal(dues.map((due) => ({ amount: due.overdue, currency: due.currency })));
+  return overdue
+    ? { late: true, text: `Debe ${overdue} atrasados desde el ${day}` }
+    : { late: false, text: `Al día, tiene plazo hasta el ${day}` };
+}
+
 /** "Debes $ 560.400 y te deben $ 45.000." */
 export function totalsLine(owed: string, lent: string): string {
   if (owed && lent) return `Debes ${owed} y te deben ${lent}.`;
