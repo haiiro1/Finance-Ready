@@ -783,7 +783,11 @@ def create_currency_book(
 def list_currency_books(
     session: Session, user_id: int, card_id: int, include_archived: bool
 ) -> CurrencyBookListResponse:
-    _active_card(session, user_id, card_id)
+    # An archived card keeps its books readable: its past movements still point to them.
+    if include_archived:
+        _owned_card(session, user_id, card_id)
+    else:
+        _active_card(session, user_id, card_id)
     conditions = [
         CardCurrencyBook.user_id == user_id,
         CardCurrencyBook.card_id == card_id,

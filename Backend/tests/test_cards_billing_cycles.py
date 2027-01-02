@@ -409,7 +409,11 @@ def test_archive_restore_card_cascades_only_its_active_books(client, session):
         f"{_CARDS}/{card_id}/currency-books?include_archived=true",
         headers=_auth(token),
     )
-    assert archived_books.status_code == 404
+    assert archived_books.status_code == 200
+    assert [book["id"] for book in archived_books.json()["items"]] == [book_id]
+    assert archived_books.json()["items"][0]["archived_at"] is not None
+    active_books = client.get(f"{_CARDS}/{card_id}/currency-books", headers=_auth(token))
+    assert active_books.status_code == 404
     restored = client.post(f"{_CARDS}/{card_id}/restore", headers=_auth(token))
     assert restored.status_code == 200
     books = client.get(f"{_CARDS}/{card_id}/currency-books", headers=_auth(token)).json()["items"]
@@ -424,6 +428,13 @@ def test_card_resources_do_not_leak_between_users(client, session):
     card_id = _card(client, owner_token, institution_id)
     book_id = _credit_book(client, owner_token, card_id).json()["id"]
     assert client.get(f"{_CARDS}/{card_id}", headers=_auth(other_token)).status_code == 404
+    assert (
+        client.get(
+            f"{_CARDS}/{card_id}/currency-books?include_archived=true",
+            headers=_auth(other_token),
+        ).status_code
+        == 404
+    )
     assert (
         client.get(
             f"{_CARDS}/{card_id}/currency-books/{book_id}/cycles",
